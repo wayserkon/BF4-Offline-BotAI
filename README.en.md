@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-A tactical bot extension for local Battlefield 4 Conquest Large matches. The project includes server-side AI, a Windows launcher and training tools. The current gameplay build is **v1.5.5**. You can lead a squad or switch back to the original offline Mod for comparison.
+A tactical bot extension for local Battlefield 4 Conquest Large matches. The project includes server-side AI, a Windows launcher and training tools. The current gameplay build is **v1.5.6**. You can lead a squad or switch back to the original offline Mod for comparison.
 
 **Before you play**　The base game and this repository still require a compatible offline installation. The repository excludes the game, offline client, server binaries, map assets, Mod loader and third-party source code.
 
@@ -24,8 +24,25 @@ Imagine leading a push into a defended street when your team starts losing a fla
 | Under pressure | Health, cover, support and enemy fire influence whether to trade shots, recover behind cover or relocate. Seeing a bot reload briefly reduces the estimated threat from that opponent. Other enemies still count. Wounded or low-ammo bots can ask for help and look for packs or boxes. |
 | Moving between flags | [Movement](Learning/玩家中心与兵种.md) considers elevation, different floors, connected paths and teammate distribution. Some bots rotate early and try sprint jumps where the approach and landing permit. Detour outcomes can change the ranking of exits during a round. |
 | Defending objectives | [Reinforcement decisions](Learning/临时回防.md) account for lost capture progress, incoming contacts, engaged teammates and other threatened flags. Bots can intercept attackers or leave the situation to teammates already nearby. Assignments expire as the danger passes. |
+| Team strategy | [Squad objectives](BotPolicy/strategy.inc) reflect flag control, friendly positions, spotted vehicles, recent contacts and other squads already heading there. A preference for the current objective reduces reversals. |
+| Moving deliveries | Carriers can drop ammo or medical supplies within 5 m along each horizontal axis and 1.25 m vertically. A clear handoff path is required. Carriers can resume their route immediately. |
+| Combined arms | [Infantry](BotPolicy/combined.inc) can screen a vehicle's approach from the flanks. Engineers favor driving, screening and repairs, and try to carry both a repair tool and a launcher. |
+| Transport | [Newly deployed bots](BotPolicy/lift.inc) can board friendly vehicles, operate gunner seats, dismount in narrow streets or parachute from transport helicopters. Drivers usually retain valuable vehicles. Bots can try to take over abandoned enemy vehicles. |
+| Emplacements | Experimental support covers selected machine guns and anti-vehicle launchers. It depends on the engine exposing a usable seat and a controllable weapon. Automated scenarios cover these decisions. Live use remains unconfirmed. |
 | Squads and kits | Bots try to fill the player's five-person squad. [Class selection](BotPolicy/roster.inc) weighs anti-vehicle, medical and ammo demand alongside the current team composition at redeployment. Medics favor advancing teammates. A player leading the push gets extra weight, while holding back frees the medic to help others. |
 | Downed teammates | [Medics](BotPolicy/medic_host.inc) favor defibrillators paired with M18 smoke. They can use cover, smoke and reload windows or take a chance in the open. A downed player gets priority for a fast attempt. When time and the throw path permit, the medic can screen the route, draw paddles on approach and look for an exit at release. |
+
+### Lead with the Q wheel
+
+The player directs their first squad by default. After a switch, the destination squad may keep its leader. Newly deployed bots get priority for vacancies, up to five squad members. This leadership role belongs to the AI. The game controls its own squad leader icon.
+
+**No chat commands are required.** Face a target and use Go Go Go on the Q wheel. The message carries no flag ID, so bots use the player's heading or fall back to the squad objective. Available squadmates can respond when their leader takes damage at low health. The wheel also supports medical, ammo, repair, ride, boarding and exit requests. Negative cancels tactical requests issued by the caller.
+
+Each team has a bot commander for primary, secondary and relief objectives. Squad leaders consider local strength, travel and current fighting. Other squads cannot divert a player-led squad with a broadcast. Commanders, squad leaders and drivers of key vehicles can use friendly team chat for coordination. Routine calls use squad chat. Cross-squad direct requests are handled internally. Automatic messages never use all-chat.
+
+Two models estimate flag progress over 24 seconds and how far surviving troops can advance over 12 seconds. The decision takes account of team and squad class mix, health, primary ammunition, rockets and supplies. Engineers can request ammunition from nearby squads. A persistent shortage under vehicle pressure can shift the next eligible spawn to Support. In exceptional cases an idle Recon far from objectives may redeploy, potentially costing a ticket. See [command and supply constraints](BotPolicy/README.md#主帅与小队长).
+
+Optional commands include `!sq` for squad IDs, `@12 sos` for a specific teammate and `!go B` for a flag in server index order. Player-entered text remains visible to the selected chat audience.
 
 ### Assisted revives with the original Mod
 

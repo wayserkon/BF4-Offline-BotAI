@@ -104,7 +104,16 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
         float in[]={bp_unit(hp*.01f),bp_unit(friendly*.25f),bp_unit(((opening?.30f:1.f)+pressure)*.25f),
                     ours,theirs,facing,usingKit,motion,precision,rangeRatio,!!fire,
                     !!(allowed&(1u<<BP_STEP_COVER)),bp_aggressive(i)};
-        o->action=bp_open_policy(in,allowed,&o->share);
+        BFTempo *m=bf_tempo+i;
+        float bold=bf_momentum(m,so,f,i,team,hp,fire);
+        if(hp<38 || r<8 || fire)o->action=bp_open_policy(in,allowed,&o->share);
+        else {
+            float score[5]={0};
+            bp_open_values(in,&o->share,score);
+            score[BP_SHOOT]+=.008f;score[BP_CLOSE_IN]+=.024f*bold;
+            score[BP_STEP_COVER]-=.017f*bold;
+            o->action=bf_choose(score,4,allowed,fresh?-1:o->action,.026f,bf_next_choice(m,i,f));
+        }
         if(o->action)memcpy(o->goal,o->action==BP_CLOSE_IN?advance:o->action==BP_STEP_COVER?side:back,12);
         if(!o->logged || f-o->logged>210 || (o->action && f-o->logged>60)){
             bot_log("policy: contact b=%d enemies=%d fire=%d own=%.2f target=%.2f precision=%.2f facing=%.2f gear=%d range=%.2f allowed=%u choice=%d share=%d gaps=%d",

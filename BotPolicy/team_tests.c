@@ -15,7 +15,7 @@ static struct {unsigned frame;int botCount;char *bots[MAX_BOTS];} host;
 #define H (&host)
 typedef struct {
     int manual,mode,aimOn,on; char *enemy;
-    unsigned reloadUntil,seenAt,jumpUntil;float tx,tz,fwd,strafe;
+    unsigned reloadUntil,seenAt,jumpUntil,swapAt;float tx,tz,fwd,strafe;
     int sprint,nact,act[5];char aimAt[20];
     unsigned sideUntil,vaultUntil;
     int pistol;float turn;char follow[24];

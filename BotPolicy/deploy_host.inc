@@ -36,7 +36,10 @@ static void bp_deploy_one(void){
         }
         int ok=player_soldier(pl)!=NULL;
 #ifdef BF_COMPOSITION_H
-        if(ok)bf_check_role(i,team);
+        if(ok){
+            bf_check_role(i,team);
+            bp_take_lift(i,m);
+        }
 #endif
         if(ok && m<0 && hq)*hq=H->frame;
         bp_result(&retry[i],H->frame,ok);

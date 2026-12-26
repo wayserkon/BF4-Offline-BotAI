@@ -1,5 +1,6 @@
 #include "composition.h"
 static BFNeeds bf_demand_by_team[3];
+static BFShortage bf_shortage[3][33];
 static int is_pilot_bot(int);
 static void bf_signal(int team,int role,int urgent){
     if(team==1 || team==2)bf_demand(bf_demand_by_team+team,role,H->frame,urgent);
@@ -12,7 +13,9 @@ static void bf_choose_role(int i,int team,int sq){
     if(!bp_spawned[i] || roster_role(team)>=0 || BOT_CLASS(i)>3 || is_pilot_bot(i) ||
        bf_owner_role[i]!=pl || bf_picked[i]==bp_spawned[i])return;
     bf_picked[i]=bp_spawned[i];
-    if(f-bf_last_change[team]<240 || (bf_changed[i] && f-bf_changed[i]<1800))return;
+    BFShortage *gap=sq>0 && sq<=32?&bf_shortage[team][sq]:NULL;
+    int booked=gap && gap->volunteer==pl && gap->reserved>f;
+    if(!booked && (f-bf_last_change[team]<240 || (bf_changed[i] && f-bf_changed[i]<1800)))return;
     int count[4]={0},ready[4]={0},squad[4]={0};
     for(int j=0;j<H->botCount;j++){
         char *other=H->bots[j];
@@ -26,6 +29,11 @@ static void bf_choose_role(int i,int team,int sq){
     int old=BOT_CLASS(i);
     BFNeeds *need=bf_demand_by_team+team;
     int role=bf_role(old,count,ready,squad,need,f);
+    if(gap && (booked || (gap->since && f-gap->since>=540 && f-gap->at<=720))){
+        if(bf_spare(old,count,squad) && (!gap->reserved || booked))role=2;
+        if((old==2 && squad[2]<=1) || (old==1 && squad[1]<=1))role=old;
+        if(booked || role==2)*gap=(BFShortage){0};
+    }
     if(old==role)return;
     bf_changed[i]=bf_last_change[team]=f;
     BOT_CLASS(i)=(unsigned char)role;

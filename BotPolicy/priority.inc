@@ -7,6 +7,7 @@ typedef struct {
     unsigned watch;
     float before;
     int retried;
+    char *only;
 } BFTicket;
 static BFTicket bf_ticket[3];
 static int bf_priority_order(int k){
@@ -62,11 +63,13 @@ static void bf_priority(void){
         BFTicket *t=bf_ticket+kind;
         char *who=g_ord[k].from;
         if(!bf_member(who))continue;
+        char *only=g_ord[k].to;
+        if(only && (!bf_member(only) || bot_index(only)<0 || player_team(only)!=player_team(who)))continue;
         char *life=player_soldier(who);
         if(!life || player_vehicle(who))continue;
         if(t->client==who && t->life==life && (t->since || f<t->quiet))continue;
         int last=t->client==who && t->life==life && t->watch?t->last:-1;
-        *t=(BFTicket){.client=who,.life=life,.since=f,.next=f,.last=last};
+        *t=(BFTicket){.client=who,.life=life,.since=f,.next=f,.last=last,.only=only};
         bf_signal(player_team(who),kind==1?2:0,1);
         bot_log("assist: request kind=%d proxy=%d",kind,bot_index(who)>=0);
     }
@@ -105,18 +108,21 @@ static void bf_priority(void){
         int carrier=-1,action=0,slot=kind==1?2:0,nearby=0,free=0;float best=1e6f;
         for(int j=0;j<H->botCount;j++){
             char *pl=H->bots[j],*so=player_soldier(pl);float q[3];
+            if(t->only && t->only!=pl)continue;
             if(!so || who==pl || player_team(pl)!=team ||
                !safe_read(so+OFF_SOLDIER_POS,q,12) || fabsf(p[1]-q[1])>3)continue;
-            int a=gear_entry(pl,kClassGear[slot][0]);
+            int a=bf_carrier(pl,slot);
             if(a!=13 && a!=14)continue;
             float r=hypotf(q[0]-p[0],q[2]-p[2]);
             if(!(r<=60))continue;
             nearby++;
             if(!bf_giver(j) && !bf_redirect(j,kind))continue;
             free++;
-            if(r<=4.5f && !bf_handoff(q,p))continue;
+            int ready=bf_in_zone(q,p),clear=r<=16 && bf_handoff(q,p);
+            if((ready || r<=5) && (!ready || !clear))continue;
             float cost=r+(t->last==j?70:0)+(squad>0 && player_squad(pl)==squad?0:3)+(g_giveOn[j]?8:0);
-            if(r<=16 && !bf_handoff(q,p))cost+=12;
+            if(ready)cost-=5;
+            else if(r<=16 && !clear)cost+=12;
             if(cost<best){carrier=j;action=a;best=cost;}
         }
         if(carrier<0){
@@ -131,6 +137,7 @@ static void bf_priority(void){
             bf_end_give(j);
             bot_log("assist: redirect kind=%d b=%d",kind,j);
         }
+        bf_save_route(j);
         bf_jobs[j]=(BFJob){who,t->life,player_soldier(H->bots[j]),kind,f,f,1e6f};
         g_giveOn[j]=1;g_give[j].bot=j;g_give[j].act=action;
         g_give[j].walking=1;g_give[j].at=f;
@@ -138,6 +145,53 @@ static void bf_priority(void){
         BotDrive *d=DRIVE(j);
         d->on=1;d->mode=2;snprintf(d->follow,sizeof d->follow,"%s",name);
         t->last=j;t->tries++;
+#ifdef BF_FIELD
+        br_ack(j,who,1);
+#endif
         bot_log("assist: assign kind=%d b=%d wait=%u attempt=%d",kind,j,f-t->since,t->tries);
+    }
+}
+
+/* Only hold our own input. Do not lock movement, view or the combat AI.
+   The throw slot needs a return to primary, the quick slot does not. */
+static void bf_press(int i,unsigned key){
+    g_inject[i].hash[0]=key;g_inject[i].val[0]=1;g_inject[i].n=1;
+    DRIVE(i)->swapAt=H->frame;
+    bf_pulse[i]=(BFPulse){player_soldier(H->bots[i]),H->frame,key};
+}
+static void bf_release_input(int i){
+    BFPulse *p=bf_pulse+i;BotDrive *d=DRIVE(i);
+    if(!p->key)return;
+    if(d->swapAt!=p->at || (g_inject[i].n &&
+       (g_inject[i].n!=1 || g_inject[i].hash[0]!=p->key))){p->key=0;return;}
+    int cancel=d->manual || g_reviving[i] || g_placeAt[i] || g_boardUntil[i] ||
+       player_soldier(H->bots[i])!=p->life || player_vehicle(H->bots[i]);
+    unsigned age=H->frame-p->at;
+    if(!cancel && !d->enemy && age<(p->key==IN_PRIMARY?18:25))return;
+    g_inject[i].n=0;
+    if(!cancel && p->key==IN_THROW_GADGET2){
+        if(!d->enemy && age<40)return;
+        bf_press(i,IN_PRIMARY);
+    }else p->key=0;
+}
+static void bf_delivery_tick(void){
+    for(int b=0;b<H->botCount;b++){
+        bf_release_input(b);
+        if(!g_giveOn[b])continue;
+        int status=bf_continue(b);
+        if(status==2)continue;
+        BFJob *a=bf_jobs+b;
+        if(status==1 && (g_give[b].act==13 || g_give[b].act==14)){
+            if(bf_gadget_count(H->bots[b],g_give[b].act)==0){
+                bf_end_give(b);continue;
+            }
+            bf_priority_done(b);
+            int j=bot_index(a->client);
+            bf_observe(j,a->kind);bf_drop[b]=H->frame+335;
+            bf_press(b,g_give[b].act==14?IN_THROW_GADGET2:IN_QUICK_GADGET1);
+            bot_log("field: delivery b=%d recipient=%d kind=%d moving=%d slot=%d",b,j,a->kind,
+                    DRIVE(b)->fwd>.25f,g_give[b].act);
+        }else bot_log("field: cancelled b=%d result=%d age=%u",b,status,H->frame-a->since);
+        bf_end_give(b);
     }
 }

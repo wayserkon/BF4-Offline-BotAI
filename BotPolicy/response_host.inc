@@ -1,4 +1,6 @@
 #include "duel.h"
+#include "flow.h"
+static BFTempo bf_tempo[MAX_BOTS];
 /* Movement snapshots only. Sound can rotate a listener but cannot assign a target. */
 typedef struct {char *who,*body;float pos[3],speed,yaw,motion,swing,vx,vz;int team,pose;} BPWalker;
 static BPWalker bp_walk[128];
@@ -115,6 +117,12 @@ static void bp_look_drive(int i,BotDrive *d){
     if(b->lookFor>limit)b->lookFor=limit;
     if(H->frame-b->lookAt>=b->lookFor)return;
     float error=bp_arc(bp_sight_turn+i,so,H->frame,want,yaw,0);
+    if(d->mode==3 && d->fwd>.9f && !g_hold[i] && !d->manual && !b->stage){
+        if(fabsf(error)>.85f || H->frame-b->lookAt>14){b->lookFor=0;return;}
+        d->turn=fmaxf(-1,fminf(1,TURN_SIGN*error*.66f));
+        if(fabsf(error)>.44f)d->sprint=0;
+        return;
+    }
     d->turn=fmaxf(-1,fminf(1,TURN_SIGN*error*.92f));d->sprint=0;
     if(!sheltered && d->mode==3 && d->fwd>.25f && fabsf(error)<.65f)
         d->fwd=fminf(.8f,d->fwd);
@@ -222,7 +230,14 @@ static int bp_trade(int i,const float *me,float hp,BPReact *b,int retreat,int bu
         }
     }
     int wall=bp_sheltered(i,me,atan2f(b->source[0]-me[0],b->source[2]-me[2]));
-    int a=bp_duel_choice(hp,friends,threats,bp_metres(me,b->source),wall,retreat,aid,bp_aggressive(i),burst);
+    float scores[3]={0},range=bp_metres(me,b->source);
+    int a=bp_duel_values(hp,friends,threats,range,wall,retreat,aid,bp_aggressive(i),burst,scores);
+    BFTempo *m=bf_tempo+i;
+    float bold=bf_momentum(m,b->body,H->frame,i,team,hp,burst);
+    if(hp>=38 && range>7 && threats<=friends+2){
+        scores[0]+=.025f*bold;scores[2]-=.02f*bold;
+        a=bf_choose(scores,3,1u|(wall?2u:0)|(retreat?4u:0),-1,.028f,bf_next_choice(m,i,H->frame));
+    }
     b->decided=H->frame;
     b->anchor=a==BP_HOLD_ANGLE?H->frame+75:0;
     b->withdraw=a==BP_BREAK_CONTACT;

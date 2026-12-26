@@ -1,6 +1,97 @@
 """Integration points for the pinned upstream source, after v1.4 edits."""
 
 def integrate(lines,before):
+    # Player-issued Get Out remains authoritative. Never turn an automated
+    # passenger drop into a free tank for the other side.
+    before(2446,"static int bp_crew_driver(int);")
+    before(2539,"        if(bp_crew_driver(i)){g_strandedSince[i]=0;continue;}")
+    before(3207,"static int bp_key_vehicle(char *);")
+    before(3601,"""            if(bp_key_vehicle(veh)){
+                g_vpathN[i]=0;g_vstuckN[i]++;g_progAt[i]=H->frame;
+                g_vreverseUntil[i]=H->frame+90;
+                bot_log("crew: keep driver b=%d",i);return 0;
+            }""")
+    before(3996,'static int bp_landing(const float *,float,float);\n#include "crew.inc"')
+    before(3999,"    bp_crew_tick();")
+    lines[4000-1]=lines[4000-1].replace("!is_pilot_bot(i)","(!bp_crew_driver(i) && !is_pilot_bot(i))")
+    before(4016,"            bp_driver_risk(i,veh,hf);")
+    before(4453,"""            if(r->state==1 && !r->leaveAt && H->frame-r->at>16*60)driverOk=0;
+            if(r->state==2 && driverOk && player_vehicle(H->bots[r->driver])!=v)driverOk=0;""")
+    lines[4454-1]=lines[4454-1].replace("bot_exit_vehicle(i)","bp_auto_exit(i,v)")
+    lines[4482-1]=lines[4482-1].replace("r->state = 0;", "r->at=H->frame-4*60*60;")
+    lines[4488-1]=lines[4488-1].replace("bot_exit_vehicle(i)","bp_auto_exit(i,v)")
+    lines[4487-1]=lines[4487-1].replace("everyone out","passengers out")
+    before(4465,"                    if(bp_crew_next[i]>H->frame && i!=r->driver)continue;")
+    # Both engineer duties fit in the standard two gadget slots.
+    lines[1279-1]="      else if(cls==1)gearRow=5; }\n"
+    before(2533,"        if(bp_operating(i,veh)){g_strandedSince[i]=0;continue;}")
+    before(2446,"static int bp_operating(int,char *);")
+    before(3841,'#include "station.inc"')
+    lines[3850-1]=""
+    lines[3853-1]="        if(!bp_mount_accept(bp_station[i].kind,ev!=NULL,kd==VK_TANK || kd==VK_IFV || kd==VK_AA,kd==VK_JET,d))continue;\n"
+    before(3863,"    bp_station_tick();")
+    lines[3865-1]=lines[3865-1].replace("rd32(pl + 0x14e0) == 0","(rd32(pl + 0x14e0)==0 && !bp_operating(i,veh))")
+    before(3866,"""        static unsigned seat[MAX_BOTS];
+        unsigned current=(unsigned)rd32(pl+0x14e0);
+        if(seat[i]!=current){seat[i]=current;g_gnVeh[i]=NULL;g_turFire[i]=0;g_gnTarget[i]=NULL;}""")
+    lines[3904-1]=lines[3904-1].replace("g_turOn[i] = 0","g_turOn[i] = g_turFire[i] = 0")
+    lines[3912-1]="""        int guided=bp_station[i].kind==BP_MOUNT_AT;
+        if(fabsf(ey)<(guided?.025f:.052f) && fabsf(ep)<(guided?.025f:.052f) &&
+           H->frame-g_gnShotAt[i]>(guided?250:40)){
+            g_gnShotAt[i]=H->frame;g_turFire[i]=guided?6:20;
+            if(bp_station[i].kind)bot_log("emplacement: fire b=%d kind=%d",i,bp_station[i].kind);
+        }
+"""
+    before(3996,"static int bp_relief_target(int,int,const float *);")
+    before(4050,"        if(kind==VK_TANK || kind==VK_IFV || kind==VK_AA)f=bp_relief_target(i,f,vp);")
+    lines[4416-1]="""    int first=-1;
+    for(int i=0;i<H->botCount;i++){
+        char *p=H->bots[i];
+        if(player_team(p)!=team || player_squad(p)!=sq || !player_soldier(p) ||
+           player_vehicle(p) || DRIVE(i)->manual || DRIVE(i)->enemy || is_pilot_bot(i) ||
+           g_reviving[i] || g_giveOn[i] || g_boardUntil[i] || g_gliding[i] || g_inCover[i])continue;
+        if((BOT_CLASS(i)&3)==1)return i;
+        if(first<0)first=i;
+    }
+    return first;
+"""
+    lines[4417-1]=""
+    lines[4713-1]="#define REPAIR_RANGE 39.0f\n"
+    before(4717,"""static unsigned bp_repair_retry[MAX_BOTS],bp_rep_progress[MAX_BOTS];
+static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
+    before(4720,"    bp_rep_progress[i]=H->frame;bp_rep_gap[i]=1e6f;bp_rep_hp[i]=0;")
+    before(4727,"    bp_repair_retry[i]=H->frame+170;g_stopNear[i]=0;g_driveTy[i]=NAN;")
+    before(4734,"    for(int i=0;i<H->botCount;i++)if(g_repVeh[i]==veh)return;")
+    before(4738,"""        if(DRIVE(j)->enemy || g_reviving[j] || g_giveOn[j] || g_boardUntil[j] ||
+           g_rocketVeh[j] || g_gliding[j] || H->frame<bp_repair_retry[j] || fabsf(p[1]-vp[1])>5)continue;""")
+    lines[4751-1]=lines[4751-1].replace("if (g_repVeh[i]) g_repVeh[i] = NULL;", "if(g_repVeh[i]){g_repVeh[i]=NULL;d->manual=d->aimOn=d->nact=g_aimPtOn[i]=0;g_stopNear[i]=0;}")
+    before(4753,'            if(!vehicle_valid(g_repVeh[i])){end_repair(i,"vehicle gone");continue;}')
+    before(4759,"""            if(vehicle_speed(v)>4 || fabsf(vp[1]-me[1])>(dist<5?2.4f:5.f) ||
+               (g_hitAt[i] && H->frame-g_hitAt[i]<60) || vehicle_enemy_driver(v,player_team(pl))){
+                end_repair(i,"unsafe");continue;
+            }
+            if(dist+1<bp_rep_gap[i] || hf>bp_rep_hp[i]+.015f){
+                bp_rep_progress[i]=H->frame;bp_rep_gap[i]=dist;bp_rep_hp[i]=hf;
+            }
+            if(H->frame-bp_rep_progress[i]>240){end_repair(i,"no progress");continue;}
+            g_driveTy[i]=vp[1];""")
+    before(4768,"        if(H->frame<bp_repair_retry[i] || g_boardUntil[i] || g_gliding[i] || g_rocketVeh[i] || g_inject[i].n)continue;")
+    before(4776,"            if(fabsf(vp[1]-me[1])>4)continue;")
+    before(2148,"static void bp_take_lift(int,int);")
+    before(3654,"static int bp_strategy_goal(int,int);")
+    before(3664,"    {int target=bp_strategy_goal(team,player_squad(pl));if(target>=0)f=target;}")
+    before(4494,'#include "lift.inc"')
+    lines[5449-1]=lines[5449-1].replace("bp_team_update();","bp_team_update();bp_strategy();bp_lift_tick();")
+    before(4906,"    int strategic=bp_strategy_goal(team,squad);if(strategic>=0){if(defend)*defend=0;return strategic;}")
+    lines[4435-1]=lines[4435-1].replace("150.0f","95.0f")
+    lines[4436-1]="                float reach=fminf(95,trip*.34f),bd=reach*reach; char *best=NULL;\n"
+    lines[4440-1]=lines[4440-1].replace("|| vt != team","|| (vt && vt != team)")
+    lines[4465-1]=lines[4465-1].replace("dd > 200.0f","dd > (i==r->driver?110.f:42.f)")
+    before(4466,"                    if(!g_sRider[i] && (DRIVE(i)->manual || g_reviving[i] || g_giveOn[i] || g_boardUntil[i] || g_gliding[i]))continue;")
+    lines[4472-1]=lines[4472-1].replace("15 * 60","5 * 60")
+    lines[3690-1]=lines[3690-1].replace("10 * 60","5 * 60")
+    lines[3711-1]=lines[3711-1].replace("60.0f","34.0f")
+    lines[4410-1]="#define SQUAD_DROP 30.f\n"
     # A partially lost home flag has its own response policy. Do not also
     # turn it into a full-squad offensive order until possession really changes.
     before(4859,"static int bp_guarded(int,int);")
@@ -26,9 +117,27 @@ def integrate(lines,before):
     # Reaching the inside of a corner early cuts into the next wall.
     lines[2004-1]=lines[2004-1].replace("> 2.25f","> 1.69f")
     before(809,"static int bf_exiting(int);")
+    before(809,"static BPOrbit bp_orbits[MAX_BOTS];")
+    before(848,"""    if(d->mode==3 && !d->manual && !d->enemy && !g_gliding[i] &&
+        H->frame>=d->sideUntil && H->frame>=d->backUntil && H->frame>=d->vaultUntil &&
+        dist>4 && !bf_exiting(i) &&
+        bp_orbit(bp_orbits+i,so,H->frame,pos[0],pos[2],yaw)){
+        float shortArc=remainderf(want-yaw,6.2831853f);
+        if(bp_orbits[i].until==H->frame+42){
+            g_pathN[i]=0;bot_log("motion: replan b=%d",i);
+        }
+        if(dx*dx+dz*dz>.04f){
+            d->fwd=cosf(shortArc);d->strafe=sinf(shortArc);
+            d->turn=fmaxf(-.55f,fminf(.55f,TURN_SIGN*shortArc*.57f));
+            d->sprint=d->fwd>.94f && H->frame>=d->reloadUntil;
+            return;
+        }
+    }""")
     # Face and move independently through an escape, including a real backstep
     # when the exit lies behind us. Otherwise the turn itself pushes into the wall.
     before(859,"""
+    if(d->mode==3 && !d->manual && !g_gliding[i] && !g_inCover[i] && a<1.5f)
+        d->turn=fmaxf(-1,fminf(1,TURN_SIGN*err*.34f));
     if(d->mode==3 && !d->manual && bf_exiting(i)){
         float len=hypotf(dx,dz);
         if(len>.05f){
@@ -64,10 +173,15 @@ static void bf_new_life(int,char *);
 """)
     before(2565,"""        if(bf_patient[i]!=so)ammoAt[i]=healAt[i]=0;
         bf_new_life(i,so);""")
+    before(2569,"        dry |= bf_low_rocket(i);")
+    lines[2571-1]='            bot_log("field: ammo request b=%d launcher=%d",i,bf_launcher(pl));\n'
     before(2571,"            bf_request(i,so,ORD_NEED_AMMO);")
     before(2571,"            bf_signal(player_team(pl),2,0);")
     before(2577,"            bf_request(i,so,ORD_NEED_MEDIC);")
     before(2577,"            bf_signal(player_team(pl),0,0);")
+    before(3075,"""        bf_vehicle_seen[i]=H->frame;
+        if(bf_gadget_count(pl,la)==0)continue;""")
+    before(3039,"""                if(bf_launcher(pl)==0){end_rocket(i,"launcher empty");continue;}""")
     before(3076,"            bf_signal(player_team(H->bots[i]),1,0);")
     before(4349,"            bf_signal(player_team(H->bots[i]),1,0);")
     lines[2554-1]="#define SELF_REQUEST_COOLDOWN (17 * 60)\n"
@@ -77,13 +191,14 @@ static void bf_new_life(int,char *);
 static void bf_new_life(int i,char *so){
     if(bf_patient[i]!=so){
         bf_patient[i]=so;bf_need[i][0]=bf_need[i][1]=0;bf_capacity[i]=0;
+        bf_vehicle_seen[i]=0;
         bf_watch[i][1].until=bf_watch[i][2].until=0;
         bf_recent[i][1]=bf_recent[i][2]=0;
     }
 }
 static void orders_tick(void)""")
     before(2592,"    bf_priority();")
-    # A quick drop lands at the carrier's feet. Walk within pickup range.
+    # Pickup steering is independent of the carrier’s route.
     before(809,"static int g_giveOn[MAX_BOTS];")
     before(809,"static char *g_pickPack[MAX_BOTS];\nstatic int bf_handoff(const float *,const float *);")
     before(851,"""
@@ -111,49 +226,63 @@ static void orders_tick(void)""")
                 ok=0;
             }
 """
-    lines[2646-1]="""
-            float reach=bf_safe_cache(b,me,a,c)?9.f:2.65f;
-            if(hypotf(a[0]-c[0],a[2]-c[2])>reach)continue;
-"""
-    before(2590,"static int bf_safe_cache(int,char *,const float *,const float *);")
-    before(2647,"            g_aimPtOn[b]=0;g_hold[b]=0;d->strafe=0;")
-    before(2593,"        if(bf_priority_order(k))continue;")
+    before(2590,"static int g_reviving[MAX_BOTS];")
+    before(2446,"""static char *br_only;
+static int br_order(int);
+static void br_ack(int,char *,int);
+static void br_board_call(int);
+static void br_ride_arrived(int,char *);""")
+    before(2593,"        if(br_order(k) || bf_priority_order(k))continue;")
+    before(2637,"    br_only=NULL;")
+    before(2476,"        if(br_only && H->bots[j]!=br_only)continue;")
+    before(2479,"""            if(bot_index(sender)>=0 && (DRIVE(j)->manual || DRIVE(j)->enemy ||
+               g_giveOn[j] || g_boardUntil[j] || g_gliding[j]))continue;""")
+    lines[2480-1]=lines[2480-1].replace("if (d < bestD)", "if(d<GETIN_RADIUS && player_squad(sender)>0 && player_squad(sender)==player_squad(H->bots[j]))d*=.6f; if (d < bestD)")
+    before(2498,"        if(n==0)br_ack(i,sender,0);")
+    lines[2506-1]=lines[2506-1].replace("H->bots[i] != sender","(!br_only || H->bots[i]==br_only) && H->bots[i] != sender")
+    before(3633,"        if(br_only && H->bots[i]!=br_only)continue;")
+    before(3631,"    for(int a=0;a<H->botCount;a++)if(g_rideFor[a]==caller && g_rideUntil[a]>H->frame)return;")
+    lines[3636-1]=lines[3636-1].replace("vehicle_free_seats(v, caller) < 2","vehicle_free_seats(v, caller) < 1")
+    lines[3642-1]=lines[3642-1].replace("120 * 60","20 * 60")
+    before(3643,"    br_ack(best,caller,1);")
+    before(3692,"            br_board_call(i);")
+    before(4003,"        if(!so || !player_vehicle(pl) || H->frame>g_rideUntil[i])g_rideFor[i]=NULL;")
+    before(4040,"""            if(!bf_member(c) || player_team(c)!=player_team(pl) || !player_soldier(c)){
+                g_rideFor[i]=NULL;continue;
+            }
+            if(!g_rideWaitAt[i])safe_read(player_soldier(c)+OFF_SOLDIER_POS,g_ridePos[i],12);""")
+    lines[4040-1]=lines[4040-1].replace("15 * 60","5 * 60")
+    lines[4044-1]=lines[4044-1].replace("g_rideWaitAt[i] = H->frame;","g_rideWaitAt[i] = H->frame;br_ride_arrived(i,c);")
+    before(4472,"        if(player_vehicle(H->bots[r->driver])==v && !r->leaveAt && coming)br_board_call(r->driver);")
+    before(4736,"        if(br_only && H->bots[j]!=br_only)continue;")
+    before(4743,"    if(best>=0)br_ack(best,caller,0);")
+    before(5817,"""    int byTeam=(unsigned char)*text==2;
+    if(byTeam)text++;
+    if(br_chat(who,text,byTeam) || text[0]=='@')return;""")
     before(2606,"""            int bf_kind=slot==0?2:1;
             if(bf_claimed(g_ord[k].from,bf_kind))break;
             int needer=bot_index(g_ord[k].from);
             if(needer>=0 && needer<H->botCount && bf_recent[needer][bf_kind]>H->frame)break;
-            if(act && !bf_giver(b))act=0;""")
+            if(act && (!bf_giver(b) || bf_gadget_count(H->bots[b],act)==0))act=0;""")
     lines[2609-1]="                float fp[3], bd=1e8f;\n"
-    lines[2616-1]="                        if(!bf_giver(q) || !(qa=gear_entry(H->bots[q],kClassGear[slot][0])))continue;\n"
+    lines[2616-1]="                        if(!bf_giver(q) || !(qa=bf_carrier(H->bots[q],slot)))continue;\n"
     before(2618,"""
                         int requester=bot_index(g_ord[k].from);
                         if(requester>=0 && !bf_call_safe(sqrtf(dd),fp[1]-qp[1],
                              g_hitAt[q]?H->frame-g_hitAt[q]:0xffffffffu,0))continue;
                         if(requester<0 && (dd>3600 || fabsf(fp[1]-qp[1])>4))continue;
+                        if(slot==2 && requester>=0 && bf_low_rocket(requester) &&
+                           kit_gadget_action(H->bots[q],"ammobag")==qa)dd*=.55f;
                         if(player_squad(g_ord[k].from)>0 && player_squad(H->bots[q])==player_squad(g_ord[k].from))dd*=.77f;
                         if(bf_style(q,player_team(H->bots[q]))==BF_TEAM)dd*=.75f;
 """)
     before(2622,"""
             if(!player_soldier(g_ord[k].from))break;
-            bf_jobs[g]=(BFJob){g_ord[k].from,player_soldier(g_ord[k].from),player_soldier(H->bots[g]),
+            bf_save_route(g);\n            bf_jobs[g]=(BFJob){g_ord[k].from,player_soldier(g_ord[k].from),player_soldier(H->bots[g]),
                                bf_kind,H->frame,H->frame,1e6f};
 """)
-    before(2641,"""
-        int status=bf_continue(b);
-        if(status!=1){
-            bot_log("field: cancelled b=%d result=%d age=%u",b,status,H->frame-bf_jobs[b].since);
-            bf_end_give(b);continue;
-        }""")
-    lines[2654-1]=lines[2654-1].replace("t == 36","t == 9")
-    lines[2655-1]=lines[2655-1].replace("t == 60","t == 23")
-    before(2655,"""
-        if(t==23){
-            bf_priority_done(b);
-            int j=bot_index(bf_jobs[b].client);
-            bf_observe(j,bf_jobs[b].kind);bf_drop[b]=H->frame+335;
-            bot_log("field: delivery b=%d recipient=%d kind=%d",b,j,bf_jobs[b].kind);
-        }
-""")
+    # Replace the entire stationary follow/aim/throw sequence, including its timers.
+    lines[2638-1:2660]=["    bf_delivery_tick();\n"]+[""]*22
     before(4649,"static int bf_pick_kind[MAX_BOTS];")
     before(4647,"    g_driveTy[i]=NAN;")
     before(4668,"""            g_driveTy[i]=pp[1];
@@ -164,6 +293,7 @@ static void orders_tick(void)""")
         }""")
     for n in (4640,4658):
         lines[n-1]=lines[n-1].replace("player_ammo(","bf_primary(")
+    before(4640,"    if(kind==PACK_AMMO && (bf_low_rocket(i) || bf_rounds(so,6)==0))return 1;")
     lines[4663-1]="""
             if(!free){
                 if(!g_reviving[i] && !g_inCover[i] && !g_repVeh[i] && !g_rocketVeh[i])
@@ -227,6 +357,11 @@ static void v2_drive(int,BotDrive *);
     before(4318,"    bf_verify_use(i,so);if(so && so!=g_nadeSoldier[i])bf_inventory(i,pl);")
     before(4337,"        if(!g_placeAt[i] && !g_reviving[i] && bp_since_hit(i)>=105 && bf_throw_plan(i,me))continue;")
     before(5446,'#include "recovery.inc"')
+    lines[5446-1]=lines[5446-1].replace('#include "strategy.inc"', '#include "strategy.inc"\n#include "combined.inc"')
+    lines[5446-1]=lines[5446-1].replace('#include "combined.inc"', '#include "combined.inc"\n#include "radio.inc"\n#include "radio_host.inc"')
+    lines[5449-1]=lines[5449-1].replace("bp_strategy();","br_leaders();bp_strategy();br_tick();")
+    lines[5461-1]=lines[5461-1].replace("if(bp_respond(i))continue;", """if(br_moves[i].rank>=8 && br_move(i,pos))continue;
+        if(bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos)) || bp_wing_order(i,pos))continue;""")
     before(5629,'#include "teamplay.inc"\n#include "intel.inc"')
     before(5679,"""#ifdef BF_FIELD
                 if(bf_smoked(eye,chest))continue;

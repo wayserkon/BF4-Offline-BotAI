@@ -54,6 +54,9 @@ static int bp_player_squads(int team,char **pl,int n,const int human[33],int *mo
             int kit=BOT_CLASS(i)&3;
             int need=(kits[dest]&(1<<kit))?0:kit==0?12:kit==2?10:6;
             int rank=(!s?64:0)+16*eligible[i]+need+(s && count[s]<=1?2:0);
+#ifdef BF_FIELD
+            if(bp_spawned[i] && H->frame-bp_spawned[i]<=60)rank+=96;
+#endif
             if(rank>score){best=i;score=rank;}
         }
         if(best<0)break;

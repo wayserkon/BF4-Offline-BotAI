@@ -2,6 +2,23 @@
 #define BF_COMPOSITION_H
 /* Non-pilot roster only. Supply and armour pressure decay independently. */
 typedef struct { unsigned at[3][8],last[3]; int index[3]; } BFNeeds;
+typedef struct {unsigned since,at,reserved;char *volunteer;} BFShortage;
+static inline int bf_need_support(BFShortage *gap,unsigned f,int empty,int contact,int accessible){
+    if(gap->reserved && f>=gap->reserved){gap->reserved=0;gap->volunteer=NULL;}
+    if(!empty || accessible || f<gap->at || f-gap->at>720)gap->since=gap->at=0;
+    if(empty && contact && !accessible){
+        if(!gap->since)gap->since=f;
+        gap->at=f;
+    }
+    return gap->since && f-gap->since>=540;
+}
+static inline int bf_spare(int old,const int *count,const int *squad){
+    int n=count[0]+count[1]+count[2]+count[3];
+    if(n<8 || old<0 || old>3 || old==2 || squad[2] || count[2]*3>=n)return 0;
+    if(old==0)return squad[0]>1 && count[0]>(n+3)/4;
+    if(old==1)return squad[1]>1 && count[1]>(n+5)/6;
+    return count[3]>(n+7)/8;
+}
 static inline void bf_demand(BFNeeds *p,int category,unsigned f,int priority){
     if(category<0 || category>2 || !f)return;
     if(!priority && p->last[category] && f-p->last[category]<90)return;

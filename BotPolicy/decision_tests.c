@@ -4,8 +4,42 @@
 #include "response.h"
 #include "duel.h"
 #include "contact.h"
+#include "flow.h"
+#include "crew.h"
+#include "strength.h"
 #define CHECK(expr) do { if(!(expr)){fprintf(stderr,"line %d: %s\n",__LINE__,#expr);exit(1);} } while(0)
 int main(void){
+    BPForce s={0};float x[BP_FORCE_DIM]={0};
+    bp_count_unit(&s,1,30,.1f,1,0);
+    bp_count_unit(&s,2,100,-1,0,1);
+    bp_force_features(&s,x);
+    CHECK(x[1]==.5f && x[2]==.5f && x[5]==.5f && x[7]==.5f && x[8]==.5f);
+    CHECK(fabsf(x[4]-.65f)<1e-5f && x[6]==.1f && x[9]==.5f && x[10]==.5f);
+    CHECK(bp_force_estimate(x)>=0 && bp_force_estimate(x)<=1);
+    int alternate=0,bail=0,risky=0;
+    for(unsigned j=0;j<1000;j++){
+        float v[]={1,.98f,5,.5f};
+        int a=bf_choose(v,4,11,-1,.025f,j);
+        CHECK(a==0 || a==1);alternate+=a;
+        CHECK(bf_choose(v,4,15,-1,.025f,j)==2);
+        bail+=bp_bail(.1f,0,j);risky+=bp_bail(.1f,1,j);
+        CHECK(!bp_bail(.17f,0,j) && !bp_bail(-1,0,j));
+    }
+    CHECK(alternate>200 && alternate<400 && bail==70 && risky==20);
+    CHECK(bp_dismount(2,48,2,0,1) && !bp_dismount(9,48,2,0,1));
+    CHECK(!bp_dismount(2,48,2,1,1) && !bp_dismount(0,20,0,0,1));
+    CHECK(bp_can_claim(2,1,90,0,.8f,4,1,0,1));
+    CHECK(!bp_can_claim(2,2,90,0,.8f,4,1,0,1));
+    CHECK(!bp_can_claim(2,1,90,1,.8f,4,1,0,1));
+    CHECK(!bp_can_claim(2,1,90,0,.8f,4,1,0,0));
+    CHECK(!bp_can_claim(2,1,8,0,.8f,4,1,0,1));
+    CHECK(!bp_can_claim(2,1,90,0,.8f,4,5,0,1));
+    BFTempo mood={0};char life[2];
+    float base=bf_momentum(&mood,life,100,1,2,99,0);
+    CHECK(bf_momentum(&mood,life,101,1,2,80,1)<base);
+    CHECK(bf_momentum(&mood,life,601,1,2,90,0)>base);
+    CHECK(bf_momentum(&mood,life+1,610,1,2,90,0)==base);
+    printf("Near ties %d/1000, critical exits %d/1000 (exposed %d/1000)\n",alternate,bail,risky);
     unsigned fast=0,slow=0,flickFast=0,flickSlow=0;
     for(unsigned i=0;i<12000;i++){
         BPState s={0};BPHandling h={.swing=1,.cross=.8f,.move=.7f};

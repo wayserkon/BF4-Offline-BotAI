@@ -538,7 +538,7 @@ static unsigned g_fightStart[MAX_BOTS];
     if((H->frame%15==0 && checked[team]!=H->frame) || !g_allocAt[team]){
         checked[team]=H->frame;
 """
-    before(5446,'#define BP_ADVISOR 1\n#include "squad_host.inc"\n#include "movement_host.inc"\n#include "mobility.inc"')
+    before(5446,'#define BP_ADVISOR 1\n#include "squad_host.inc"\n#include "strategy.inc"\n#include "movement_host.inc"\n#include "mobility.inc"')
     before(6874,"    if(!(H->frame%15))bp_advisor_tick();")
     before(6876,"    if(!(H->frame%15))bp_submit();")
     lines[6883-1]=lines[6883-1].replace("hw_off();","bp_disconnect(); hw_off();")
@@ -750,6 +750,24 @@ def main():
     shutil.copyfile(Path(__file__).with_name("shot_check.inc"),args.output/"shot_check.inc")
     for file in ("nav.c", "chat.c", "nav.h", "chat.h", "host.h"):
         shutil.copyfile(args.src / file, args.output / file)
+    # Preserve legacy ! commands. Pass the source channel as metadata and
+    # accept @ mentions without forwarding arbitrary chat to the game logic.
+    bridge=args.output/"chat.c"
+    src=bridge.read_text(encoding="utf-8")
+    edits=[
+        ("w[2][0] == '!'", "(w[2][0] == '!' || w[2][0] == '@')"),
+        ('sizeof g_in[g_inHead].text, "%s", w[2]', r'sizeof g_in[g_inHead].text, "%s%s", nw>3 && !strcmp(w[3],"team")?"\002":"", w[2]'),
+        ('            request(n, words);','''            if(n>=4 && !strcmp(words[0],"admin.say") &&
+               (!strcmp(words[2],"team") || !strcmp(words[2],"squad"))){
+                char answer[2048],*parts[12];
+                int got=rcon_call(n,words,parts,12,answer,sizeof answer);
+                if(g_log)g_log("radio: channel=%s result=%s",words[2],got>0?parts[0]:"timeout");
+            }else request(n,words);''')]
+    for old,new in edits:
+        if src.count(old)!=1:
+            raise SystemExit("Unsupported chat.c bridge")
+        src=src.replace(old,new)
+    bridge.write_bytes(src.encode("utf-8"))
     with (args.output/"nav.c").open("ab") as nav:
         nav.write(b"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n")
     for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):
@@ -760,7 +778,10 @@ def main():
                  "pace.h","pace_weights.h","sequence.inc","route_model.h",
                  "coop.h","coop_weights.h","coop.inc","horizon.inc","priority.inc","composition.h","roster.inc",
                  "player_squads.inc","duel.h","duel_weights.h","contact_host.inc",
-                 "contact.h","contact_weights.h"):
+                 "contact.h","contact_weights.h","strategy.inc","lift.inc",
+                 "station.inc","combined.inc","flow.h","crew.inc","crew.h",
+                 "radio.h","radio.inc","radio_host.inc","command.h","command_weights.h",
+                 "strength.h","strength.inc","strength_weights.h","stores.h","logistics.inc"):
         shutil.copyfile(ROOT/file,args.output/file)
     (args.output / "core.c").write_bytes(result.encode("utf-8"))
     # Include only the pure combat loop and our state in the mock test.

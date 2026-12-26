@@ -110,6 +110,6 @@ static int bf_advance(int i,BotDrive *d,BPTeam *s){
        !bp_team[u->buddy].mobile || bp_team[u->buddy].body!=u->other)return 0;
     /* Normal advance should preserve an existing sprint on clear ground. */
     if(u->action!=1)d->sprint=u->action==2;
-    if(!u->action)d->fwd=.29f;
+    if(!u->action)d->fwd=.57f;
     return 1;
 }

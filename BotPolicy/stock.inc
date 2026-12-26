@@ -13,6 +13,7 @@ static int bf_stock(char *so,int slot,int *mag,int *reserve){
 static int bf_primary(char *pl,int *mag,int *reserve){
     return bf_stock(player_soldier(pl),0,mag,reserve);
 }
+#include "stores.h"
 typedef struct {
     char *life;
     int before,type;

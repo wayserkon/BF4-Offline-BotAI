@@ -41,6 +41,8 @@ typedef struct {
     char *body;
     float start[3],way[3];
     unsigned next,until,attempt;
+    unsigned failed[3],cursor;
+    float blocked[3][3];
 } BFExit;
 static BFExit bf_exit[MAX_BOTS];
 static int bf_exiting(int i){return bf_exit[i].until>H->frame;}
@@ -75,7 +77,11 @@ static void bf_unstick(int i,char *so,BotDrive *d,const float *p,float *x,float 
     float moved=hypotf(p[0]-u->start[0],p[2]-u->start[2]);
     if(u->until){
         int reached=bp_metres(p,u->way)<.85f;
-        if(reached || f>=u->until){
+        if(reached || f>=u->until || (u->until-f<45 && moved<.25f)){
+            if(!reached && moved<.8f){
+                unsigned k=u->cursor++%3;
+                memcpy(u->blocked[k],u->way,12);u->failed[k]=f;
+            }
             bot_log("field: escape_end b=%d moved=%.2f reached=%d",i,moved,reached);
             u->until=0;u->next=f+65;g_pathN[i]=g_pathAt[i]=0;
             memcpy(u->start,p,12);
@@ -104,6 +110,12 @@ static void bf_unstick(int i,char *so,BotDrive *d,const float *p,float *x,float 
         float dx=q[0]-p[0],dz=q[2]-p[2];
         float length=hypotf(dx,dz);
         if(length<1.55f)continue;
+        int repeat=0;
+        for(int h=0;h<3;h++)if(u->failed[h] && f-u->failed[h]<390){
+            float ax=u->blocked[h][0]-p[0],az=u->blocked[h][2]-p[2];
+            if(ax*dx+az*dz>.84f*length*hypotf(ax,az))repeat=1;
+        }
+        if(repeat)continue;
         float dest=atan2f(d->tx-p[0],d->tz-p[2]),a=atan2f(dx,dz);
         float open=__builtin_popcount((unsigned)g_nav->edges[node])/8.f;
         float obs[BF_DIM]={1,cosf(a-angle),sinf(a-angle),cosf(a-dest),open,

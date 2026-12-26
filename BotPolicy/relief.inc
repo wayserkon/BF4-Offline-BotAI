@@ -7,7 +7,7 @@ typedef struct {
     float distance;
 } BFJob;
 static BFJob bf_jobs[MAX_BOTS];
-typedef struct {char *life;unsigned until;float before;int kind;} BFWatch;
+typedef struct {char *life;unsigned until;float before;int kind,entry;} BFWatch;
 static BFWatch bf_watch[MAX_BOTS][3];
 static unsigned bf_recent[MAX_BOTS][3];
 static unsigned bf_voice[3],bf_drop[MAX_BOTS],bf_need[MAX_BOTS][2];
@@ -29,16 +29,22 @@ static float bf_level(int i,int kind){
 static void bf_observe(int i,int kind){
     if(i<0 || i>=H->botCount || kind<1 || kind>2)return;
     float value=bf_level(i,kind);
+    char *body=player_soldier(H->bots[i]);int entry=0;
+    if(kind==1 && bf_low_rocket(i)){
+        int a=gear_entry(H->bots[i],kClassGear[1][1]);
+        if(a==13 || a==14)entry=a==13?2:5;
+    }else if(kind==1 && value>=bf_capacity[i]*.8f && bf_rounds(body,6)==0)entry=6;
+    if(entry)value=bf_rounds(body,entry);
     if(value<0)return;
-    bf_watch[i][kind]=(BFWatch){player_soldier(H->bots[i]),H->frame+390,value,kind};
+    bf_watch[i][kind]=(BFWatch){body,H->frame+390,value,kind,entry};
     bf_recent[i][kind]=H->frame+370;
 }
 static void bf_gain(int i,char *so,BFWatch *w){
     if(!w->until || (H->frame+i)%15)return;
     if(w->life!=so || !so || H->frame>w->until){w->until=0;return;}
-    float now=bf_level(i,w->kind);
+    float now=w->entry?bf_rounds(so,w->entry):bf_level(i,w->kind);
     if(now>w->before+.5f){
-        bot_log("field: gain b=%d kind=%d before=%.1f after=%.1f",i,w->kind,w->before,now);
+        bot_log("field: gain b=%d kind=%d before=%.1f after=%.1f entry=%d",i,w->kind,w->before,now,w->entry);
         bf_need[i][w->kind==1]=0;w->until=0;
     }
 }
@@ -50,15 +56,28 @@ static int bf_claimed(char *pl,int kind){
         if(g_giveOn[j] && bf_jobs[j].client==pl && bf_jobs[j].kind==kind)return 1;
     return 0;
 }
+typedef struct {char *life;unsigned at,key;} BFPulse;
+static BFPulse bf_pulse[MAX_BOTS];
+static struct {int resume;float x,y,z;} bf_route_back[MAX_BOTS];
+static void bf_save_route(int i){
+    BotDrive *d=DRIVE(i);
+    bf_route_back[i].resume=d->mode==3 && !g_hold[i];
+    bf_route_back[i].x=d->tx;bf_route_back[i].y=g_driveTy[i];bf_route_back[i].z=d->tz;
+}
+/* The volume describes the carrier's location, not a guaranteed pickup.
+   X/Z are ground axes. NaN coordinates fail closed. */
+static int bf_in_zone(const float *p,const float *q){
+    return fabsf(p[0]-q[0])<=5.f && fabsf(p[2]-q[2])<=5.f && fabsf(p[1]-q[1])<=1.25f;
+}
 static int bf_giver(int i){
     BotDrive *d=DRIVE(i);
-    return bp_can_supply(i) && !g_boardUntil[i] && !d->nact && !g_inject[i].n &&
+    return bp_can_supply(i) && !g_reviving[i] && !bf_pulse[i].key && !g_boardUntil[i] && !d->nact && !g_inject[i].n &&
            H->frame>=d->reloadUntil && H->frame>=bf_drop[i];
 }
 /* Exclude the two soldiers' collision capsules, not the intervening wall. */
 static int bf_handoff(const float *p,const float *q){
     float r=hypotf(q[0]-p[0],q[2]-p[2]);
-    if(!(r<=16.f) || fabsf(p[1]-q[1])>1.65f)return 0;
+    if(!(r<=16.f && fabsf(p[1]-q[1])<=1.65f))return 0;
     float k=fminf(.35f,.56f/fmaxf(.01f,r)),a[3],b[3];
     for(int j=0;j<3;j++){a[j]=p[j]+(q[j]-p[j])*k;b[j]=q[j]+(p[j]-q[j])*k;}
     a[1]+=1.15f;b[1]+=1.15f;
@@ -73,12 +92,13 @@ static int bf_continue(int i){
     if(!so || so!=job->giver || !client || client!=job->client ||
        player_soldier(client)!=job->life || player_team(pl)!=player_team(client))return -1;
     if(player_vehicle(pl) || player_vehicle(client))return -2;
+    if(g_reviving[i] || g_gliding[i] || g_boardUntil[i] || g_placeAt[i] || g_inCover[i])return -11;
     if(d->manual || d->enemy || (g_hitAt[i] && f-g_hitAt[i]<85))return -3;
     if(f-job->since>720)return -4;
     float p[3],q[3];
     if(!safe_read(so+OFF_SOLDIER_POS,p,12) || !safe_read(job->life+OFF_SOLDIER_POS,q,12))return 0;
     float r=hypotf(p[0]-q[0],p[2]-q[2]);
-    if(!isfinite(r) || fabsf(p[1]-q[1])>4.5f)return -5;
+    if(!isfinite(r) || !(fabsf(p[1]-q[1])<=4.5f))return -5;
     if(g_give[i].walking){
         if(r+.75f<job->distance){job->distance=r;job->progress=f;}
         if(f-job->progress>174)return -6;
@@ -86,23 +106,26 @@ static int bf_continue(int i){
         if(k>=0 && k<H->botCount){
             float value=bf_level(k,job->kind);
             if((job->kind==2 && value>=97) ||
-               (job->kind==1 && bf_capacity[k]>0 && value>bf_capacity[k]*.60f))return -7;
+               (job->kind==1 && bf_capacity[k]>0 && value>bf_capacity[k]*.60f && !bf_low_rocket(k)))return -7;
         }
-    }else if(f-g_give[i].at<=23 && r>10.f)return -8;
-    if((r<=4.5f && g_give[i].walking) || (!g_give[i].walking && f-g_give[i].at==23)){
-        if(fabsf(p[1]-q[1])>1.65f)return -9;
-        if(!bf_handoff(p,q))return -10;
     }
+    if(!bf_in_zone(p,q))return r<=5.f?-9:2;
+    if(!bf_handoff(p,q))return -10;
+    if(d->nact || g_inject[i].n || f<d->reloadUntil || f<d->jumpUntil || f<d->vaultUntil)return 2;
     return 1;
 }
 static void bf_end_give(int i){
     BotDrive *d=DRIVE(i);
-    if(!g_give[i].walking && g_inject[i].n &&
-       (g_inject[i].hash[0]==IN_QUICK_GADGET1 || g_inject[i].hash[0]==IN_THROW_GADGET2)){
-        g_inject[i].n=0;
-    }
     g_giveOn[i]=0;
-    if(!d->manual && !d->enemy){d->aimOn=0;d->aimAt[0]=0;if(d->mode==2)d->mode=0;}
+    if(!d->manual && !d->enemy && d->mode==2 && !strcmp(d->follow,g_give[i].who)){
+        d->mode=0;
+        if(bf_route_back[i].resume && player_soldier(H->bots[i])==bf_jobs[i].giver &&
+           !player_vehicle(H->bots[i]) && !g_reviving[i] && !g_boardUntil[i] && !g_inCover[i]){
+            d->mode=3;d->tx=bf_route_back[i].x;d->tz=bf_route_back[i].z;
+            g_driveTy[i]=bf_route_back[i].y;g_pathN[i]=g_pathAt[i]=0;
+        }
+    }
+    bf_route_back[i].resume=0;
 }
 static int bf_rendezvous(int i,const float *p){
     char *pl=H->bots[i],*so=player_soldier(pl);BotDrive *d=DRIVE(i);
@@ -111,7 +134,7 @@ static int bf_rendezvous(int i,const float *p){
        g_boardUntil[i] || g_inCover[i] || g_gliding[i] || (g_hitAt[i] && f-g_hitAt[i]<95))return 0;
     int kind=bf_need[i][0] && f-bf_need[i][0]<470 && soldier_health(so)<77?2:
         bf_need[i][1] && f-bf_need[i][1]<470?1:0;
-    if(!kind)return 0;
+    if(!kind || bf_recent[i][kind]>f)return 0;
     int team=player_team(pl);float best=32,point[3];int found=0;
     for(int j=0;j<H->botCount;j++){
         if(j==i)continue;
@@ -121,13 +144,12 @@ static int bf_rendezvous(int i,const float *p){
         if(!body || player_team(other)!=team || player_vehicle(other) ||
            !safe_read(body+OFF_SOLDIER_POS,q,12) || fabsf(p[1]-q[1])>2.8f)continue;
         float r=hypotf(q[0]-p[0],q[2]-p[2]);
-        if(!assigned && (r>=best || !gear_entry(other,kClassGear[kind==2?0:2][0])))continue;
+        if(!assigned && (r>=best || !bf_carrier(other,kind==2?0:2)))continue;
         memcpy(point,q,12);found=1;best=r;
         if(assigned)break;
     }
-    if(!found || best>43)return 0;
+    if(!found || best>43 || (bf_in_zone(p,point) && bf_handoff(p,point)))return 0;
     g_hold[i]=0;d->on=1;
-    if(best<4.f){d->mode=0;d->fwd=d->turn=d->strafe=d->sprint=0;return 1;}
-    d->mode=3;d->tx=point[0];d->tz=point[2];g_driveTy[i]=NAN;
+    d->mode=3;d->tx=point[0];d->tz=point[2];g_driveTy[i]=point[1];
     return 1;
 }

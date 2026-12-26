@@ -105,6 +105,17 @@ int main(void){
     equipped[0]=2;
     CHECK(bf_role(3,roster,equipped,local,&needs,2500)==0);
     CHECK(bf_role(0,roster,equipped,local,&needs,510)==0);
+    BFShortage gap={0};
+    CHECK(!bf_need_support(&gap,180,1,1,0));
+    CHECK(bf_need_support(&gap,720,1,1,0));
+    CHECK(!bf_need_support(&gap,900,1,1,1));
+    CHECK(!bf_need_support(&gap,1080,1,1,0));
+    CHECK(!bf_need_support(&gap,1980,1,0,0));
+    CHECK(!bf_spare(3,roster,local));
+    local[2]=0;
+    CHECK(bf_spare(3,roster,local));
+    CHECK(!bf_spare(1,roster,local) && !bf_spare(0,roster,local));
+    local[1]=2;CHECK(bf_spare(1,roster,local));
     printf("Field scenarios: %d passed\n",n);
     return 0;
 }

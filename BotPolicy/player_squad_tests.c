@@ -4,6 +4,8 @@
 #include <string.h>
 #define CHECK(expr) do { if(!(expr)){fprintf(stderr,"line %d: %s\n",__LINE__,#expr);exit(1);} } while(0)
 #define MAX_BOTS 64
+#define BF_FIELD 1
+static unsigned bp_spawned[MAX_BOTS];
 #define SQUAD_SIZE 5
 typedef struct { int team,squad,kit,alive,pilot,vehicle; } Member;
 static Member members[128];
@@ -62,6 +64,9 @@ static int tick(int team,int used){
     return handled;
 }
 int main(void){
+    setup(8,4);bp_spawned[6]=H->frame;
+    CHECK(tick(1,0) && members[6].squad==1 && calls==1);
+    bp_spawned[6]=0;
     setup(8,0);CHECK(!tick(1,0) && calls==0);
     setup(8,1);members[8].squad=0;CHECK(!tick(1,0) && calls==0);
     members[8].squad=1;members[8].alive=0;

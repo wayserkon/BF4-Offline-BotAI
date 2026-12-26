@@ -21,6 +21,12 @@ int main(void){
         assert(fabsf(d)<=3.141593f);
         assert(fabsf(remainderf(d-(i-j)*.01f,6.2831853f))<.027f);
     }
+    BPOrbit o={0};
+    for(int j=0;j<50;j++)assert(!bp_orbit(&o,&a,j,0,0,j%2?-.01f:-6.28f));
+    for(int j=50;j<80;j++)bp_orbit(&o,&a,j,0,0,-.2f*(j-50));
+    assert(bp_orbit(&o,&a,80,0,0,-6));
+    assert(!bp_orbit(&o,&a,81,2,0,-6));
+    assert(!bp_orbit(&o,&b,82,0,0,-1));
     puts("Turn checks passed");
     return 0;
 }

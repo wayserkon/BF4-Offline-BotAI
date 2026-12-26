@@ -115,11 +115,6 @@ static int bf_site(int i,const float *p){
     float a[]={p[0]+.43f,p[1]+.53f,p[2]},b[]={a[0],p[1]-.84f,a[2]},hit[3],normal[3];
     return ray_hit(a,b,hit,normal)>0 && normal[1]>.62f && fabsf(hit[1]-p[1])<.52f;
 }
-static int bf_safe_cache(int i,char *body,const float *me,const float *target){
-    return body && g_give[i].act==13 && hypotf(me[0]-target[0],me[2]-target[2])<=9.f &&
-           kit_gadget_action(H->bots[i],bf_jobs[i].kind==1?"ammobag":"/u_medkit")==13 &&
-           bf_handoff(me,target) && bf_site(i,me);
-}
 static int bf_box_near(const float *p,int team,int kind){
     for(int k=0;k<g_packN;k++){
         float q[3];
@@ -149,14 +144,15 @@ static void bf_offer(void){
         for(int j=0;j<H->botCount;j++){
             BPTeam *m=bp_team+j;
             if(!m->mobile || m->team!=s->team || m->body!=player_soldier(H->bots[j]) ||
-               bp_metres(m->position,s->position)>5.5f ||
-               fabsf(m->position[1]-s->position[1])>1.65f ||
+               !bf_in_zone(s->position,m->position) ||
                bf_recent[j][kind]>f || bf_claimed(H->bots[j],kind))continue;
             float v=bf_level(j,kind);
             /* A full bolt-action rifle may carry fewer rounds than a
                single rifle magazine. Require relative depletion too. */
             float need=(slot==2?bf_capacity[j]*.70f:83.f)-v;
-            if(v<0 || need<=score)continue;
+            int launcher=slot==2 && bf_low_rocket(j);
+            if(launcher)need=fmaxf(need,125);
+            if((v<0 && !launcher) || need<=score)continue;
             if(i!=j && !bf_handoff(s->position,m->position))continue;
             score=need;patient=j;
         }
