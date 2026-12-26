@@ -26,14 +26,14 @@ static void bp_take_lift(int i,int mate){
     for(int j=0;j<H->botCount;j++){
         char *driver=H->bots[j],*v;
         if(i==j || player_team(driver)!=side || !player_soldier(driver) ||
-           !(v=player_vehicle(driver)) || rd32(driver+0x14e0)!=0 || g_exitUntil[j] ||
+           !(v=player_vehicle(driver)) || rd32(driver+0x14e0)!=0 || g_exitUntil[j] || bp_stalled[j]==v ||
            (!is_pilot_bot(j) && !g_sRider[j] && !bp_crew_driver(j)) ||
            (bp_loaded[j] && H->frame-bp_loaded[j]<120) ||
            !vehicle_valid(v) || !vehicle_board_safe(v) || vehicle_bad(v))continue;
         int kind=vehicle_kind(v),heli=kind==VK_TRANSPORT_HELI;
         int same=sq>0 && player_squad(driver)==sq;
-        if(!heli && kind!=VK_LIGHT && kind!=VK_BOAT && kind!=VK_IFV)continue;
-        if(!heli && !same && kind!=VK_LIGHT)continue;
+        int core=bp_key_vehicle(v);
+        if(kind==VK_JET || (!core && kind!=VK_LIGHT && kind!=VK_BOAT))continue;
         int defend=0,k=squad_objective(side,player_squad(driver),&defend);
         float vp[3],fp[3],hp=vehicle_health_frac(v);
         if(k<0 || defend || flag_ours(k,side) || !flag_pos(k,fp) ||
@@ -56,7 +56,7 @@ static void bp_lift_tick(void){
         int j=r->driver;char *pl=H->bots[i],*v=player_vehicle(pl);
         if(!v || v!=r->vehicle || r->body!=player_soldier(pl) || DRIVE(i)->manual ||
            rd32(pl+0x14e0)==0 || !vehicle_valid(v)){r->vehicle=NULL;continue;}
-        if(g_exitUntil[i] || f-r->at<60 || (bp_unloaded[j] && f-bp_unloaded[j]<30))continue;
+        if(g_exitUntil[i] || bp_essential(i,v) || f-r->at<60 || (bp_unloaded[j] && f-bp_unloaded[j]<30))continue;
         int side=player_team(pl),defend=0;float vp[3],fp[3];
         if(!vehicle_pos(v,vp) || !sane_pos(vp))continue;
         if(j<H->botCount && player_vehicle(H->bots[j])==v && player_team(H->bots[j])==side){

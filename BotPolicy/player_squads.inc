@@ -78,6 +78,9 @@ static int bp_player_squads(int team,char **pl,int n,const int human[33],int *mo
 
     /* Preserve formed squads when the player changes squads. Group new
        arrivals by their usual roster set without using a player's seats. */
+#ifdef BF_FIELD
+    if(bp_fleet_enabled[team])return 1;
+#endif
     for(int k=0;k<size && *moves<4;k++){
         int i=available[k];
         if(squad[i] || DRIVE(i)->manual || is_pilot_bot(i))continue;

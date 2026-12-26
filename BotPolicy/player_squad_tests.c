@@ -10,7 +10,7 @@ static unsigned bp_spawned[MAX_BOTS];
 typedef struct { int team,squad,kit,alive,pilot,vehicle; } Member;
 static Member members[128];
 static char *pl[128];
-static struct {unsigned frame; char *bots[MAX_BOTS];} host,*H=&host;
+static struct {unsigned frame; int botCount;char *bots[MAX_BOTS];} host,*H=&host;
 static struct {int manual,enemy;} drive[MAX_BOTS];
 static int g_sRider[MAX_BOTS],g_gliding[MAX_BOTS],g_reviving[MAX_BOTS],g_giveOn[MAX_BOTS],g_placeAt[MAX_BOTS];
 static int n,bots,blocked,calls;
@@ -23,7 +23,7 @@ static int bot_index(char *p){
     for(int i=0;i<bots;i++)if(p==H->bots[i])return i;
     return -1;
 }
-static int player_vehicle(char *p){return ((Member*)p)->vehicle;}
+static char *player_vehicle(char *p){return ((Member*)p)->vehicle?p:NULL;}
 static char *player_soldier(char *p){return ((Member*)p)->alive?p:NULL;}
 static int is_pilot_bot(int i){return members[i].pilot;}
 static char *player_name(char *p,char *nm,int len){(void)nm;(void)len;return p;}
@@ -35,16 +35,22 @@ static int seats(int team,int s){
     return count;
 }
 static int set_squad(char *p,int s){
-    CHECK(bot_index(p)>=0 && s>0 && s<=32);
-    CHECK(seats(player_team(p),s)<5);
+    CHECK(bot_index(p)>=0 && s>=0 && s<=32);
+    CHECK(!s || seats(player_team(p),s)<5);
     calls++;
-    if(s==blocked)return 0;
+    if(s && s==blocked)return 0;
     ((Member*)p)->squad=s;
     return 1;
 }
+static int bp_fleet_enabled[3],bp_fleet_home[3],g_boardUntil[64];
+#define vehicle_valid(v) 1
+#define bp_key_vehicle(v) 1
+#define rd32(x) 0
+#define bp_essential(i,v) 0
+#include "fleet_squads.inc"
 #include "player_squads.inc"
 static void setup(int b,int h){
-    bots=b;n=b+h;blocked=0;H->frame+=300;
+    H->botCount=bots=b;n=b+h;blocked=0;H->frame+=300;
     memset(drive,0,sizeof drive);
     for(int i=0;i<n;i++){
         members[i]=(Member){1,i<b?2+i/5:1,i%4,1,0,0};
@@ -99,6 +105,25 @@ int main(void){
     for(int t=0;t<10;t++){tick(1,0);CHECK(seats(1,1)==5);}
     CHECK(!calls && !tick(2,0));
     for(int i=0;i<63;i++)CHECK((members[i].squad>0)==(i<31));
+    setup(19,1);bp_fleet_enabled[1]=1;
+    for(int i=4;i<19;i+=5)members[i].pilot=1;
+    int human[33]={0,1};
+    for(int step=0;step<30;step++){
+        int moves=0;H->frame+=15;
+        bp_player_squads(1,pl,n,human,&moves);bp_fleet_squads(1,human,&moves);
+        CHECK(moves<=4 && seats(1,1)==5);
+    }
+    CHECK(members[4].squad==2 && members[9].squad==2 && members[14].squad==2);
+    CHECK(seats(1,2)==5 && seats(1,3)==5 && seats(1,4)==5);
+    int adopted=0;
+    for(int i=0;i<19 && adopted<5;i++)if(members[i].squad>2){
+        members[i].vehicle=1;adopted++;
+    }
+    for(int step=0;step<30;step++){
+        int moves=0;H->frame+=15;bp_fleet_squads(1,human,&moves);
+        CHECK(moves<=4 && seats(1,1)==5 && (step<29 || !moves));
+    }
+    for(int i=0;i<19;i++)if(members[i].vehicle)CHECK(members[i].squad==2);
     puts("Player squad fill, persistence, switch, rejection and 64-slot tests passed");
     return 0;
 }

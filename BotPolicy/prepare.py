@@ -362,10 +362,13 @@ static void bp_look_drive(int i,BotDrive *d);
         nav_set_max_expanded(bp_leg<28?6200:bp_leg<90?12000:18000);
 """)
     before(1992,"        nav_set_max_expanded(old_cap);")
-    # Limit the synchronous ground vehicle searches. Keep the original
-    # boat planner and restore all shared limits after the land planner.
+    # Bound synchronous vehicle searches and keep the upstream boat mask.
     before(3404,"static unsigned bp_vleg[MAX_BOTS];")
     before(3406,"    bp_vleg[i]=0;")
+    before(3423,"""        int cap=bp_nav_previous_limit(),partial=nav_partial_ok(),used=nav_partial_used();
+        nav_set_max_expanded(bp_drive_limit(hypotf(tx-st[0],tz-st[2])));""")
+    before(3425,"        bp_vleg[i]=n>0 && nav_partial_used();")
+    before(3426,"""        nav_set_max_expanded(cap);nav_set_partial(partial);nav_set_partial_used(used);""")
     lines[3447-1]="""
     int oldCap=bp_nav_previous_limit(),oldPartial=nav_partial_ok(),oldUsed=nav_partial_used();
     float length=hypotf(gx-from[0],gz-from[2]);
@@ -780,6 +783,7 @@ def main():
                  "player_squads.inc","duel.h","duel_weights.h","contact_host.inc",
                  "contact.h","contact_weights.h","strategy.inc","lift.inc",
                  "station.inc","combined.inc","flow.h","crew.inc","crew.h",
+                 "fleet.h","fleet.inc","fleet_squads.inc","stranded.inc","fleet_radio.inc",
                  "radio.h","radio.inc","radio_host.inc","command.h","command_weights.h",
                  "strength.h","strength.inc","strength_weights.h","stores.h","logistics.inc"):
         shutil.copyfile(ROOT/file,args.output/file)

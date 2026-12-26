@@ -1,12 +1,26 @@
-#include "crew.h"
+#include "fleet.h"
 static char *bp_driver_vehicle[MAX_BOTS],*bp_driver_body[MAX_BOTS];
+static char *bp_stalled[MAX_BOTS];
+static unsigned bp_recent_combat[MAX_BOTS],bp_last_report[MAX_BOTS];
 static unsigned bp_crew_next[MAX_BOTS];
 static int bp_key_vehicle(char *v){
     int k=vehicle_kind(v);
     if(k==VK_TANK || k==VK_IFV || k==VK_AA || k==VK_ATTACK_HELI ||
        k==VK_TRANSPORT_HELI || k==VK_JET)return 1;
     char name[48];vehicle_name(v,name,sizeof name);
-    return strstr(name,"HIMARS") || strstr(name,"M142");
+    return bp_artillery(name) || (k==VK_BOAT && bp_armed_boat(name));
+}
+static int bp_essential(int i,char *v){
+    char *pl=H->bots[i];
+    if(!v || !vehicle_valid(v) || !bp_key_vehicle(v))return 0;
+    int seat=rd32(pl+0x14e0);
+    if(seat<=0 || g_exitUntil[i])return 0;
+    int k=vehicle_kind(v),intended=k!=VK_TRANSPORT_HELI && k!=VK_AA && k!=VK_JET;
+    if(!bp_hold_seat(g_gnGun[i]!=0,intended,seat,g_exitUntil[i],1))return 0;
+    for(int j=0;j<H->botCount;j++)
+        if(j!=i && player_vehicle(H->bots[j])==v && rd32(H->bots[j]+0x14e0)==0 &&
+           !g_exitUntil[j] && player_team(H->bots[j])==player_team(pl))return 1;
+    return 0;
 }
 static int bp_crew_driver(int i){
     char *v=bp_driver_vehicle[i],*pl=H->bots[i];
@@ -21,11 +35,13 @@ static int bp_crew_driver(int i){
 }
 static void bp_keep_driver(int i,char *v){
     bp_driver_vehicle[i]=v;bp_driver_body[i]=player_soldier(H->bots[i]);
+    bp_stalled[i]=NULL;bp_recent_combat[i]=0;
     g_vpathN[i]=0;g_progAt[i]=0;g_owHave[i]=0;
 }
 /* Explicit Get Out orders still use the original command. */
 static void bp_auto_exit(int i,char *v){
     if(!v || !vehicle_valid(v) || player_vehicle(H->bots[i])!=v)return;
+    if(bp_essential(i,v))return;
     if(rd32(H->bots[i]+0x14e0)==0 && bp_key_vehicle(v)){
         if(!is_pilot_bot(i) && !bp_crew_driver(i))bp_keep_driver(i,v);
         return;
@@ -38,6 +54,17 @@ static void bp_driver_risk(int i,char *v,float hp){
     if(hp>.30f || episode[i]!=v)episode[i]=NULL;
     if(!(hp>0 && hp<=.16f) || episode[i] || !bp_key_vehicle(v))return;
     episode[i]=v;
+    if(bp_stalled[i]==v || (bp_recent_combat[i] && H->frame-bp_recent_combat[i]<900) ||
+       bp_since_hit(i)<900 || g_turFire[i] || g_turOn[i] || g_hcFire[i])return;
+    char *people[128];int n=all_players(people,128);float pos[3];
+    if(n<1 || n>128 || !vehicle_pos(v,pos))return;
+    for(int j=0;j<n;j++){
+        char *p=people[j],*body=player_soldier(p),*ride=player_vehicle(p);float q[3];
+        if(ride==v && bot_index(p)>=0 && g_turFire[bot_index(p)])return;
+        if((!body && !ride) || player_team(p)==player_team(H->bots[i]))continue;
+        if(ride?!vehicle_pos(ride,q):!safe_read(body+OFF_SOLDIER_POS,q,12))return;
+        if(!(bp_metres(pos,q)>140))return;
+    }
     if(!bp_bail(hp,vehicle_speed(v)<2 || g_turFire[i],bf_mix(i*391u+H->frame)))return;
     if(vehicle_is_heli(v)){
         float p[3];if(!vehicle_pos(v,p) || !bp_landing(p,0,vehicle_speed(v)))return;
@@ -89,6 +116,7 @@ static void bp_salvage(int i,char *pl,char *so){
     }
 }
 static void bp_passenger(int i,char *pl,char *v){
+    if(bp_essential(i,v))return;
     if(!vehicle_valid(v) || rd32(pl+0x14e0)==0 || g_exitUntil[i] || g_vehHold ||
        vehicle_speed(v)>=6 || (g_gnGun[i] && g_gnTarget[i]))return;
     int kind=vehicle_kind(v);
@@ -118,7 +146,7 @@ static void bp_crew_tick(void){
     unsigned f=H->frame;
     if(!(f%30))bp_vehicle_history();
     for(int i=0;i<H->botCount;i++){
-        if((f+i)%45 || f<bp_crew_next[i])continue;
+        if((f+i)%45 || f<bp_crew_next[i] || f<bp_manual_exit[i])continue;
         char *pl=H->bots[i],*so=player_soldier(pl),*v=player_vehicle(pl);BotDrive *d=DRIVE(i);
         if(!so)continue;
         if(v){if(!d->manual || g_sRider[i])bp_passenger(i,pl,v);continue;}

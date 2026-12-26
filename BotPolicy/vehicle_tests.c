@@ -8,13 +8,14 @@
 enum { VK_TANK,VK_IFV,VK_AA,VK_LIGHT,VK_BOAT,VK_ATTACK_HELI,VK_TRANSPORT_HELI,VK_JET,VK_STATIC };
 static char vehicle,*rides[8],*g_vreg[]={&vehicle};
 static float location[]={22,0,20};
-static int fixture_kind=VK_TANK,occupied,blocked,seat[8],exits[8],g_vregN=1,g_vehHold;
+static int fixture_kind=VK_TANK,occupied,blocked,fixture_seat[8],exits[8],g_vregN=1,g_vehHold;
 static int g_sRider[8],g_exitUntil[8],g_vpathN[8],g_progAt[8],g_owHave[8],g_pilotRideAt[8],
-    g_turFire[8],g_gnGun[8],g_gnTarget[8],g_hitAt[8];
+    g_turFire[8],g_turOn[8],g_gnGun[8],g_gnTarget[8],g_hitAt[8];
 static struct {int n;} g_inject[8];
+static unsigned bp_manual_exit[8];
 static char *fixture_name="M2HB";
 #define player_vehicle(p) rides[bot_index(p)]
-#define rd32(p) seat[bot_index((p)-0x14e0)]
+#define rd32(p) fixture_seat[bot_index((p)-0x14e0)]
 #define vehicle_pos(v,out) (memcpy(out,location,12)!=NULL)
 #define vehicle_kind(v) fixture_kind
 #define vehicle_valid(v) ((v)==&vehicle)
@@ -27,6 +28,7 @@ static char *fixture_name="M2HB";
 #define vehicle_occupied(v) occupied
 #define vehicle_is_heli(v) (fixture_kind==VK_TRANSPORT_HELI)
 #define is_pilot_bot(i) 0
+#define g_hcFire g_turFire
 #define bot_exit_vehicle(i) (exits[i]++)
 #define bp_landing(...) 1
 #define bf_handoff(...) (!blocked)
@@ -36,7 +38,17 @@ static char *gunner_target(int i,const float *gp,float *tp){return host.bots[6];
 #include "strategy.inc"
 #include "station.inc"
 #include "crew.inc"
+#ifndef BP_STRANDED_TEST
 int main(void){
+    CHECK(bp_armed_boat("RCB") && bp_armed_boat("DV15") && !bp_armed_boat("RIB") && !bp_armed_boat("PWC"));
+    CHECK(bp_fit_driver(1,0,0,0,0,1,60)>bp_fit_driver(0,0,1,1,0,1,5));
+    CHECK(bp_fit_driver(1,1,1,0,0,0,300)>bp_fit_driver(1,0,0,0,0,1,10));
+    CHECK(bp_grounded(2699,900,0,0,1)==BP_RETRY && bp_grounded(2700,900,0,0,1)==BP_RELEASE);
+    CHECK(bp_grounded(4900,899,0,0,1)==BP_ANCHOR && bp_grounded(9000,900,1,0,1)==BP_ANCHOR);
+    CHECK(bp_grounded(9000,900,0,1,1)==BP_RETRY && bp_grounded(9000,900,0,0,0)==BP_RETRY);
+    CHECK(bp_stay_gunner(.3f,1,1,1) && !bp_stay_gunner(.3f,0,1,1) && !bp_stay_gunner(.1f,1,1,1));
+    CHECK(!bp_stay_gunner(.9f,0,0,1) && bp_stay_gunner(.9f,0,1,0));
+    BPJet a=bp_jet_axes(2,0,0,25,50);CHECK(a.pitch<0 && a.thrust==1 && !a.roll);
     host.botCount=7;host.frame=900;
     for(int j=0;j<7;j++){
         host.bots[j]=(char*)actors[j];memcpy(actors[j],location,12);
@@ -82,10 +94,12 @@ int main(void){
     rides[6]=NULL;blocked=1;bp_salvage(0,host.bots[0],host.bots[0]);CHECK(!rides[0]);
     blocked=0;bp_salvage(0,host.bots[0],host.bots[0]);CHECK(bp_crew_driver(0));
     bp_auto_exit(0,&vehicle);CHECK(exits[0]==1);
-    rides[1]=&vehicle;seat[1]=1;bp_auto_exit(1,&vehicle);CHECK(exits[1]==1);
+    rides[1]=&vehicle;fixture_seat[1]=1;bp_auto_exit(1,&vehicle);CHECK(!exits[1]);
+    fixture_seat[1]=2;bp_auto_exit(1,&vehicle);CHECK(exits[1]==1);
     fixture_kind=VK_LIGHT;bp_auto_exit(0,&vehicle);CHECK(exits[0]==2);
     fixture_kind=VK_STATIC;fixture_name="M142_HIMARS";bp_auto_exit(0,&vehicle);CHECK(exits[0]==2);
     rides[0]=NULL;CHECK(!bp_crew_driver(0));
     printf("Strategy, mounted weapons and vehicle ownership: %d passed\n",tests);
     return 0;
 }
+#endif

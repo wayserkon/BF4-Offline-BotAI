@@ -3,16 +3,53 @@
 def integrate(lines,before):
     # Player-issued Get Out remains authoritative. Never turn an automated
     # passenger drop into a free tank for the other side.
-    before(2446,"static int bp_crew_driver(int);")
-    before(2539,"        if(bp_crew_driver(i)){g_strandedSince[i]=0;continue;}")
+    before(2446,"""static int bp_crew_driver(int);
+static int bp_essential(int,char *);
+static void bp_adopt(int,char *);
+static unsigned bp_manual_exit[MAX_BOTS];""")
+    lines[2506-1]=lines[2506-1].replace("bot_exit_vehicle(i);","bp_manual_exit[i]=H->frame+900;bot_exit_vehicle(i);")
+    before(2539,"""        bp_adopt(i,veh);
+        if(bp_crew_driver(i) || bp_essential(i,veh)){g_strandedSince[i]=0;continue;}
+        for(int b=0;b<H->botCount && !human;b++)if(b!=i && player_vehicle(H->bots[b])==veh && bp_crew_driver(b))human=1;""")
+    before(2998,"""typedef struct BPHulk BPHulk;
+static BPHulk *bp_scrapping[MAX_BOTS];
+static int bp_scrap(int,char *,int);
+static char *bp_recycle(int,int,const float *);""")
+    before(3001,"    bp_scrapping[i]=NULL;")
+    lines[3017-1]=lines[3017-1].replace("!vehicle_enemy_driver(veh, player_team(pl))",
+        "!(bp_scrapping[i]?bp_scrap(i,veh,0):vehicle_enemy_driver(veh, player_team(pl))!=NULL)")
+    lines[3048-1]=lines[3048-1].replace("d->nact = 1;",'if(bp_scrapping[i] && !bp_scrap(i,veh,1)){end_rocket(i,"recycle cancelled");continue;}\n                d->nact = 1;')
+    before(3074,"        if(!best)best=bp_recycle(i,team,me);")
+    before(3078,'        if(bp_scrapping[i]){bot_log("fleet: recovery target b=%d",i);continue;}')
     before(3207,"static int bp_key_vehicle(char *);")
-    before(3601,"""            if(bp_key_vehicle(veh)){
-                g_vpathN[i]=0;g_vstuckN[i]++;g_progAt[i]=H->frame;
-                g_vreverseUntil[i]=H->frame+90;
-                bot_log("crew: keep driver b=%d",i);return 0;
-            }""")
-    before(3996,'static int bp_landing(const float *,float,float);\n#include "crew.inc"')
-    before(3999,"    bp_crew_tick();")
+    before(3542,"static char *bp_stalled[MAX_BOTS];\nstatic int bp_jammed(int,char *,const float *);")
+    lines[3549-1]=lines[3549-1].replace("d->fwd = 0;", "bp_stalled[i]=NULL;g_progAt[i]=0;d->fwd = 0;")
+    lines[3599-1]=lines[3599-1].replace("memcpy(g_progPos", "bp_stalled[i]=NULL;memcpy(g_progPos")
+    before(3601,"            if(bp_key_vehicle(veh) && bp_jammed(i,veh,vp))return 0;")
+    before(3996,'static int bp_landing(const float *,float,float);\n#include "crew.inc"\n#include "fleet.inc"\n#include "stranded.inc"')
+    before(3999,"    bp_dispatch();bp_crew_tick();")
+    before(4007,"            if(H->frame<bp_manual_exit[i] || H->frame<bp_crew_next[i])continue;")
+    before(4014,"        if(g_exitUntil[i])continue;")
+    lines[4018-1]="""                if(!bp_key_vehicle(veh))for(int b=0;b<H->botCount;b++)
+                    if(b!=i && player_vehicle(H->bots[b])==veh)bot_exit_vehicle(b);
+"""
+    before(4020,"""            if(hf>0 && hf<.30f && (H->frame+i)%30==0)
+                bp_crew_safety(i,veh,hf,bp_stalled[i]==veh);""")
+    before(4379,"""        if(noNode && H->frame-g_trapAt[i]<180)g_noNodeAt[i]=0;""")
+    lines[4023-1]=lines[4023-1].replace("kind == VK_ATTACK_HELI","kind==VK_JET || kind == VK_ATTACK_HELI")
+    before(4030,"            if(kind==VK_JET){bp_air_patrol(i,veh,ok?g:NULL);continue;}")
+    before(4034,"""        char hull[48];vehicle_name(veh,hull,sizeof hull);
+        int artillery=bp_artillery(hull);
+        if(artillery)kind=VK_AA;""")
+    lines[4034-1]=lines[4034-1].replace("kind == VK_TANK", "artillery || (kind==VK_BOAT && bp_key_vehicle(veh)) || kind == VK_AA || kind == VK_TANK")
+    before(4061,"""        if(artillery){drive_vehicle(i,veh,fp[0],fp[2],95.f,f);continue;}
+        if(kind==VK_BOAT && bp_ship(i,veh,vp,fp,f))continue;""")
+    lines[4083-1]=lines[4083-1].replace("bot_exit_vehicle(b);","bp_auto_exit(b,veh);")
+    before(4441,"                    if(bp_key_vehicle(v) || vehicle_bad(v))continue;")
+    before(4817,'#include "fleet_squads.inc"')
+    lines[4826-1]=lines[4826-1].replace("if(bp_player_squads(team,pl,n,human,&moves))continue;",
+        """int filled=bp_player_squads(team,pl,n,human,&moves);
+        if(bp_fleet_squads(team,human,&moves) || filled)continue;""")
     lines[4000-1]=lines[4000-1].replace("!is_pilot_bot(i)","(!bp_crew_driver(i) && !is_pilot_bot(i))")
     before(4016,"            bp_driver_risk(i,veh,hf);")
     before(4453,"""            if(r->state==1 && !r->leaveAt && H->frame-r->at>16*60)driverOk=0;
@@ -179,10 +216,10 @@ static void bf_new_life(int,char *);
     before(2571,"            bf_signal(player_team(pl),2,0);")
     before(2577,"            bf_request(i,so,ORD_NEED_MEDIC);")
     before(2577,"            bf_signal(player_team(pl),0,0);")
-    before(3075,"""        bf_vehicle_seen[i]=H->frame;
+    before(3075,"""        if(!bp_scrapping[i])bf_vehicle_seen[i]=H->frame;
         if(bf_gadget_count(pl,la)==0)continue;""")
     before(3039,"""                if(bf_launcher(pl)==0){end_rocket(i,"launcher empty");continue;}""")
-    before(3076,"            bf_signal(player_team(H->bots[i]),1,0);")
+    before(3076,"            if(!bp_scrapping[i])bf_signal(player_team(H->bots[i]),1,0);")
     before(4349,"            bf_signal(player_team(H->bots[i]),1,0);")
     lines[2554-1]="#define SELF_REQUEST_COOLDOWN (17 * 60)\n"
     lines[2590-1]=lines[2590-1].replace("static void orders_tick(void)", """
@@ -359,7 +396,9 @@ static void v2_drive(int,BotDrive *);
     before(5446,'#include "recovery.inc"')
     lines[5446-1]=lines[5446-1].replace('#include "strategy.inc"', '#include "strategy.inc"\n#include "combined.inc"')
     lines[5446-1]=lines[5446-1].replace('#include "combined.inc"', '#include "combined.inc"\n#include "radio.inc"\n#include "radio_host.inc"')
-    lines[5449-1]=lines[5449-1].replace("bp_strategy();","br_leaders();bp_strategy();br_tick();")
+    lines[5446-1]=lines[5446-1].replace('#include "radio_host.inc"', '#include "radio_host.inc"\n#include "fleet_radio.inc"')
+    lines[5449-1]=lines[5449-1].replace("bp_strategy();","br_leaders();bp_strategy();br_tick();bp_help_tick();")
+    before(5461,"        if(bp_help_route(i,pos))continue;")
     lines[5461-1]=lines[5461-1].replace("if(bp_respond(i))continue;", """if(br_moves[i].rank>=8 && br_move(i,pos))continue;
         if(bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos)) || bp_wing_order(i,pos))continue;""")
     before(5629,'#include "teamplay.inc"\n#include "intel.inc"')
