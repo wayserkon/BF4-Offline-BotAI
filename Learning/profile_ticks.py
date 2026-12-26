@@ -8,6 +8,7 @@ SAMPLE = re.compile(r"^(\d\d:\d\d:\d\d) perf: ([\d.]+) ms a tick \((\d+) bots\) 
 COST = re.compile(r" (\w+) ([\d.]+)/([\d.]+)")
 POOL = re.compile(r"^\d\d:\d\d:\d\d jobs: workers=(\d+)$")
 COUNTERS = re.compile(r"^\d\d:\d\d:\d\d jobs: (submitted=\d+ .+)$")
+PLANNER = re.compile(r"^\d\d:\d\d:\d\d planner: (limit=\d+ .+)$")
 PAIR = re.compile(r"^\d\d:\d\d:\d\d formation: pair b=\d+ peer=\d+ join=1 priorSplit=1 "
                   r"from=([\d.]+) to=([\d.]+) move=([\d.]+)$")
 
@@ -23,10 +24,11 @@ def ticks(lines):
             jobs = {"workers": int(pool[1])}
             pairs = move = later = 0
             continue
-        counters = COUNTERS.match(line)
+        counters = COUNTERS.match(line) or PLANNER.match(line)
         if counters:
             for key, value in re.findall(r"(\w+)=(\d+)", counters[1]):
-                if key in {"submitted","routes","fallback","late","tactics","stale","levels"}:
+                if key in {"submitted","routes","fallback","late","tactics","stale","levels",
+                           "limit","exhausted","changed","broken","swim","legs"}:
                     jobs["jobs_"+key] = int(value)
             continue
         pair = PAIR.match(line)

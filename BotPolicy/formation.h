@@ -2,6 +2,16 @@
 #define BP_FORMATION_H
 #include "route_model.h"
 #include "formation_weights.h"
+#include "field_returns.h"
+static inline float bpf_return(const float *x,const float *a,const float *b,const float *c,float d){
+    for(int k=0;k<16;k++){
+        float h=b[k];
+        for(int j=0;j<9;j++)h+=x[j]*a[j*16+k];
+        d+=tanhf(h)*c[k];
+    }
+    return fminf(1,fmaxf(0,d));
+}
+#define BPF_RETURN(key,x) bpf_return((x),bpf_##key##_a,bpf_##key##_b,bpf_##key##_c,bpf_##key##_d[0])
 /* 0 = another approach, 1 = follow a nearby squadmate. Fit the two
    conditional returns separately. Only update when both were available. */
 typedef struct {BFRouter arm[2];} BPFormation;

@@ -30,6 +30,9 @@ static BPChoice bpf_context(int i,int j,const float *p,float hp,float height,flo
     float x[]={c.x[1],c.x[2],c.x[3],c.x[4],c.x[5],c.x[6],c.x[7],c.x[8],
         bf_unit(nearby/4.f),a->medic || b->medic,bf_unit(1-fabsf(height)*.045f),split};
     c.prior=bpf_prior(x);
+#if BPF_PAIRED
+    c.prior+=.4f*(BPF_RETURN(join,c.x)-BPF_RETURN(split,c.x));
+#endif
     return c;
 }
 static void bpf_record(int i,int j,BPChoice c){

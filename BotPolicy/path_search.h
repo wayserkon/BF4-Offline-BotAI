@@ -15,6 +15,7 @@ typedef struct {
     float blocks[BPN_BLOCKS][4];
     int nodes[BPN_LENGTH];
     uint64_t first;
+    int expanded,allowLeg,leg,swam;
 } BPNPath;
 static inline void bpn_quality(const BPNMap *m,int id,float *out){
     float x[12];
@@ -77,26 +78,34 @@ static int bpn_direct(const BPNMap *m,int u,int v){
         if(twice> -dz){e-=dz;a=sx;}
         if(twice<dx){e+=dx;b=sz;}
         int d=b>0?2-a:b<0?6+a:a>0?0:4;
-        u=bpn_next(m,u,d);
+        u=bpn_step(m,u,d);
         if(u<0 || (u!=v && (m->v[u].links&(1u<<26))))return 0;
         x+=a;z+=b;
     }
     return u==v;
 }
-/* Bounded weighted A*. Only full paths are returned. Water, ladders,
-   masked roads and exceptional links retain the host's planner. */
+/* Preserve the original destination when returning an intermediate leg.
+   A swim may end only at a connected dry exit, never in open water. */
 static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
+    job->expanded=job->leg=job->swam=0;
     if((unsigned)job->start>=m->n || (unsigned)job->end>=m->n ||
        job->start==job->end || (unsigned)job->count>BPN_BLOCKS)return 0;
     float goal[3];bpn_pos(m,job->end,goal);
+    float start[3];bpn_pos(m,job->start,start);
+    float initial=hypotf(start[0]-goal[0],start[2]-goal[2]);
+    float best=initial-18;
+    int approach=-1;
     w->n=w->used=0;memset(w->seen,0,sizeof w->seen);
     bpn_push(w,job->start,-1,0,0);
-    while(w->n){
-        int k=bpn_pop(w),id=w->v[k].id;
-        if(id==job->end){
+    while(w->n || approach>=0){
+        int k=w->n?bpn_pop(w):approach,id=w->v[k].id;
+        job->expanded=w->used;
+        if(id==job->end || (!w->n && k==approach)){
+            job->leg=id!=job->end;
             int n=0;
             for(;k>=0;k=w->v[k].parent){
                 if(n>=BPN_LENGTH)return 0;
+                if(m->v[w->v[k].id].links&BPN_WATER)job->swam=1;
                 job->nodes[n++]=w->v[k].id;
             }
             for(int j=0;j<n/2;j++){
@@ -107,15 +116,23 @@ static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
                 job->first|=UINT64_C(1)<<k;
             return n;
         }
+        if(job->allowLeg && initial>=36 && !(m->v[id].links&BPN_WATER) &&
+           bpn_degree(m->v[id].links)>=4){
+            float here[3];bpn_pos(m,id,here);
+            float left=hypotf(here[0]-goal[0],here[2]-goal[2])+
+                       1.4f*fabsf(here[1]-goal[1])+.04f*w->v[k].cost;
+            if(left<best){best=left;approach=k;}
+        }
         for(int d=0;d<8;d++){
-            int j=bpn_next(m,id,d);
+            int j=bpn_step(m,id,d);
             if(j<0 || !m->v[j].links)continue;
             float p[3];bpn_pos(m,j,p);
             if(bpn_block(p,job->blocks,job->count))continue;
             unsigned terrain=m->v[j].links>>24;
             float weight=(terrain&3)==1?.6f:(terrain&3)==2?.85f:1;
             if(terrain&4)weight*=6;
-            if(bpn_degree(m->v[j].links)<8)weight*=1.5f;
+            if(m->v[j].links&BPN_WATER)weight=4;
+            else if(bpn_degree(m->v[j].links)<8)weight*=1.5f;
             float cost=w->v[k].cost+m->step*(d&1?1.414214f:1)*weight+
                        2*fmaxf(0,p[1]-m->v[id].y);
             float h=1.13f*hypotf(p[0]-goal[0],p[2]-goal[2])+.50f*fabsf(p[1]-goal[1]);

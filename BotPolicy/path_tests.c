@@ -45,10 +45,29 @@ int main(int argc,char **argv){
     REQUIRE(bpn_route(&m,&path,&scratch)==5);
     REQUIRE((path.first&3)==3 && !(path.first&16));
     REQUIRE(!bpn_direct(&m,0,1) && bpn_direct(&m,0,6));
+    v[6].links|=BPN_WATER;
+    REQUIRE(bpn_next(&m,0,0)<0 && bpn_step(&m,0,0)==6);
+    REQUIRE(bpn_route(&m,&path,&scratch)==5 && path.swam && !path.leg);
+    v[6].links&=~BPN_WATER;
     path.count=1;path.blocks[0][0]=2;path.blocks[0][3]=.5f;
     REQUIRE(!bpn_route(&m,&path,&scratch));
     path.count=0;path.end=7;REQUIRE(!bpn_route(&m,&path,&scratch));
     path.end=-1;REQUIRE(!bpn_route(&m,&path,&scratch));
+    BPNCell cells[6*32*3]={0};
+    BPNMap longMap={32,3,6*32*3,0,0,2,2,cells};
+    for(int k=0;k<16;k++){
+        int u=(32+k)*6;
+        link_pair(&longMap,u,u+6,0);
+        link_pair(&longMap,u,u+192,2);
+        link_pair(&longMap,u,u-192,6);
+    }
+    path=(BPNPath){.start=192,.end=372};
+    REQUIRE(!bpn_route(&longMap,&path,&scratch));
+    path.allowLeg=1;
+    int n=bpn_route(&longMap,&path,&scratch);
+    REQUIRE(n>10 && path.leg && path.end==372 && path.nodes[n-1]==282);
+    path.end=192+17*6;
+    REQUIRE(!bpn_route(&longMap,&path,&scratch));
     REQUIRE(bp_gap_chance(6,.5f,1.7f,3,0,0)>.87f);
     REQUIRE(!bp_gap_chance(6,.5f,1.7f,.5f,0,0));
     REQUIRE(!bp_gap_chance(6,.5f,1.7f,3,-3,0));

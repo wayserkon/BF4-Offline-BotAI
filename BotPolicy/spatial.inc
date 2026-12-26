@@ -212,12 +212,17 @@ static int sp_order(int i,const float *p){
             float ux=mate[0]+ahead*vx-p[0],uz=mate[2]+ahead*vz-p[2],len=hypotf(ux,uz);
             if(len>3){
                 int arm[12],mask=0;float score[2]={-1e6f,-1e6f};
+                int rejoin=bpf_reunion(i,peer);
                 for(int j=0;j<12;j++){
                     float x=q[j][0]-p[0],z=q[j][2]-p[2],d=hypotf(x,z);
                     float sep=bp_metres(q[j],bp_team[peer].position);
                     arm[j]=(ux*x+uz*z>.70f*d*len && (range<=15 || sep<range-1) &&
                         fabsf(q[j][1]-bp_team[peer].position[1])<fmaxf(3,fabsf(p[1]-bp_team[peer].position[1])+.2f));
                     if(arm[j] && range>10)prob[j]+=1.4f*bf_unit((range-sep)/12);
+                    if(arm[j] && rejoin){
+                        float meet=hypotf(x-ux,z-uz);
+                        prob[j]+=1.9f*bf_unit((len-meet)/12)-.9f*bf_unit((3-meet)/3);
+                    }
                     if(d<3)continue;
                     mask|=1<<arm[j];score[arm[j]]=fmaxf(score[arm[j]],prob[j]);
                 }
@@ -265,6 +270,26 @@ static int sp_order(int i,const float *p){
         g_pathN[i]=g_pathAt[i]=0;
     }
     if(r->body!=s->body || r->side!=side || f-r->start>=285)return 0;
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+    /* After reaching a meeting point, allow one short continuation along
+       the same mate's route. End on contact, reassignment or loss of progress. */
+    if(r->wasSplit && r->formation.valid && r->formation.join && !r->contact &&
+       (r->arrived || f-r->start>=162) && f-r->start<264 &&
+       (unsigned)r->pair<H->botCount && bp_team[r->pair].body==r->mate &&
+       bp_team[r->pair].team==side && bp_team[r->pair].squad==r->squad &&
+       s->squad==r->squad && bp_team[r->pair].mobile && !bp_recall[i] &&
+       !bp_recall[r->pair] && !DRIVE(i)->enemy && !DRIVE(i)->manual){
+        BPTeam *peer=bp_team+r->pair;
+        float sep=bp_metres(p,peer->position);
+        if(sep>9 && sep<38 && sep<r->separation+4 && DRIVE(r->pair)->mode==3 &&
+           (r->arrived || (r->atMove>=0 && r->atMove<r->separation-1))){
+            BotDrive *d=DRIVE(i);
+            d->tx=peer->position[0];d->tz=peer->position[2];
+            g_driveTy[i]=peer->position[1];g_stopNear[i]=5;
+            return 1;
+        }
+    }
+#endif
 #if defined(BF_DUEL) || defined(BF_SPATIAL_LIVE)
     if(r->arrived || f-r->start>=162)return 0;
 #endif

@@ -892,7 +892,7 @@ def main():
     nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
-                 "gap.h","gap.inc","gap_weights.h","formation_weights.h"):
+                 "gap.h","gap.inc","gap_weights.h","formation_weights.h","field_returns.h"):
         shutil.copyfile(ROOT/file,args.output/file)
     for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):
         shutil.copyfile(ROOT/file,args.output/file)

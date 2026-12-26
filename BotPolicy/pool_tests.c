@@ -121,7 +121,12 @@ int main(int argc,char **argv){
     REQUIRE(bpn_plan(0,pos,22,0,0)==-1 && drain());
     g_nav->edges[60]&=~1;
     REQUIRE(bpn_plan(0,pos,22,0,0)==0 && bpn_reject==4);
+    REQUIRE(bpn_changed==2);
+    bpn_pump();
+    REQUIRE(!bpn_changed && bpn_step(&bpn_map,60,0)<0);
     g_nav->edges[60]|=1;
+    bpn_sweep=0;bpn_pump();
+    REQUIRE(bpn_step(&bpn_map,60,0)==66);
     REQUIRE(bpn_plan(0,pos,22,0,0)==-1 && drain());
     REQUIRE(bpn_plan(0,pos,22,0,0)==1 && g_path[0][0]==22);
     for(int k=0;k<32;k++){

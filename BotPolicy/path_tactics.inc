@@ -18,16 +18,25 @@ static int bpn_assess(const BPNMap *m,BPNScene *s){
     }
     int chosen[12],vertical[2]={-1,-1};float value[2]={-1e6f,-1e6f};
     unsigned seed=s->seed;
+    int rendezvous=-1;
+    float closest=1e6f;
     for(int k=0;k<r.n;k++){
         seed=seed*1664525u+1013904223u;
         int slot=k<12?k:1+(int)((seed>>8)%k);
         if(slot<12)chosen[slot]=k;
+        if(s->regroup && r.depth[k]>=2 && bpn_degree(m->v[r.id[k]].links)>=3){
+            float q[3];bpn_pos(m,r.id[k],q);
+            float cost=bpn_dist(q,s->meeting)+.18f*m->step*r.depth[k]+
+                .45f*fabsf(q[1]-s->meeting[1]);
+            if(cost<closest){closest=cost;rendezvous=k;}
+        }
         float h=m->v[r.id[k]].y-s->p[1];
         if(fabsf(h)<2.6f)continue;
         int dir=h<0;float q[3];bpn_pos(m,r.id[k],q);
         float priority=da-bpn_dist(q,s->flags[0])-.36f*r.depth[k]+.52f*bpn_degree(m->v[r.id[k]].links);
         if(priority>value[dir]){value[dir]=priority;vertical[dir]=k;}
     }
+    if(rendezvous>=0)chosen[9]=rendezvous;
     for(int k=0;k<2;k++)if(vertical[k]>=0){
         int present=0;for(int j=1;j<12;j++)present|=chosen[j]==vertical[k];
         if(!present)chosen[10+k]=vertical[k];
@@ -82,11 +91,23 @@ static int bpn_scene(int i,int a,int b,int root,const float *p,unsigned seed,
     z->owner[0]=sp_control(a,s->side);z->owner[1]=sp_control(b,s->side);
     z->crowd=bp_flags[a].close[s->side]/3.f;
     memcpy(z->p,p,12);memcpy(z->flags[0],bp_flags[a].pos,12);memcpy(z->flags[1],bp_flags[b].pos,12);
-    z->allies=z->reports=0;
+    z->allies=z->reports=z->regroup=0;
     for(int j=0;j<H->botCount;j++){
         BPTeam *ally=bp_team+j;
         if(!ally->mobile || ally->team!=self->team)continue;
         if(j!=i)memcpy(z->ally[z->allies++],ally->position,12);
+#ifdef BP_ROUTE_FIELD
+        if(j!=i && ally->squad==self->squad && bpf_reunion(i,j) && DRIVE(j)->mode==3 &&
+           bp_metres(p,ally->position)<49){
+            BotDrive *d=DRIVE(j);
+            float dx=d->tx-ally->position[0],dz=d->tz-ally->position[2];
+            float t=d->enemy?0:fminf(1,7/fmaxf(1,hypotf(dx,dz)));
+            z->meeting[0]=ally->position[0]+t*dx;
+            z->meeting[1]=ally->position[1];
+            z->meeting[2]=ally->position[2]+t*dz;
+            z->regroup=isfinite(z->meeting[0]+z->meeting[2]);
+        }
+#endif
         if(ally->reported && H->frame-ally->reported<=180)memcpy(z->report[z->reports++],ally->contact,12);
     }
     bpn_post(t,1);return -1;

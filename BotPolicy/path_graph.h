@@ -9,6 +9,7 @@
 /* Compact, immutable graph owned by the path jobs. Links encode the actual
    destination layer, never assume two neighbours share a layer index. */
 typedef struct {float y; uint32_t links;} BPNCell;
+enum {BPN_WATER=1u<<27};
 typedef struct {int w,h,n;float x,z,step;unsigned serial;BPNCell *v;} BPNMap;
 static const int bpn_x[8]={1,1,0,-1,-1,-1,0,1},bpn_z[8]={0,1,1,1,0,-1,-1,-1};
 static int bpn_init(BPNMap *a,const NavGrid *g){
@@ -18,25 +19,37 @@ static int bpn_init(BPNMap *a,const NavGrid *g){
     *a=(BPNMap){g->w,g->h,n,g->x0,g->z0,g->cell,g->serial,calloc(n,sizeof(BPNCell))};
     return a->v!=NULL;
 }
-static void bpn_copy(BPNMap *a,const NavGrid *g,int i){
-    if((g->flags[i]&3)!=1 || !isfinite(g->height[i]))return;
+static void bpn_copy_mode(BPNMap *a,const NavGrid *g,int i,int swim){
+    if(!(g->flags[i]&NAV_WALKABLE) || (!swim && (g->flags[i]&NAV_WATER)) ||
+       !isfinite(g->height[i]))return;
     BPNCell *v=a->v+i;v->y=g->height[i];
     int x=i/6%a->w,z=i/6/a->w;
     for(int d=0;d<8;d++)if(g->edges[i]&(1<<d)){
         if((unsigned)(x+bpn_x[d])>=a->w || (unsigned)(z+bpn_z[d])>=a->h)continue;
         int j=nav_step_node(g,i,d);
-        if((unsigned)j>=a->n || (g->flags[j]&3)!=1 || !isfinite(g->height[j]) ||
-           j/6!=i/6+bpn_x[d]+a->w*bpn_z[d] || fabsf(g->height[j]-v->y)>2.6f)continue;
+        if((unsigned)j>=a->n || !(g->flags[j]&NAV_WALKABLE) || !isfinite(g->height[j]) ||
+           j/6!=i/6+bpn_x[d]+a->w*bpn_z[d])continue;
+        int wet=(g->flags[j]|g->flags[i])&NAV_WATER;
+        if((wet && !swim) || fabsf(g->height[j]-v->y)>(wet?5.f:2.6f))continue;
         v->links|=(1u+j%6)<<(3*d);
     }
     /* Keep diagonal-only corners out of both tactical reach and A*. */
     for(int d=1;d<8;d+=2)if(!(v->links&(7u<<(3*(d-1)))) &&
                            !(v->links&(7u<<(3*((d+1)&7)))))
         v->links&=~(7u<<(3*d));
+    if(v->links && (g->flags[i]&NAV_WATER))v->links|=BPN_WATER;
 }
-static inline int bpn_next(const BPNMap *a,int i,int d){
+static inline void bpn_copy(BPNMap *a,const NavGrid *g,int i){
+    bpn_copy_mode(a,g,i,0);
+}
+static inline int bpn_step(const BPNMap *a,int i,int d){
     int h=(a->v[i].links>>(3*d))&7;
     return h?(i/6+bpn_x[d]+a->w*bpn_z[d])*6+h-1:-1;
+}
+/* Local tactical positions and passage training stay on dry ground. */
+static inline int bpn_next(const BPNMap *a,int i,int d){
+    int v=bpn_step(a,i,d);
+    return v<0 || ((a->v[i].links|a->v[v].links)&BPN_WATER)?-1:v;
 }
 static inline void bpn_pos(const BPNMap *a,int i,float *p){
     p[0]=a->x+(i/6%a->w)*a->step;p[1]=a->v[i].y;p[2]=a->z+(i/6/a->w)*a->step;

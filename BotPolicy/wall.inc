@@ -73,7 +73,7 @@ static void bp_corner(int i,char *body,BotDrive *d,const float *p,float *x,float
         float obs[BF_DIM]={1,speed,blocked[1],count/3.f,side!=0,side*1.f,
             side*(blocked[2]-blocked[0]),(side!=0)*speed,(side!=0)*blocked[1]};
         float explore=(bf_mix(f*23u+71u*i+j*2341u)>>8)/16777216.f;
-        float score=(float)bf_rank(&bp_clearance,obs)+.10f*explore;
+        float score=.55f*(float)bf_rank(&bp_clearance,obs)+.45f*BPF_RETURN(corner,obs)+.10f*explore;
         if(score>best){
             best=score;s->shift=side;s->trial=1;
             memcpy(s->obs,obs,sizeof obs);memcpy(s->target,q,12);
