@@ -8,6 +8,9 @@ typedef struct {
 #if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
     BPChoice formation;
     float distance;
+    int pair,squad,wasSplit;
+    char *mate;
+    float separation,mateHealth,atMove;
 #endif
 #ifdef BF_DUEL
     float pos[3],da,db;
@@ -27,6 +30,9 @@ static float sp_eval(const float *x){
 static int sp_control(int k,int side){
     return flag_ours(k,side)?1:flag_ours(k,3-side)?-1:0;
 }
+#ifdef BP_JOBS
+#include "path_tactics.inc"
+#endif
 static void sp_watch(int i,unsigned f){
     SpMove *r=sp_move+i;if(!r->start)return;
     BPTeam *s=bp_team+i;
@@ -47,6 +53,11 @@ static void sp_watch(int i,unsigned f){
         float dy=r->goal[1]-r->origin;
         if(fabsf(dy)>=2.6f && (s->position[1]-r->origin)*(dy>0?1:-1)>=2.4f)r->changed=1;
     }
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+    if(!lost && r->formation.valid && r->atMove<0 && (r->arrived || f-r->start>=162) &&
+       (unsigned)r->pair<H->botCount && bp_team[r->pair].body==r->mate && bp_team[r->pair].mobile)
+        r->atMove=bp_metres(s->position,bp_team[r->pair].position);
+#endif
     if(!lost && !invalid && f-r->start<360)return;
     float damage=lost?1:bf_unit((r->hp-soldier_health(s->body))/100);
     int after=invalid?r->first:sp_control(r->idx[0],r->side)+sp_control(r->idx[1],r->side);
@@ -55,6 +66,18 @@ static void sp_watch(int i,unsigned f){
         float progress=lost?0:bf_unit((r->distance-bp_metres(r->goal,s->position))/fmaxf(4,r->distance));
         float value=.40f*(r->arrived?1:progress)+.22f*r->contact+
                     .23f*(1-damage)+.15f*(after>r->first);
+        int j=r->pair;
+        if(!lost && (unsigned)j<H->botCount && r->mate && bp_team[j].body==r->mate &&
+           bp_team[j].team==r->side && bp_team[j].squad==r->squad && s->squad==r->squad && bp_team[j].mobile){
+            float now=bp_metres(s->position,bp_team[j].position);
+            float end=r->atMove<0?now:r->atMove;
+            float group=.65f*bf_unit((r->separation-end+3)/9)+.35f*bf_unit((r->separation-now+3)/12);
+            float protected=1-bf_unit((r->mateHealth-soldier_health(r->mate))/80);
+            float support=DRIVE(j)->enemy && r->contact && now<24;
+            value=.69f*value+.10f*protected+.06f*support+.15f*(r->formation.join?group:bf_unit(end/13));
+            if(bpf_trial)bot_log("formation: pair b=%d peer=%d join=%d priorSplit=%d from=%.1f to=%.1f move=%.1f",
+                i,j,r->formation.join,r->wasSplit,r->separation,now,end);
+        }
         bpf_feedback(&r->formation,lost?0:value);
     }
 #endif
@@ -86,7 +109,11 @@ static int sp_order(int i,const float *p){
        !bp_can_rotate(i) || is_pilot_bot(i) || g_inject[i].n || g_gliding[i] ||
        g_hold[i] || g_prone[i] || DRIVE(i)->mode!=3 || DRIVE(i)->nact)return 0;
     if(!r->start){
-        if(f<sp_after[i] || (f/15+i)%3)return 0;
+        int pending=0;
+#ifdef BP_JOBS
+        pending=bpn_ready() && InterlockedCompareExchange(&bpn_tactics[i].task.state,0,0);
+#endif
+        if(!pending && (f<sp_after[i] || (f/15+i)%3))return 0;
         sp_after[i]=f+60;
         int a=-1,b=-1,ally=-1,report=-1;
         float da=1e6f,db=1e6f,gap=1e6f,danger=41;
@@ -123,23 +150,35 @@ static int sp_order(int i,const float *p){
         if(root<0)return 0;
         int nodes[12];float cost[12],q[12][3],x[12][16],prob[12],tmp[2],scratch[2][3];
         unsigned seed=bf_mix(7151u*i+7309u*f);
-        if(v2_search(g_nav,root,0,0,tmp,scratch,nodes,cost,seed)<12)return 0;
+        int async=0;
+#ifdef BP_JOBS
+        if(bpn_ready()){
+            async=bpn_scene(i,a,b,root,p,seed,nodes,prob);
+            if(async<0)return 0;
+        }
+#endif
+        if(!async && v2_search(g_nav,root,0,0,tmp,scratch,nodes,cost,seed)<12)return 0;
         nav_node_pos(g_nav,root,q[0]);
         if(bp_metres(p,q[0])>3 || fabsf(p[1]-q[0][1])>1.5f)return 0;
         float hp=soldier_health(s->body),top=-1e9f,total=0;
         int own=sp_control(a,side),second=sp_control(b,side);
         for(int j=0;j<12;j++){
             nav_node_pos(g_nav,nodes[j],q[j]);
-            float d=bp_metres(q[j],bp_flags[a].pos),e=bp_metres(q[j],bp_flags[b].pos);
             float *z=x[j];
-            z[0]=(da-d)/20;z[1]=(db-e)/20;z[2]=d/48;z[3]=e/70;
-            z[4]=(q[j][1]-p[1])/7;z[5]=cost[j]/22;z[6]=__builtin_popcount(g_nav->edges[nodes[j]])/8.f;
-            z[7]=bp_metres(q[j],bp_team[ally].position)/28;
-            z[8]=report>=0?(danger-bp_metres(q[j],bp_team[report].contact))/20:0;
-            z[9]=hp/100;z[10]=own;z[11]=second;z[12]=bp_flags[a].close[side]/3.f;
-            z[13]=report>=0;z[14]=report>=0?danger/40:0;z[15]=gap/28;
-            for(int k=0;k<16;k++)z[k]=fmaxf(-1,fminf(1,z[k]));
-            prob[j]=sp_eval(z);
+            if(async){
+                z[0]=fminf(1,fmaxf(-1,(da-bp_metres(q[j],bp_flags[a].pos))/20));
+                cost[j]=bp_metres(p,q[j]);
+            }else{
+                float d=bp_metres(q[j],bp_flags[a].pos),e=bp_metres(q[j],bp_flags[b].pos);
+                z[0]=(da-d)/20;z[1]=(db-e)/20;z[2]=d/48;z[3]=e/70;
+                z[4]=(q[j][1]-p[1])/7;z[5]=cost[j]/22;z[6]=__builtin_popcount(g_nav->edges[nodes[j]])/8.f;
+                z[7]=bp_metres(q[j],bp_team[ally].position)/28;
+                z[8]=report>=0?(danger-bp_metres(q[j],bp_team[report].contact))/20:0;
+                z[9]=hp/100;z[10]=own;z[11]=second;z[12]=bp_flags[a].close[side]/3.f;
+                z[13]=report>=0;z[14]=report>=0?danger/40:0;z[15]=gap/28;
+                for(int k=0;k<16;k++)z[k]=fmaxf(-1,fminf(1,z[k]));
+                prob[j]=sp_eval(z);
+            }
 #if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
             if(report>=0 && danger<65 && fabsf(q[j][1]-p[1])<2.5f && cost[j]>2){
                 BPEView v={.hp=hp,.range=danger,.pressure=1-.55f*danger/65,.motion=.65f,
@@ -156,21 +195,29 @@ static int sp_order(int i,const float *p){
            family, then uses the frozen spatial policy inside that family. */
         BPChoice formation={0};
         int sq=player_squad(H->bots[i]),peer=-1;
-        float range=27;
+        float range=49;
         for(int j=0;sq>0 && j<H->botCount;j++){
             BPTeam *t=bp_team+j;
             if(j==i || !t->mobile || t->team!=side || player_squad(H->bots[j])!=sq ||
-               DRIVE(j)->mode!=3 || bp_metres(t->position,p)>range)continue;
-            range=bp_metres(t->position,p);peer=j;
+               DRIVE(j)->mode!=3)continue;
+            float distance=bp_metres(t->position,p);
+            if(distance<=49 && bpf_reunion(i,j)){range=distance;peer=j;break;}
+            if(distance<=range){range=distance;peer=j;}
         }
         if(peer>=0){
             BotDrive *other=DRIVE(peer);
-            float ux=other->tx-p[0],uz=other->tz-p[2],len=hypotf(ux,uz);
+            float *mate=bp_team[peer].position;
+            float vx=other->tx-mate[0],vz=other->tz-mate[2];
+            float ahead=fminf(1,(range>15?5.f:10.f)/fmaxf(1,hypotf(vx,vz)));
+            float ux=mate[0]+ahead*vx-p[0],uz=mate[2]+ahead*vz-p[2],len=hypotf(ux,uz);
             if(len>3){
                 int arm[12],mask=0;float score[2]={-1e6f,-1e6f};
                 for(int j=0;j<12;j++){
                     float x=q[j][0]-p[0],z=q[j][2]-p[2],d=hypotf(x,z);
-                    arm[j]=(ux*x+uz*z>.70f*d*len && fabsf(q[j][1]-bp_team[peer].position[1])<3);
+                    float sep=bp_metres(q[j],bp_team[peer].position);
+                    arm[j]=(ux*x+uz*z>.70f*d*len && (range<=15 || sep<range-1) &&
+                        fabsf(q[j][1]-bp_team[peer].position[1])<fmaxf(3,fabsf(p[1]-bp_team[peer].position[1])+.2f));
+                    if(arm[j] && range>10)prob[j]+=1.4f*bf_unit((range-sep)/12);
                     if(d<3)continue;
                     mask|=1<<arm[j];score[arm[j]]=fmaxf(score[arm[j]],prob[j]);
                 }
@@ -191,8 +238,17 @@ static int sp_order(int i,const float *p){
         *r=(SpMove){.start=f,.body=s->body,.flag={bp_flags[a].identity,bp_flags[b].identity},
             .side=side,.idx={a,b},.first=own+second,.hp=hp,.origin=p[1]};
         memcpy(r->goal,q[pick],12);
+#ifdef BP_JOBS
+        if(async && fabsf(r->goal[1]-p[1])>=2.6f)bpn_y++;
+#endif
 #if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
         r->formation=formation;r->distance=bp_metres(p,r->goal);
+        if(formation.valid && peer>=0){
+            r->pair=peer;r->squad=sq;r->mate=bp_team[peer].body;r->separation=range;
+            r->mateHealth=soldier_health(r->mate);
+            r->atMove=-1;r->wasSplit=bpf_reunion(i,peer);
+            bpf_record(i,peer,formation);
+        }
 #endif
 #ifdef BF_DUEL
         r->da=da;r->db=db;memcpy(r->pos,p,12);

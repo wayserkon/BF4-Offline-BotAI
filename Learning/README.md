@@ -37,6 +37,51 @@ python Learning/train_navigation.py $trialLog --output BotPolicy/navigation_weig
 
 将生成的路线表放进对应的离线服务端工作目录。它仅描述采样区域内可连接的地面路线，不含跨楼跳跃。路线表和原始日志保留在本机。`$trialLog` 是含有 `formation: sample` 和 `corner: sample` 的试验日志，最后一条命令独立训练分队与墙角脱困的初始参数。样本不足或时间留出集收益不够时会从空模型开始在线学习。
 
+### 多线程寻路和小队分合
+
+日常战术模块由 `BuildSpatial.ps1` 构建。服务端主线程等待原版检查楼梯和门洞后，按帧分批复制陆地连接。每格保留最多六层，每条边记录目标层。工作线程只读副本和主线程提供的观测，分别执行有界 A*、局部可达性搜索、队友和敌情分析、空间模型评分。主线程复核路线、执行物理射线和动作。每名人机最多占用一个路线任务和一个战术任务。换图后旧任务失效，退出时先回收线程再释放地图。
+
+寻路等待期间沿用当前路线。超过三帧仍在计算会回退到原寻路。路径结果会核对出生实体、位置、楼层和目标，战术结果还要检查小队、阵营、血量和旗点状态。特殊连接、水面和车辆仍会用原算法。线程池不会改变服务器的槽位上限。
+
+以下命令在仓库根目录执行。`$server` 指向包含本地大型征服导航缓存的战术服务器目录。三组权重已随仓库提供，复训时才需要准备数据并重新构建模块。
+
+```powershell
+python Learning/train_formation.py BotPolicy/formation_weights.h
+python Learning/train_gap.py BotPolicy/gap_weights.h
+zig cc -std=gnu11 -O2 -I BotPolicy -I $src Learning/path_samples.c "$src/nav.c" -o "$env:TEMP/path_samples.exe"
+python Learning/train_passage.py $server "$env:TEMP/path_samples.exe" BotPolicy/passage_weights.h
+zig cc -std=gnu11 -O2 -I $src BotPolicy/path_tests.c "$src/nav.c" -o "$env:TEMP/path_tests.exe"
+$grids = (Get-ChildItem $server -Filter 'BotMod_nav5_*_ConquestLarge0.bin').FullName
+& "$env:TEMP/path_tests.exe" $grids
+```
+
+- **楼层通路**　按地图留一验证，预测附近可走范围、上行和下行机会。局部搜索会保留不同高度的候选。连通性测试从可达邻域选取终点，逐段对照原图。它不能测量任意目标可达率或引擎碰撞。
+- **分开和会合**　模拟中成对比较两条路线的回报。局内按模型和本局反馈采样，同一小队中优先重新评估曾经一起行动的队友。记录移动结束及约六秒后的间距、双方存活与交火。队友死亡、队伍变化或任务中断会影响可计数样本。
+- **跨越短缺口**　训练使用随机化的速度、起跳位置、腾空时间和高度。运行时还需检查净空、落脚面、导航连接和目标方向。`routes: gap` 记录起跳意图，`routes: arrival` 记录局部路线到达，两者不能配对推算跳跃成功率。
+
+### 单独测量线程池
+
+在仓库根目录用同一份本地网格做对照。测试程序需要适配后的 `nav.c`，用 `prepare.py` 在临时目录生成。它没有加载游戏。每轮取固定的 64 对起终点，预热后测量 120 批，每批包含 64 次寻路和 64 次局部可达性分析。校验值汇总路径长度及可达节点个数，不包含路径坐标和模型评分。
+
+```powershell
+$stage = Join-Path $env:TEMP ("bf4-pool-" + [guid]::NewGuid())
+python BotPolicy/prepare.py $src $stage
+zig cc -std=gnu11 -O2 -I $stage BotPolicy/pool_tests.c "$stage/nav.c" -o "$stage/pool.exe"
+$grid = Join-Path $server 'BotMod_nav5_XP3_MarketPl_ConquestLarge0.bin'
+$old = $env:BF4_AI_WORKERS
+try {
+    foreach ($n in 1,4,4,1,1,4) {
+        $env:BF4_AI_WORKERS = $n
+        & "$stage/pool.exe" $grid
+        if ($LASTEXITCODE) { throw 'Pool benchmark failed' }
+    }
+} finally {
+    $env:BF4_AI_WORKERS = $old
+}
+```
+
+本机红桥市场的三轮中位数为单工作线程 151.79 毫秒、四工作线程 40.83 毫秒，每轮 15,360 个任务的校验值均为 1031257940。此处的任务持续排队，实战中任务分散在不同帧，主线程还需处理物理和交火。
+
 ### 复现 63 人机的服务端负载
 
 ```powershell
@@ -44,6 +89,19 @@ python Learning/train_navigation.py $trialLog --output BotPolicy/navigation_weig
 ```
 
 此模式启用 GPU 推理、动态平衡和模组计时。只有性能测试允许奇数人机，其他训练仍使用偶数。测试不启动游戏客户端。每 1,800 个服务端帧输出一组 `*-ticks.csv` 统计，包含计时范围内 AI 的平均耗时和各模块平均及峰值耗时。用 `*-frames.csv` 查看引擎每 10 秒处理的帧数、丢失的模拟时间和最慢帧。掉速期间需要同时看 `frames` 和 `lost`，仅数 `bad` 可能低估卡顿。上述数据无法测量客户端的渲染帧率。
+
+对照时在启动脚本前分别设置 `$env:BF4_AI_WORKERS = '0'` 和 `$env:BF4_AI_WORKERS = '4'`，保持地图、人数和时长一致。结束后用 `Remove-Item Env:BF4_AI_WORKERS -ErrorAction SilentlyContinue` 恢复自动选择。关闭线程池会使用原寻路与同步空间评分，算法和耗时都会改变。多局轮换顺序有助于分辨地图和交战强度的影响。
+
+`*-ticks.csv` 中的 `workers` 为已记录的工作线程数。各 `jobs_*` 列是最近一次线程池日志的累计值，不能跨行求和。`routes`、`tactics` 统计主线程接收的结果，`fallback` 统计拒收路线，`late` 统计等待超时，`stale` 统计弃用战术评分，`levels` 统计高差至少 2.6 米的已选目标。`reunion_windows` 只计分开后又选择会合的同一对队友，`closer_at_move` 和 `closer_later` 分别统计两个观察时刻的距离缩短次数。
+
+同一模块在红桥市场各跑一局 119 秒，63 名人机，GPU 推理。每局计入三段完整的 1,800 帧采样。两局都有两帧被引擎标为慢帧，未记录丢失模拟时间。
+
+| 线程池 | AI 平均耗时（毫秒 / 帧） | 其中 drive_bots | 最慢服务端帧（毫秒） | 接战人数 | 寻路失败日志 | 跳后仍卡住日志 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 关闭 | 2.516 | 0.709 | 26.99 | 51 | 73 | 264 |
+| 四线程 | 2.332 | 0.510 | 30.83 | 48 | 25 | 226 |
+
+四线程局最后一次计数接收了 3,297 条路线和 311 组战术评分，拒收 190 条路线、18 组评分，未记录等待超时。23 个会合窗口中，移动结束时有 15 对比起点更近，约六秒后为 9 对。局部路线表记录了 8 次到达，其中 5 次爬升超过 8 米。两局交火与路线分布不同，需用更多轮次估算平均差异及卡顿风险。
 
 启动器的「AI 训练中心」用于 [V2 模拟自我对战与服务器验证](战术训练V2.md)。训练结果与日常对局分开保存。
 

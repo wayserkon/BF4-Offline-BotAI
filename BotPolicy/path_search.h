@@ -1,0 +1,127 @@
+#ifndef BP_PATH_SEARCH
+#define BP_PATH_SEARCH
+#include "path_graph.h"
+#include "passage_weights.h"
+enum {BPN_LIMIT=12288,BPN_BUCKETS=32768,BPN_LENGTH=512,BPN_BLOCKS=64};
+typedef struct {
+    int id,parent,at; float cost,f;
+} BPNEntry;
+typedef struct {
+    BPNEntry v[BPN_LIMIT];
+    int seen[BPN_BUCKETS],heap[BPN_LIMIT],used,n;
+} BPNWork;
+typedef struct {
+    int start,end,count;
+    float blocks[BPN_BLOCKS][4];
+    int nodes[BPN_LENGTH];
+    uint64_t first;
+} BPNPath;
+static inline void bpn_quality(const BPNMap *m,int id,float *out){
+    float x[12];
+    memset(out,0,3*sizeof(float));
+    if(!bpn_features(m,id,x))return;
+    for(int k=0;k<3;k++){
+        for(int j=0;j<12;j++)out[k]+=x[j]*bpn_w[3*j+k];
+        out[k]=fminf(1,fmaxf(0,out[k]));
+    }
+}
+static inline int bpn_block(const float *p,const float b[][4],int n){
+    for(int i=0;i<n;i++){
+        float x=p[0]-b[i][0],z=p[2]-b[i][2],r=b[i][3];
+        if(fabsf(x)<r && fabsf(z)<r && fabsf(p[1]-b[i][1])<4 && x*x+z*z<r*r)return 1;
+    }
+    return 0;
+}
+static inline void bpn_put(BPNWork *w,int pos,int index){
+    w->heap[pos]=index;w->v[index].at=pos;
+}
+static void bpn_push(BPNWork *w,int node,int prev,float cost,float heuristic){
+    unsigned b=(node*2654435761u)>>17;
+    while(w->seen[b] && w->v[w->seen[b]-1].id!=node)b=(b+1)&(BPN_BUCKETS-1);
+    int i=w->seen[b]-1,at;
+    if(i>=0){
+        if(w->v[i].at<0 || w->v[i].cost<=cost)return;
+        at=w->v[i].at;
+    }else{
+        if(w->used==BPN_LIMIT)return;
+        i=w->used++;at=w->n++;w->seen[b]=i+1;
+    }
+    float f=cost+heuristic;
+    w->v[i]=(BPNEntry){node,prev,at,cost,f};
+    while(at>0){
+        int p=(at-1)/2,v=w->heap[p];
+        if(w->v[v].f<=f)break;
+        bpn_put(w,at,v);at=p;
+    }
+    bpn_put(w,at,i);
+}
+static int bpn_pop(BPNWork *w){
+    int k=w->heap[0],tail=w->heap[--w->n],pos=0;
+    while(2*pos+1<w->n){
+        int child=2*pos+1;
+        if(child+1<w->n && w->v[w->heap[child+1]].f<w->v[w->heap[child]].f)child++;
+        if(w->v[w->heap[child]].f>=w->v[tail].f)break;
+        bpn_put(w,pos,w->heap[child]);pos=child;
+    }
+    if(w->n)bpn_put(w,pos,tail);
+    w->v[k].at=-1;
+    return k;
+}
+/* Cull impossible first-leg shortcuts before scheduling physics rays.
+   Follow actual layer transitions, including a stair above a second floor. */
+static int bpn_direct(const BPNMap *m,int u,int v){
+    int x=u/6%m->w,z=u/6/m->w,gx=v/6%m->w,gz=v/6/m->w;
+    int dx=abs(gx-x),dz=abs(gz-z),sx=x<gx?1:-1,sz=z<gz?1:-1,e=dx-dz;
+    while(x!=gx || z!=gz){
+        int twice=2*e,a=0,b=0;
+        if(twice> -dz){e-=dz;a=sx;}
+        if(twice<dx){e+=dx;b=sz;}
+        int d=b>0?2-a:b<0?6+a:a>0?0:4;
+        u=bpn_next(m,u,d);
+        if(u<0 || (u!=v && (m->v[u].links&(1u<<26))))return 0;
+        x+=a;z+=b;
+    }
+    return u==v;
+}
+/* Bounded weighted A*. Only full paths are returned. Water, ladders,
+   masked roads and exceptional links retain the host's planner. */
+static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
+    if((unsigned)job->start>=m->n || (unsigned)job->end>=m->n ||
+       job->start==job->end || (unsigned)job->count>BPN_BLOCKS)return 0;
+    float goal[3];bpn_pos(m,job->end,goal);
+    w->n=w->used=0;memset(w->seen,0,sizeof w->seen);
+    bpn_push(w,job->start,-1,0,0);
+    while(w->n){
+        int k=bpn_pop(w),id=w->v[k].id;
+        if(id==job->end){
+            int n=0;
+            for(;k>=0;k=w->v[k].parent){
+                if(n>=BPN_LENGTH)return 0;
+                job->nodes[n++]=w->v[k].id;
+            }
+            for(int j=0;j<n/2;j++){
+                int tmp=job->nodes[j];job->nodes[j]=job->nodes[n-j-1];job->nodes[n-j-1]=tmp;
+            }
+            job->first=1;
+            for(int k=1;k<n && k<64;k++)if(bpn_direct(m,job->start,job->nodes[k]))
+                job->first|=UINT64_C(1)<<k;
+            return n;
+        }
+        for(int d=0;d<8;d++){
+            int j=bpn_next(m,id,d);
+            if(j<0 || !m->v[j].links)continue;
+            float p[3];bpn_pos(m,j,p);
+            if(bpn_block(p,job->blocks,job->count))continue;
+            unsigned terrain=m->v[j].links>>24;
+            float weight=(terrain&3)==1?.6f:(terrain&3)==2?.85f:1;
+            if(terrain&4)weight*=6;
+            if(bpn_degree(m->v[j].links)<8)weight*=1.5f;
+            float cost=w->v[k].cost+m->step*(d&1?1.414214f:1)*weight+
+                       2*fmaxf(0,p[1]-m->v[id].y);
+            float h=1.13f*hypotf(p[0]-goal[0],p[2]-goal[2])+.50f*fabsf(p[1]-goal[1]);
+            bpn_push(w,j,k,cost,h);
+        }
+    }
+    return 0;
+}
+#endif

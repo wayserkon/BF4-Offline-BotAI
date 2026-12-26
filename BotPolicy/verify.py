@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import os
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -77,6 +78,13 @@ with tempfile.TemporaryDirectory(prefix="BotPolicy-") as tmp:
         sp.run(cc + ["-I", stage, here/"scenarios.c", "-o", mock], check=True)
         sp.run([mock], check=True)
         layer = root / "layer.exe"
+        paths=stage/"path_tests.exe"
+        sp.run(cc + ["-I",stage,here/"path_tests.c",stage/"nav.c","-o",paths],check=True)
+        sp.run([paths],check=True)
+        pool=stage/"pool_tests.exe"
+        sp.run(cc + ["-I",stage,here/"pool_tests.c",stage/"nav.c","-o",pool],check=True)
+        for workers in ("0","1","4"):
+            sp.run([pool],env=dict(os.environ,BF4_AI_WORKERS=workers),timeout=20,check=True)
         sp.run(cc + ["-I",stage,here/"layer_tests.c",stage/"nav.c","-o",layer],check=True)
         sp.run([layer],check=True)
         shore = root / "shore.exe"

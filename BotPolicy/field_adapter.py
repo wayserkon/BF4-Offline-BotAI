@@ -202,6 +202,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
 #include "field.h"
 static int bf_pressure(int,BotDrive *);
 static void bp_cross_drive(int,BotDrive *);
+static void bp_gap_jump(int,BotDrive *);
 #include "hit_zone.h"
 static void bf_team_drive(int,BotDrive *);
 static void bf_coop_tick(void);
@@ -400,6 +401,7 @@ static void v2_drive(int,BotDrive *);
     before(1093,"""#ifdef BF_ARENA
         v2_drive(i,d);
 #endif
+        bp_gap_jump(i,d);
         bp_cross_drive(i,d);fwd=d->fwd;""")
     before(5629,"""#ifdef BF_ARENA
 #include "arena_host.inc"

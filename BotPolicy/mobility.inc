@@ -160,6 +160,7 @@ static int bp_jump_lane(int i,BotDrive *d,const float *p,float yaw,int urgent){
     if(bpg_trial)bot_log("exposure: jump b=%d urgent=%d",i,urgent);
     return 1;
 }
+#include "gap.inc"
 /* The navigation grid cannot plan an airborne leg. Only initiate a leap
    from a real lip facing a lower objective, over a checked landing. */
 static void bp_ledge(int i,BotDrive *d){

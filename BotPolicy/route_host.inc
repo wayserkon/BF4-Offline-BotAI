@@ -93,6 +93,7 @@ static int bpr_order(int i,const float *pos,int k){
         if(mask==3)s->choice=bpf_context(i,peer,pos,s->hp,goal[1]-pos[1],(best[1]-best[0])/400,1);
         float roll=(bf_mix(f+i*13451u+99)>>8)/16777216.f;
         s->lane=pick[bpf_pick(&bpf_model,&s->choice,mask,roll)];
+        bpf_record(i,peer,s->choice);
         s->started=n->way[s->lane]&65535;s->decision=f;
         s->best=65535;s->progress=f;
     }

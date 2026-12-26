@@ -6,15 +6,42 @@ import re
 
 SAMPLE = re.compile(r"^(\d\d:\d\d:\d\d) perf: ([\d.]+) ms a tick \((\d+) bots\) -(.*)")
 COST = re.compile(r" (\w+) ([\d.]+)/([\d.]+)")
+POOL = re.compile(r"^\d\d:\d\d:\d\d jobs: workers=(\d+)$")
+COUNTERS = re.compile(r"^\d\d:\d\d:\d\d jobs: (submitted=\d+ .+)$")
+PAIR = re.compile(r"^\d\d:\d\d:\d\d formation: pair b=\d+ peer=\d+ join=1 priorSplit=1 "
+                  r"from=([\d.]+) to=([\d.]+) move=([\d.]+)$")
 
 
 def ticks(lines):
+    # The engine's counters are cumulative. Keep the latest complete report
+    # and count reunion windows only for the same pair after a split.
+    jobs = {"workers": 0}
+    pairs = move = later = 0
     for line in lines:
+        pool = POOL.match(line)
+        if pool:
+            jobs = {"workers": int(pool[1])}
+            pairs = move = later = 0
+            continue
+        counters = COUNTERS.match(line)
+        if counters:
+            for key, value in re.findall(r"(\w+)=(\d+)", counters[1]):
+                if key in {"submitted","routes","fallback","late","tactics","stale","levels"}:
+                    jobs["jobs_"+key] = int(value)
+            continue
+        pair = PAIR.match(line)
+        if pair:
+            before, after, at_move = map(float, pair.groups())
+            pairs += 1
+            move += at_move < before
+            later += after < before
+            continue
         match = SAMPLE.match(line)
         if not match:
             continue
         time, total, count, costs = match.groups()
         row = {"time": time, "bots": int(count), "measured_ms": float(total)}
+        row.update(jobs, reunion_windows=pairs, closer_at_move=move, closer_later=later)
         for key, mean, peak in COST.findall(costs):
             row[key+"_mean_ms"] = float(mean)
             row[key+"_max_ms"] = float(peak)

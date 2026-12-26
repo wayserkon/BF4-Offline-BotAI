@@ -361,6 +361,13 @@ static void bp_look_drive(int i,BotDrive *d);
     before(1714,'    bp_survey_tick();')
     before(1967,"int bp_nav_previous_limit(void);")
     before(1967,'#include "layer.h"')
+    before(1967,"""#if defined(BF_SPATIAL_LIVE) && defined(BF_SPATIAL) && defined(BF_ARENA)
+#define BP_JOBS 1
+static int g_brain;
+#include "path_pool.inc"
+#endif""")
+    before(1602,"static unsigned bpn_post_serial;")
+    before(1644,"        bpn_post_serial=g->serial;")
     before(1969,'    float bp_water[3];')
     before(1972,"""    static float bp_plan_y[MAX_BOTS]={[0 ... MAX_BOTS-1]=NAN};
     if(g_pathN[i] && isfinite(ty) && (!isfinite(bp_plan_y[i]) || fabsf(ty-bp_plan_y[i])>2.1f)){
@@ -384,6 +391,14 @@ static void bp_look_drive(int i,BotDrive *d);
         int old_cap=bp_nav_previous_limit();
         float bp_leg=hypotf(tx-pos[0],tz-pos[2]);
         nav_set_max_expanded(bp_leg<28?6200:bp_leg<90?12000:18000);
+#ifdef BP_JOBS
+        n=bpn_plan(i,pos,tx,ty,tz);
+        if(n<0){
+            nav_set_max_expanded(old_cap);
+            plan_spent(perf_now_ms()-_t0);
+            goto follow;
+        }
+#endif
 """)
     before(1992,"        nav_set_max_expanded(old_cap);")
     # Bound synchronous vehicle searches and keep the upstream boat mask.
@@ -572,7 +587,9 @@ static unsigned g_fightStart[MAX_BOTS];
     before(5446,'#define BP_ADVISOR 1\n#include "squad_host.inc"\n#include "strategy.inc"\n#include "movement_host.inc"\n#include "mobility.inc"')
     before(6874,"    if(!(H->frame%15))bp_advisor_tick();")
     before(6876,"    if(!(H->frame%15))bp_submit();")
-    lines[6883-1]=lines[6883-1].replace("hw_off();","bp_disconnect(); hw_off();")
+    before(6852,"#ifdef BP_JOBS\n    bpn_pump();\n#endif")
+    before(6883,"#ifndef BP_JOBS\n#define bpn_stop() ((void)0)\n#endif")
+    lines[6883-1]=lines[6883-1].replace("hw_off();","bpn_stop(); bp_disconnect(); hw_off();")
     before(5448,"    if(g_brain)bp_mark_sample();")
     before(5449,"    boat_maps();bp_team_update();bp_travel_sample();")
     before(5461,"        if(bp_team_move(i,pos))continue;")
@@ -859,8 +876,24 @@ def main():
     int end=indexed?bp_shore.count:n;
     for(int idx=0;idx<end;idx++){
         int node=indexed?bp_shore.nodes[idx]:idx;"""+nav[start+len(scan):])
+    # Reject impossible first legs before costly physics calls. The host
+    # entry point retains all candidates, including for vehicles and boats.
+    first=nav.index("int nav_smooth_path(")
+    end=nav.index(")\n{",first)
+    signature=nav[first:end].replace("nav_smooth_path","bp_nav_smooth")+", unsigned long long first)"
+    wrapper=nav[first:end]+"""){
+    return bp_nav_smooth(g,ray,sx,sy,sz,nodes,len,out,maxPts,~0ULL);
+}
+"""
+    guard="                    if (anchor >= 0 && !straight_walkable"
+    if nav.count(guard)!=1:raise SystemExit("Unsupported nav.c path smoother")
+    nav=nav[:first]+signature+";\n"+wrapper+signature+nav[end+1:]
+    nav=nav.replace(guard,"                    if (anchor < 0 && j < 64 && !(first & (1ULL << j))) continue;\n"+guard)
     nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
+    for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
+                 "gap.h","gap.inc","gap_weights.h","formation_weights.h"):
+        shutil.copyfile(ROOT/file,args.output/file)
     for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):
         shutil.copyfile(ROOT/file,args.output/file)
     shutil.copyfile(ROOT/"layer.h",args.output/"layer.h")

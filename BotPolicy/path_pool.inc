@@ -1,0 +1,174 @@
+/* The main thread is the only producer and consumer. A slot belongs to
+   one worker between publish (1) and finish (2). Neither the engine nor
+   the mutable live NavGrid is accessible through worker inputs. */
+#include "path_search.h"
+int bp_nav_smooth(const NavGrid *,NavRayFn,float,float,float,const int *,int,float *,int,unsigned long long);
+static char *player_vehicle(char *);
+typedef struct {
+    float p[3],flags[2][3],friendPos[3],dangerPos[3],hp,owner[2],crowd;
+    int root,reported;
+    unsigned seed;
+    float ally[MAX_BOTS][3],report[MAX_BOTS][3];
+    int allies,reports;
+    int node[12];float score[12];
+} BPNScene;
+typedef struct {
+    volatile LONG state;
+    unsigned serial,at;
+    int tactical,result;
+    union {BPNPath path;BPNScene scene;};
+} BPNTask;
+typedef struct {
+    BPNTask task;
+    char *life;
+    int side,flag[2],sq;
+    float dest[3],origin[3];
+} BPNSlot;
+enum {BPN_THREADS=4,BPN_QUEUE=2*MAX_BOTS};
+static BPNMap bpn_map;
+static BPNSlot bpn_paths[MAX_BOTS],bpn_tactics[MAX_BOTS];
+static HANDLE bpn_signal,bpn_threads[BPN_THREADS];
+static BPNTask *bpn_queue[BPN_QUEUE];
+static CRITICAL_SECTION bpn_lock;
+static unsigned bpn_read,bpn_write;
+static volatile LONG bpn_busy,bpn_quit;
+static int bpn_count,bpn_booted,bpn_cursor;
+static unsigned bpn_ok,bpn_reject,bpn_timeout,bpn_orders,bpn_skip,bpn_tasks,bpn_y;
+static int bpn_assess(const BPNMap *,BPNScene *);
+static DWORD WINAPI bpn_thread(void *arg){
+    BPNWork *w=(BPNWork *)arg;
+    for(;;){
+        if(WaitForSingleObject(bpn_signal,INFINITE)!=WAIT_OBJECT_0 || InterlockedCompareExchange(&bpn_quit,0,0))break;
+        EnterCriticalSection(&bpn_lock);
+        BPNTask *t=bpn_queue[bpn_read++%BPN_QUEUE];
+        LeaveCriticalSection(&bpn_lock);
+        t->result=t->tactical?bpn_assess(&bpn_map,&t->scene):bpn_route(&bpn_map,&t->path,w);
+        InterlockedExchange(&t->state,2);
+        InterlockedDecrement(&bpn_busy);
+    }
+    free(w);
+    return 0;
+}
+static void bpn_stop(void){
+    if(!bpn_signal)return;
+    InterlockedExchange(&bpn_quit,1);
+    ReleaseSemaphore(bpn_signal,bpn_count,NULL);
+    for(int j=0;j<bpn_count;j++){
+        WaitForSingleObject(bpn_threads[j],INFINITE);
+        CloseHandle(bpn_threads[j]);
+    }
+    CloseHandle(bpn_signal);DeleteCriticalSection(&bpn_lock);
+    bpn_signal=NULL;bpn_count=0;
+    free(bpn_map.v);bpn_map=(BPNMap){0};
+}
+static void bpn_start(void){
+    bpn_booted=1;
+    SYSTEM_INFO si;GetSystemInfo(&si);
+    int wanted=si.dwNumberOfProcessors>=12?4:si.dwNumberOfProcessors>=6?3:si.dwNumberOfProcessors>=4?2:1;
+    char opt[16];DWORD n=GetEnvironmentVariableA("BF4_AI_WORKERS",opt,sizeof opt);
+    if(n==1 && opt[0]>='0' && opt[0]<='4')wanted=opt[0]-'0';
+    if(!wanted)return;
+    bpn_signal=CreateSemaphoreA(NULL,0,BPN_QUEUE+BPN_THREADS,NULL);
+    if(!bpn_signal)return;
+    InitializeCriticalSection(&bpn_lock);
+    while(bpn_count<wanted){
+        BPNWork *w=malloc(sizeof *w);
+        if(!w)break;
+        HANDLE h=CreateThread(NULL,0,bpn_thread,w,0,NULL);
+        if(!h){free(w);break;}
+        bpn_threads[bpn_count++]=h;
+    }
+    bot_log("jobs: workers=%d",bpn_count);
+}
+static int bpn_ready(void){
+    return bpn_count && g_nav && !g_navBuilding && bpn_map.v &&
+        bpn_map.serial==g_nav->serial && bpn_cursor==bpn_map.n;
+}
+static void bpn_pump(void){
+    if(!g_nav || g_navBuilding || !g_brain || g_nav->serial!=bpn_post_serial)return;
+    if(!bpn_booted)bpn_start();
+    if(!bpn_count)return;
+    if(bpn_map.serial!=g_nav->serial || !bpn_map.v){
+        if(InterlockedCompareExchange(&bpn_busy,0,0))return;
+        free(bpn_map.v);bpn_map=(BPNMap){0};
+        memset(bpn_paths,0,sizeof bpn_paths);memset(bpn_tactics,0,sizeof bpn_tactics);
+        bpn_cursor=0;
+        if(!bpn_init(&bpn_map,g_nav)){bpn_stop();return;}
+    }
+    if(bpn_cursor<bpn_map.n){
+        double start=perf_now_ms();
+        do{
+            int end=bpn_cursor+1536;
+            if(end>bpn_map.n)end=bpn_map.n;
+            while(bpn_cursor<end){
+                int i=bpn_cursor++;
+                bpn_copy(&bpn_map,g_nav,i);
+                if(!bpn_map.v[i].links)continue;
+                /* Low 24 bits hold neighbours. Preserve the host's road
+                   and trunk costs without sharing its mutable arrays. */
+                unsigned tag=0;
+                if(g_surveyFor==g_nav->serial && g_roadMask && g_roadMask[i]<=2)tag=g_roadMask[i];
+                if(g_treeFor==g_nav->serial && g_treeCursor<0 && g_treeDist && g_treeDist[i]<=12)tag|=4;
+                bpn_map.v[i].links|=tag<<24;
+            }
+        }while(bpn_cursor<bpn_map.n && perf_now_ms()-start<.30);
+        if(bpn_cursor==bpn_map.n)bot_log("jobs: ready %s nodes=%d",g_navName,bpn_cursor);
+    }
+    if(H->frame%600==0 && (bpg_trial || g_perf))
+        bot_log("jobs: submitted=%u routes=%u fallback=%u late=%u tactics=%u stale=%u levels=%u",
+            bpn_tasks,bpn_ok,bpn_reject,bpn_timeout,bpn_orders,bpn_skip,bpn_y);
+}
+static void bpn_post(BPNTask *t,int tactical){
+    t->at=H->frame;t->serial=bpn_map.serial;t->tactical=tactical;
+    InterlockedExchange(&t->state,1);InterlockedIncrement(&bpn_busy);
+    EnterCriticalSection(&bpn_lock);
+    bpn_queue[bpn_write++%BPN_QUEUE]=t;
+    LeaveCriticalSection(&bpn_lock);
+    ReleaseSemaphore(bpn_signal,1,NULL);bpn_tasks++;
+}
+static int bpn_fresh(const BPNSlot *s,char *so,const float *p,unsigned ttl){
+    return s->life==so && s->task.serial==g_nav->serial && H->frame-s->task.at<=ttl &&
+        hypotf(p[0]-s->origin[0],p[2]-s->origin[2])<3.0f && fabsf(p[1]-s->origin[1])<1.5f;
+}
+/* Revalidate dynamic changes and run engine string pulling on the game thread. */
+static int bpn_plan(int i,const float *p,float x,float y,float z){
+    if(!bpn_ready() || DRIVE(i)->mode!=3 || DRIVE(i)->manual || DRIVE(i)->enemy ||
+       H->frame<g_roadUntil[i] || nav_path_mask() || !isfinite(x+z) ||
+       hypotf(x-p[0],z-p[2])<6)return 0;
+    BPNSlot *s=bpn_paths+i;
+    BPNTask *t=&s->task;BPNPath *a=&t->path;
+    LONG state=InterlockedCompareExchange(&t->state,0,0);
+    if(state==1){
+        if(H->frame-t->at<=3)return -1;
+        bpn_timeout++;return 0;
+    }
+    char *so=player_soldier(H->bots[i]);
+    if(!so || player_vehicle(H->bots[i]))return 0;
+    if(state==2){
+        InterlockedExchange(&t->state,0);
+        int n=t->result;
+        if(n>1 && bpn_fresh(s,so,p,8) && hypotf(x-s->dest[0],z-s->dest[2])<1.4f &&
+           isfinite(y)==isfinite(s->dest[1]) && (!isfinite(y) || fabsf(y-s->dest[1])<1.2f) &&
+           nav_nearest_node(g_nav,x,y,z)==a->end && t->at>=g_replanAt){
+            int ok=1;
+            for(int k=1;k<n && ok;k++){
+                int u=a->nodes[k-1],v=a->nodes[k];
+                int step=v/6-u/6;ok=0;
+                for(int d=0;d<8;d++)if(step==bpn_x[d]+bpn_z[d]*g_nav->w && nav_step_node(g_nav,u,d)==v){
+                    ok=1;break;
+                }
+            }
+            if(ok){
+                int count=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],a->nodes,n,g_path[i],BOT_PATH_MAX,a->first);
+                if(count>0){bpn_ok++;return count;}
+            }
+        }
+        bpn_reject++;return 0;
+    }
+    a->start=nav_nearest_node(g_nav,p[0],p[1],p[2]);a->end=nav_nearest_node(g_nav,x,y,z);
+    if(a->start<0 || a->end<0 || a->start==a->end || !bpn_map.v[a->start].links || !bpn_map.v[a->end].links)return 0;
+    a->count=nav_get_blockers(&a->blocks[0][0],BPN_BLOCKS);
+    s->life=so;memcpy(s->origin,p,12);s->dest[0]=x;s->dest[1]=y;s->dest[2]=z;
+    bpn_post(t,0);
+    return -1;
+}

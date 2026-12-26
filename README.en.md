@@ -59,6 +59,14 @@ Ordinary squad deployments are counted separately. Respawn timers are unchanged.
 2. **Positioning and combat**　The [spatial policy](BotPolicy/spatial.inc) scores the current position and nearby connected alternatives. Height, path cost, flags, allies and recent reports help the model find positions on a flank or higher ground. Small models independently evaluate contact, damage response and reinforcement counts.
 3. **Execution and feedback**　The server handles pathfinding, turning, aiming, reloads, equipment changes and action conflicts. Rescue, evasion or a blocked path can interrupt a plan. Match analysis distinguishes action commands, inventory changes and engine-confirmed outcomes.
 
+### Multithreaded AI decisions
+
+Tactical bots in Conquest Large use [one to four native worker threads](BotPolicy/path_pool.inc) by default, depending on the number of logical processors. The server thread reads match state and copies available observations. Workers search infantry routes on a read-only navigation graph, analyze nearby allies, contact reports and crowding, and score positions on different floors. The server continues ticking. It checks the bot, map and assignment before applying results, performing physics checks and issuing actions. Vehicles, special routes and timeouts retain the host planner. Daily play requires no Python process.
+
+Squadmates can take separate approaches across floors or move together. The policy samples choices using health, combat, spacing and detour costs. Later observations of the same pair and their combat outcomes inform subsequent choices. Short gap jumps require a suitable run-up, clearance and landing surface. Missing map connections can still leave buildings or objectives inaccessible.
+
+No launcher changes are needed. For comparisons, set `BF4_AI_WORKERS` before starting the launcher. Use `0` to disable this pool or `1` through `4` to set its size. See the [training and profiling notes](Learning/README.md).
+
 ### Inference, difficulty and training
 
 Infantry check pose and visibility before choosing between head and torso aim. Under fire, bots can duck, strafe, jump or weave toward cover. Lateral runs narrow as bots approach their destination. BF4 controls whether a weapon can fire during a jump. The host lacks reliable hit location data, so head aim counts cannot measure headshot rates.
