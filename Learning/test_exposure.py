@@ -2,9 +2,27 @@
 import re
 import unittest
 from train_exposure import ROOT, episodes, np
+from train_hit_zone import duels
 
 
 class Exposure(unittest.TestCase):
+    def test_hit_zone(self):
+        header=(ROOT/'hit_zone_weights.h').read_text(encoding='ascii')
+        a,b,c,d=[np.fromstring(s.replace('f',''),dtype='f',sep=',').reshape(shape)
+                 for s,shape in zip(re.findall(r'=\{([^}]+)\}',header),
+                                    [(12,24),(24,),(24,6),(6,)])]
+        x,y=duels(78234,8192)
+        scores=np.tanh(x@a+b)@c+d
+        for sl in (slice(0,2),slice(2,6)):
+            best=scores[:,sl].argmax(1)
+            self.assertGreater(np.bincount(best,minlength=y[:,sl].shape[1]).min(),30)
+            self.assertGreater(y[:,sl][np.arange(len(y)),best].mean(),y[:,sl].mean(0).max())
+        x[:,8]=0
+        fresh=np.tanh(x@a+b)@c+d
+        x[:,8]=1
+        held=np.tanh(x@a+b)@c+d
+        self.assertGreater((held[:,4]-held[:,5]).mean(),(fresh[:,4]-fresh[:,5]).mean())
+
     @classmethod
     def setUpClass(cls):
         header=(ROOT/'exposure_weights.h').read_text(encoding='ascii')

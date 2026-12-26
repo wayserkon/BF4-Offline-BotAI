@@ -699,9 +699,9 @@ static int bp_falling_clear(const float *p){
         float bp_chest[3] = {bp_ep[0], bp_ep[1]+1.2f, bp_ep[2]};
 #ifdef BF_FIELD
         eye[1]=me[1]+bf_eye_height(so);
-        bp_chest[1]=bp_ep[1]+bf_target_height(bp_es);
-        current.visible=bp_candidate(&current) && bf_line_open(eye,bp_chest);
-        if(current.visible && bf_smoked(eye,bp_chest))current.visible=0;
+        int candidate=bp_candidate(&current);
+        int torso=candidate && bpz_clear(eye,bp_ep,bf_target_height(bp_es));
+        current.visible=torso || (candidate && bpz_clear(eye,bp_ep,bf_eye_height(bp_es)));
 #else
         current.visible = bp_candidate(&current) && can_see(eye, bp_chest, bp_dist);
 #endif
@@ -711,7 +711,7 @@ static int bp_falling_clear(const float *p){
             continue;
         }
 """)
-    before(5629,'#if defined(BP_ADVISOR) && defined(BF_FIELD)\n#include "contact_host.inc"\n#include "cadence_host.inc"\n#include "crossing.inc"\n#endif')
+    before(5629,'#if defined(BP_ADVISOR) && defined(BF_FIELD)\n#include "contact_host.inc"\n#include "cadence_host.inc"\n#include "crossing.inc"\n#include "hit_zone_host.inc"\n#endif')
     before(5748,"#ifdef BF_FIELD\n        bpc_ammo(i,so,bp_g,haveAmmo?mag:-1);\n#endif")
     lines[5685-1]="#if !defined(BP_ADVISOR) || !defined(BF_FIELD)\n"+lines[5685-1]+"#endif\n"
     before(5713,"#if !defined(BP_ADVISOR) || !defined(BF_FIELD)\n        if((H->frame+i)%10==0)bp_report(i,bp_ep);\n#endif")
@@ -761,7 +761,12 @@ static int bp_falling_clear(const float *p){
         }
 #endif
         int pose=(int)rd32(bp_es+OFF_SOLDIER_POSE);
-        bp_aim[i]=bp_sight(&bp_hand[i],dx,bp_y+1.6f-(eye[1]-me[1]),dz,pose,BULLET_SPEED,BULLET_GRAVITY,
+        float height=pose==2?.35f:pose==1?.85f:1.2f,offset=0;
+#ifdef BF_FIELD
+        float point=bpz_height(i,&current,eye,ep,bp_es,torso,pose);
+        offset=point-height;height=point;
+#endif
+        bp_aim[i]=bp_sight(&bp_hand[i],dx,bp_y+offset+1.6f-(eye[1]-me[1]),dz,pose,BULLET_SPEED,BULLET_GRAVITY,
                            H->frame,(uintptr_t)d->enemy);
         int burst_style=bp_style(&current);
 #ifdef BF_FIELD
@@ -780,7 +785,7 @@ static int bp_falling_clear(const float *p){
         bp_walk_burst(burst_style,bp_aim+i,bp_bots+i,&current,bp_hand+i);
         bpg_observe(bp_gaze+i,so,H->frame,yaw,pitch);
         bpg_project(bp_gaze+i,bp_aim+i,&current,atan2f(dx,dz),
-                    atan2f(bp_y+1.2f-(eye[1]-me[1]),fmaxf(.1f,bp_h)));
+                    atan2f(bp_y+height-(eye[1]-me[1]),fmaxf(.1f,bp_h)));
         int onTarget=bp_trigger_ready(burst_style,bp_angle(bp_aim[i].yaw-yaw),
             bp_aim[i].pitch-pitch,bp_dist,bp_gaze[i].speed,current.recent_attacker);
 ""","","",""]
@@ -790,6 +795,8 @@ static int bp_falling_clear(const float *p){
         d->nact = bp_tick(&bp_bots[i], &current) == BP_FIRE;
 #ifdef BF_FIELD
         if(d->nact && !bf_barrel(eye,yaw,pitch,bp_h))d->nact=0;
+        if(bpg_trial && d->nact && first_burst)
+            bot_log("zone: intent b=%d high=%d torso=%d range=%.1f",i,series->aimHigh,torso,bp_dist);
         if(d->nact && (first_burst || bpc_cycles[i].phase!=bp_bots[i].phase))
             bpc_begin(i,&current,bp_es,pose,hypotf(bp_angle(base_yaw-yaw),base_pitch-pitch));
         if(bpg_trial && d->nact && first_burst)
@@ -862,6 +869,7 @@ def main():
                  "pace.h","pace_weights.h","sequence.inc","route_model.h","formation.inc","formation.h","wall.inc","navigation_weights.h",
                  "gaze.h","gaze_policy.h","gaze_weights.h","burst.h","cadence.h","cadence_weights.h","cadence_host.inc",
                  "exposure.h","exposure_weights.h","exposure_host.inc","crossing.inc",
+                 "hit_zone.h","hit_zone_weights.h","hit_zone_host.inc",
                  "tracking.h","tracking_weights.h",
                  "coop.h","coop_weights.h","coop.inc","horizon.inc","priority.inc","composition.h","roster.inc",
                  "player_squads.inc","duel.h","duel_weights.h","contact_host.inc",

@@ -61,6 +61,8 @@ Ordinary squad deployments are counted separately. Respawn timers are unchanged.
 
 ### Inference, difficulty and training
 
+Infantry check pose and visibility before choosing between head and torso aim. Under fire, bots can duck, strafe, jump or weave toward cover. Lateral runs narrow as bots approach their destination. BF4 controls whether a weapon can fire during a jump. The host lacks reliable hit location data, so head aim counts cannot measure headshot rates.
+
 The same soldier can open with volume fire and wait for a steadier shot on the next burst. Automatic weapons select the trigger threshold separately from taps, bursts and sustained fire. Turn speed, distance, visible target area and movement affect aim. The current host lacks reliable sight transition, attachment and class bonus data. These inputs have an explicit unknown state.
 
 Under fire, infantry estimate the threat direction from recent footsteps, nearby bot discharges and available damage reports. A model compares holding, strafing, sprinting and weaving across a lane. It samples protection along the route and at the destination. When pressing an opening, bots can swing wide, crouch, jump or keep aiming. Round-local feedback uses survival, displacement and actual firing. Sound provides a rough bearing. Prefire has separate obstruction and friendly-fire checks. See the [training notes](Learning/README.md).

@@ -67,11 +67,12 @@ def episodes(seed,n):
     return x,y.astype('f')
 
 
-def fit():
-    x,y=episodes(860,49152)
+def fit(data=episodes):
+    x,y=data(860,49152)
+    outputs=y.shape[1]
     rng=np.random.default_rng(45)
     w=[rng.normal(0,.35,(12,24)).astype('f'),np.zeros(24,'f'),
-       rng.normal(0,.2,(24,10)).astype('f'),np.zeros(10,'f')]
+       rng.normal(0,.2,(24,outputs)).astype('f'),np.zeros(outputs,'f')]
     m=[np.zeros_like(p) for p in w];v=[p.copy() for p in m];step=0
     for epoch in range(28):
         for ids in np.array_split(rng.permutation(len(x)),96):

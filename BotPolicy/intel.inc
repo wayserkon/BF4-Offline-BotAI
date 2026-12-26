@@ -115,7 +115,7 @@ static int bf_pressure(int i,BotDrive *d){
     if(!g_brain || d->manual || d->enemy || d->nact || d->pistol || g_inject[i].n ||
        g_inCover[i] || g_giveOn[i] || g_placeAt[i] || g_reviving[i] || g_rocketVeh[i] ||
        g_nadeAt[i] || g_gliding[i] || g_hideVeh[i] || g_repVeh[i] || g_passive[i] ||
-       f<d->reloadUntil || f<d->sideUntil || f<d->vaultUntil || f<d->jumpUntil ||
+       f<d->reloadUntil || f<d->sideUntil || f<d->vaultUntil ||
        f-g_fightSoldierAt[i]<120 || bp_since_hit(i)<42){b->expire=0;return 0;}
     if(f>=b->expire && ((f+7*i)%16 || f<b->next))return 0;
     char *pl=H->bots[i],*so=player_soldier(pl);int team=player_team(pl);

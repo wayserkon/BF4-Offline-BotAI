@@ -24,6 +24,11 @@ static void bp_cross_drive(int i,BotDrive *d){
         bf_usable(f,intel->at,intel->source);
     int edge=suppress || peek;
     int attack=fight || edge;
+    if(fight && f<b->duckUntil && f>=d->jumpUntil){
+        g_fightCrouch[i]=1;d->sprint=0;
+        d->fwd*=.54f;d->strafe*=.72f;
+        return;
+    }
     if(d->enemy && (!fight || o->foe!=player_soldier(d->enemy) ||
        (o->action && f-o->first<96)))return;
     if(!attack && !escape && (d->mode!=3 || g_hold[i] || d->fwd<.83f || d->aimOn || d->nact))return;
@@ -58,10 +63,12 @@ static void bp_cross_drive(int i,BotDrive *d){
         b->stepUntil=0;
         float q[3],sign=b->slide>0?-1:b->slide<0?1:bpe_roll(i,f+5)<.5f?-1:1;
         float ahead=attack?1.05f:2.35f;
-        float side=attack?1.85f:1.22f;
-        if(!bpe_side(p,yaw,ahead,side*sign,q)){
+        float side=attack?1.85f:fminf(escape?1.68f:1.24f,.29f*remaining);
+        if(!bpe_side(p,yaw,ahead,side*sign,q) ||
+           (!attack && !bpz_progress(p,q,d->tx,d->tz))){
             sign=-sign;
-            if(!bpe_side(p,yaw,ahead,side*sign,q))return;
+            if(!bpe_side(p,yaw,ahead,side*sign,q) ||
+               (!attack && !bpz_progress(p,q,d->tx,d->tz)))return;
         }
         float u[10];
         int action;
@@ -87,6 +94,7 @@ static void bp_cross_drive(int i,BotDrive *d){
             unsigned mask=(v.wait>=1 || (b->motion==BPE_SLIDE && bp_since_hit(i)<34))?2:3;
             if(crouch && (!g_fightCrouch[i] || b->attack!=BPE_LOW || v.wait<.3f))mask|=4;
             if(!d->nact && !edge && v.range>4 && v.range<35)mask|=8;
+            if(f<b->shiftUntil)mask=2;
             action=bpe_motion(u+6,mask,bpe_roll(i,f+21));
             if(action==BPE_LEAP && !bp_jump_lane(i,d,p,yaw+sign*.85f,1))action=BPE_SWING;
             BPEOutcome *a=bpe_outcome+i;
@@ -119,10 +127,14 @@ static void bp_cross_drive(int i,BotDrive *d){
                 action=bpe_motion(u,12,bpe_roll(i,f+49));
             }
             if(action==BPE_WEAVE && remaining>4 && (!escape || b->jump)){
-                if(bp_jump_lane(i,d,p,yaw+.32f*sign,escape))b->jump=0;
+                if(bp_jump_lane(i,d,p,yaw+atan2f(side,ahead)*sign,escape))b->jump=0;
             }
             if(action!=BPE_WEAVE && !escape && !danger && !report)return;
-            b->attack=0;b->stepUntil=f+(escape?15:21);
+            b->attack=0;b->stepUntil=f+(escape?17:21);
+            b->lateral=side/ahead;
+            b->routeX=d->tx;b->routeZ=d->tz;
+            if(escape && bpg_trial)bot_log("zone: leg b=%d sign=%.0f before=%.2f after=%.2f",
+                i,sign,remaining,hypotf(d->tx-q[0],d->tz-q[2]));
             if(bpg_trial && (escape || action==BPE_WEAVE))
                 bot_log("exposure: cross b=%d evade=%d action=%d",i,escape,action);
         }
@@ -135,7 +147,11 @@ static void bp_cross_drive(int i,BotDrive *d){
         d->strafe=b->slide*(b->attack==BPE_LOW?.63f:.94f);
         if(fight)g_fightCrouch[i]=b->attack==BPE_LOW;
     }else{
-        d->fwd=1;d->sprint=1;
-        d->strafe=.37f*b->slide;
+        float side=b->lateral*b->slide;
+        float dx=d->tx-p[0],dz=d->tz-p[2];
+        float ahead=dx*sinf(yaw)+dz*cosf(yaw),right=dx*cosf(yaw)-dz*sinf(yaw);
+        if(remaining<3 || hypotf(d->tx-b->routeX,d->tz-b->routeZ)>.6f ||
+           ahead+side*right<.6f*remaining)return;
+        d->fwd=1;d->sprint=1;d->strafe=side;
     }
 }

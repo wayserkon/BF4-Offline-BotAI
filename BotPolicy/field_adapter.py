@@ -144,8 +144,8 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
     # shooter's capsule. Keep other game modes' vehicle checks unchanged.
     before(5678,"""#ifdef BF_FIELD
                 eye[1]=me[1]+bf_eye_height(so);
-                chest[1]=ep[1]+bf_target_height(es);
-                if(!bf_line_open(eye,chest))continue;
+                if(!bpz_clear(eye,ep,bf_target_height(es)) &&
+                   !bpz_clear(eye,ep,bf_eye_height(es)))continue;
 #else""")
     before(5679,"#endif")
     lines[857-1]=lines[857-1].replace("a < 0.6f","a < 0.74f")
@@ -202,6 +202,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
 #include "field.h"
 static int bf_pressure(int,BotDrive *);
 static void bp_cross_drive(int,BotDrive *);
+#include "hit_zone.h"
 static void bf_team_drive(int,BotDrive *);
 static void bf_coop_tick(void);
 """)
@@ -419,9 +420,6 @@ static void v2_drive(int,BotDrive *);
         if(bpr_grid.nodes && bpr_order(i,pos,bp_strategy_goal(team,player_squad(H->bots[i]))))continue;
         if(bp_wing_order(i,pos))continue;""")
     before(5629,'#include "teamplay.inc"\n#include "intel.inc"')
-    before(5679,"""#ifdef BF_FIELD
-                if(bf_smoked(eye,chest))continue;
-#endif""")
     before(5713,"""#ifdef BF_FIELD
         bf_note(i,so,player_team(H->bots[i]),bp_ep,H->frame,BF_EYE);
 #endif""")

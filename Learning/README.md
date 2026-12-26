@@ -6,6 +6,7 @@
 
 ```powershell
 python Learning/train_exposure.py BotPolicy/exposure_weights.h
+python Learning/train_hit_zone.py BotPolicy/hit_zone_weights.h
 python Learning/train_cadence.py BotPolicy/cadence_weights.h
 python Learning/train_tracking.py BotPolicy/tracking_weights.h
 python Learning/train_gaze.py BotPolicy/gaze_weights.h
@@ -15,6 +16,14 @@ python -m unittest discover -s Learning
 - `train_exposure.py` 用 49,152 个模拟遭遇训练共享隐藏层的三个输出组，分别评估受压移动、开火风格和出击身法。16,384 个独立场景用于比较模型最高分动作和各个固定动作。模拟收益反映假设，不能直接换算成实战胜率。运行时会按可执行动作采样，并检查通路、净空、落脚点和跳跃间隔。
 - `crossing.inc` 和 `cadence_host.inc` 在本局内用 LinUCB 修正出击选择。观察约 48 帧后的存活、血量、位移和减弹。窗口内其他动作也能影响结果。对局结束不保存这部分更新。试验日志中的 `exposure: attack` 表示动作选择，`exposure: result` 只记录完成评估的窗口。开火不代表命中。
 - `train_cadence.py` 比较相同场景下三种射击节奏。`train_tracking.py` 预测三轴位移。`train_gaze.py` 优化水平和垂直转向。原 Mod 无法稳定提供逐发来弹向量、玩家枪声和武器改装参数。视线外的估计不能充当可见目标。
+
+### 头部瞄准和规避
+
+`train_hit_zone.py` 对每个场景采样 16 组相同的散布、跟枪误差、头部伤害权重和敌方预瞄情况，比较瞄头与瞄躯干的收益，以及蹲身、横移、跳跃和跑动的生存与反击机会。模拟几何和伤害权重只用于训练，游戏仍自行结算伤害。人机不知道对方准星位置，只能估计自己在同一条枪线上停留了多久。
+
+运行时会分别检查头部和躯干视线。瞄头使用姿态对应的眼部高度，并保留转向误差、弹道提前量和后座。日志中 `zone: intent` 的 `high=1` 表示首次尝试开火时选择了头部高度。当前损伤回调没有可靠的命中部位，不能据此统计爆头率。模型在训练时考虑跳跃的射击机会成本，运行时由 BF4 判断能否开火。下蹲不额外修改游戏的枪械参数。
+
+左右跑动只在通路、落脚点和目标方向都允许时叠加到原路线。试验日志中的 `zone: leg` 比较候选点与当前位置到目标的水平距离，实际位移还会受碰撞影响。
 
 ### 局部多层路径
 

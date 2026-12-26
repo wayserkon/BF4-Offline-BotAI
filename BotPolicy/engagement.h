@@ -21,6 +21,8 @@ typedef struct {
     BPKit kit;
     int started,style;
     uint32_t style_phase;
+    uint32_t zonePhase;
+    int head,aimHigh,zoneSet,stance;
     const BPGun *gun;
     float flick;
     uint32_t opening;

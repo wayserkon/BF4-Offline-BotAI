@@ -3,6 +3,7 @@
 #include "gaze.h"
 #include "cadence.h"
 #include "exposure.h"
+#include "hit_zone.h"
 #define CHECK(test) do { if(!(test)){fprintf(stderr,"failed line %d\n",__LINE__);return 1;} }while(0)
 
 int main(int argc,char **argv){
@@ -110,6 +111,17 @@ int main(int argc,char **argv){
     float open=u[2];scene.mid=scene.end=1;bpe_values(scene,u);
     CHECK(u[2]>open && bpe_motion(u,12,.45f)>=BPE_RUN);
     CHECK(bpe_fire(u,.01f)==BP_VOLUME && bpe_fire(u,.99f)==BP_PRECISE);
+    float zctx[12]={.1f,0,0,0,0,1,0,0,0,1,0,.5f},zone[6];
+    bpz_scores(zctx,zone);
+    CHECK(zone[1]>zone[0] && bpz_pick(zone,1,1,.1f));
+    CHECK(!bpz_pick(zone,1,0,0) && bpz_pick(zone,0,1,.999f) && !bpz_pick(zone,0,0,0));
+    zctx[0]=zctx[1]=zctx[2]=zctx[3]=zctx[4]=zctx[6]=1;
+    bpz_scores(zctx,zone);
+    CHECK(zone[1]<zone[0]);
+    float origin[3]={0},leftleg[]={-1,0,2},rightleg[]={1,0,2};
+    CHECK(bpz_progress(origin,leftleg,0,10) && bpz_progress(origin,rightleg,0,10));
+    CHECK(!bpz_progress(origin,leftleg,0,-8) && !bpz_progress(origin,leftleg,0,2));
+    CHECK(!bpz_progress(leftleg,rightleg,0,10) && !bpz_progress(origin,leftleg,NAN,1));
     bp_walk_burst(BP_PRECISE,&a,&st,&v,&hand);
     CHECK(a.yaw==0 && a.pitch==0);
     v.gun=bp_lookup("U_M200");
