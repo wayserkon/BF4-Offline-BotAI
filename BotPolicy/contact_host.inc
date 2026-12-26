@@ -5,6 +5,8 @@ typedef struct {
     char *body,*foe;
     unsigned at,first,reportAt,logged;
     int action,share;
+    float exposed;
+    BPEView view;
     float goal[3];
 } BPOpen;
 static BPOpen bp_open[MAX_BOTS];
@@ -43,6 +45,7 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
         float enemyEye[]={ep[0],ep[1]+bf_eye_height(foe),ep[2]};
         float ours=bp_exposure(enemyEye,me,bf_eye_height(so));
         float theirs=bp_exposure(eye,ep,bf_eye_height(foe));
+        o->exposed=theirs;
         float hp=soldier_health(so),facing=.5f,motion=0,usingKit=0;
         int friendly=0,threats=1,fire=hit,checks=0,team=player_team(H->bots[i]);
         float pressure=0;
@@ -79,6 +82,8 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
             if(shooting)fire=1;
         }
         BPHandling *hand=bp_hand+i;
+        o->view=(BPEView){.hp=hp,.pressure=fire?1:bp_unit(.15f+.45f*facing+.16f*pressure),
+            .start=1-ours,.range=r,.target=theirs,.gap=opening?1:1-facing,.motion=hand->move};
         float precision=bp_unit(1-.008f*hand->aim_chance-.003f*hand->kick_chance-
             .20f*hand->cross-.22f*fabsf(hand->flick)-.14f*hand->move);
         float reach=v->gun?v->gun->active:bp_range[v->kit].automatic;

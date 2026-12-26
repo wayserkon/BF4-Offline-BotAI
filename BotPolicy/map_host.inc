@@ -123,6 +123,7 @@ static BPMapOrder bp_read_map(int i,const float *pos,float *goal){
         BPReact *b=bp_react+i;
         if(f>=b->nextListen && !s->medic){
             b->bearing=atan2f(dx,dz);b->lookAt=f+8;b->lookFor=41;b->nextListen=f+165;
+            b->elevation=atan2f(m->pos[1]-pos[1],fmaxf(4,dist));
         }
     }
     if(order==BP_PUSH||order==BP_FLANK||order==BP_AVOID){

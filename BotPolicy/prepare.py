@@ -35,7 +35,9 @@ static unsigned char g_hold[MAX_BOTS];
 static BPHandling bp_hand[MAX_BOTS];
 static BPTurret bp_mount[MAX_BOTS];
 static BPAim bp_aim[MAX_BOTS];
-static float bp_gain[MAX_BOTS];
+#include "gaze.h"
+static BPGaze bp_gaze[MAX_BOTS];
+static int bpg_trial;
 """)
     # Use this frame's exact fire solution.
     before(1038, """
@@ -45,8 +47,13 @@ static float bp_gain[MAX_BOTS];
         if(az>0)az-=6.2831853f;
         if(yaw>0)yaw-=6.2831853f;
         float err=bp_arc(bp_sight_turn+i,so,H->frame,az,yaw,1);
-        d->turn=fmaxf(-1.f,fminf(1.f,TURN_SIGN*err*bp_gain[i]));
-        g_pitchCmd[i]=fmaxf(-1.f,fminf(1.f,PITCH_SIGN*(PITCH_UP*aim->pitch-pitch)*.72f));
+        BPGaze *s=bp_gaze+i;
+        float pe=PITCH_UP*aim->pitch-pitch;
+        d->turn=TURN_SIGN*bpg_motor(bpg_w,err,pe,s->vx,s->tx,s->speed,s->range,5);
+        g_pitchCmd[i]=PITCH_SIGN*bpg_motor(bpg_w,pe,err,s->vy,s->ty,s->speed,s->range,12);
+        if(bpg_trial && (H->frame+i)%9==0)
+            bot_log("gaze: %u %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f",H->frame,i,err,pe,
+                s->vx,s->vy,s->tx,s->ty,bpg_error(s->speed));
         g_pitchCmdOn[i]=1;
         return;
     }
@@ -340,16 +347,26 @@ static void bp_look_drive(int i,BotDrive *d);
 """)
     lines[858-1]="    d->sprint=bp_run(dist,a,g_inCover[i]) && (g_inCover[i] || H->frame>=d->reloadUntil);\n"
     before(1089,"        if(!d->manual && !d->mode && !d->enemy)d->turn=0;")
-    before(1079,"static void bp_ledge(int,BotDrive *);\nstatic void bp_stride(int,BotDrive *);")
-    before(1092,"        bp_ledge(i,d);\n        bp_look_drive(i,d);\n        bp_stride(i,d);")
+    before(1079,"static void bp_ledge(int,BotDrive *);")
+    before(1092,"        bp_ledge(i,d);\n        bp_look_drive(i,d);")
     # Bound each infantry search and resume from a partial route. The vehicle
     # planner has its own search limits; restore them after each call.
     lines[1948-1]="#define PLAN_BUDGET_PER_TICK 2\n"
     lines[1949-1]="#define PLAN_MS_PER_TICK 3.5\n"
     lines[1950-1]="#define PLAN_MS_AVG 2.0\n"
+    before(1705,'#include "survey.inc"')
+    before(809,"static int bpr_steer(int,char *,BotDrive *,const float *,float *,float *);")
+    before(828,"    int fine=bpr_steer(i,so,d,pos,&wx,&wz);if(fine)last=0;else")
+    before(849,"    if(fine)dist=fmaxf(dist,5);")
+    before(1714,'    bp_survey_tick();')
     before(1967,"int bp_nav_previous_limit(void);")
     before(1967,'#include "layer.h"')
     before(1969,'    float bp_water[3];')
+    before(1972,"""    static float bp_plan_y[MAX_BOTS]={[0 ... MAX_BOTS-1]=NAN};
+    if(g_pathN[i] && isfinite(ty) && (!isfinite(bp_plan_y[i]) || fabsf(ty-bp_plan_y[i])>2.1f)){
+        g_pathN[i]=0;g_pathAt[i]=0;
+    }""")
+    before(1976,"        bp_plan_y[i]=ty;")
     before(1978,"""
         if(bp_swim_origin(g_nav,pos,bp_water)){
             pos=bp_water;
@@ -461,7 +478,11 @@ static int bp_clear_allies(int,const float *,const float *,int);
     # name/kit heuristics. Avoid player identifiers in this telemetry.
     before(4165,"""
 static char *bp_hit_body[MAX_BOTS];
+static void bpc_damage(int,char *,float);
+static void bpc_tick(void);
+static void bpc_reset(void);
 """)
+    before(4170,"    if(attacker && dmg>0 && dmg<1000)bpc_damage(bot_index(attacker),victimSoldier,dmg);")
     before(4174,"""
         if(attacker && attacker!=H->bots[i]){
             int side=player_team(attacker);
@@ -585,6 +606,7 @@ static int bp_falling_clear(const float *p){
     # Keep the host jump bindings and retry only on continuing fast falls.
     before(5459,"        if(d->mode==3)g_driveTy[i]=NAN;")
     lines[5489-1]="""
+                g_driveTy[i]=g_secPos[i][1];
                 int marksman=(BOT_CLASS(i)&3)==3;
                 int high=(marksman || (defend && (i/2)%5==2 && !bp_team[i].medic)) && !is_pilot_bot(i) && t<16;
                 if(!high)g_perchK[i]=-1;
@@ -621,6 +643,11 @@ static int bp_falling_clear(const float *p){
     before(5643,"        if(g_inCover[i] || g_nadeAt[i] || g_placeAt[i] || g_rocketVeh[i])continue;")
     lines[5649-1]="        if ((H->frame + i) % (d->enemy ? 15 : 10) == 0) {\n"
     before(5649,"        int bp_priority=0;")
+    before(5649,"""        if(!d->enemy && (H->frame+i)%3==0){
+            float camera_y,camera_p;
+            if(safe_read(so+OFF_SOLDIER_YAW,&camera_y,4) && safe_read(so+OFF_SOLDIER_PITCH,&camera_p,4))
+                bpg_observe(bp_gaze+i,so,H->frame,camera_y,camera_p);
+        }""")
     lines[5666-1]="""
                 int bp_ret=bp_returning(i,so,pl[k],bp_now);
                 if(!bp_ret && (dd>=bd || bp_priority))continue;
@@ -684,7 +711,8 @@ static int bp_falling_clear(const float *p){
             continue;
         }
 """)
-    before(5629,'#if defined(BP_ADVISOR) && defined(BF_FIELD)\n#include "contact_host.inc"\n#endif')
+    before(5629,'#if defined(BP_ADVISOR) && defined(BF_FIELD)\n#include "contact_host.inc"\n#include "cadence_host.inc"\n#include "crossing.inc"\n#endif')
+    before(5748,"#ifdef BF_FIELD\n        bpc_ammo(i,so,bp_g,haveAmmo?mag:-1);\n#endif")
     lines[5685-1]="#if !defined(BP_ADVISOR) || !defined(BF_FIELD)\n"+lines[5685-1]+"#endif\n"
     before(5713,"#if !defined(BP_ADVISOR) || !defined(BF_FIELD)\n        if((H->frame+i)%10==0)bp_report(i,bp_ep);\n#endif")
     before(5721, """
@@ -711,12 +739,18 @@ static int bp_falling_clear(const float *p){
 #ifdef BP_ADVISOR
         bp_hand[i].footwork=bp_footwork(i,d,so,bp_es,me,dx,dz,&current);
 #endif
-        bp_follow(&bp_hand[i],&current,me[0],me[2],ep[0],ep[2],yaw,ye);
+        bp_follow3(&bp_hand[i],&current,me[0],me[2],ep[0],ep[1],ep[2],yaw,ye);
+#ifdef BF_FIELD
+        if(bpg_trial)bpt_review(i,so,bp_es,ep,bp_dist,bp_now);
+#endif
         bp_first_pull(&bp_hand[i],&bp_bots[i],&current,ye);
         int bp_moving=0;
 #if defined(BP_ADVISOR) && defined(BF_FIELD)
         bp_moving=bp_opening(i,d,so,bp_es,me,ep,eye,yaw,&current);
 #endif
+#ifdef BF_FIELD
+        bp_approach(&bp_hand[i],&current,0);
+#else
         if(bp_approach(&bp_hand[i],&current,!bp_moving && !d->manual && !g_reviving[i] &&
                 H->frame>=d->reloadUntil && !g_prone[i] && H->frame>=d->jumpUntil && !g_inCover[i])) {
             d->jumpStart=H->frame; d->jumpUntil=H->frame+5;
@@ -725,11 +759,30 @@ static int bp_falling_clear(const float *p){
         if(!bp_moving && bp_hand[i].charging && bp_dist>3 && !d->manual){
             d->fwd=.85f;d->strafe=(i&1)?.35f:-.35f;
         }
+#endif
         int pose=(int)rd32(bp_es+OFF_SOLDIER_POSE);
         bp_aim[i]=bp_sight(&bp_hand[i],dx,bp_y+1.6f-(eye[1]-me[1]),dz,pose,BULLET_SPEED,BULLET_GRAVITY,
                            H->frame,(uintptr_t)d->enemy);
-        bp_gain[i]=bp_turn_gain(bp_dist);
-        int onTarget=bp_settled(bp_angle(bp_aim[i].yaw-yaw),bp_aim[i].pitch-pitch,bp_dist);
+        int burst_style=bp_style(&current);
+#ifdef BF_FIELD
+        BPState *series=bp_bots+i;
+        if(burst_style!=BP_TAP){
+            if(!series->style || (series->started && series->style_phase!=series->phase &&
+                                  current.now-series->phase>=series->on+series->rest)){
+                float u[10];bpe_values(bp_open[i].view,u);
+                series->style=bpe_fire(u,(bp_draw(&current,series->first+series->phase+113u)>>8)/16777216.f);
+                series->style_phase=series->phase;
+            }
+            burst_style=series->style;
+        }
+#endif
+        float base_yaw=bp_aim[i].yaw,base_pitch=bp_aim[i].pitch;
+        bp_walk_burst(burst_style,bp_aim+i,bp_bots+i,&current,bp_hand+i);
+        bpg_observe(bp_gaze+i,so,H->frame,yaw,pitch);
+        bpg_project(bp_gaze+i,bp_aim+i,&current,atan2f(dx,dz),
+                    atan2f(bp_y+1.2f-(eye[1]-me[1]),fmaxf(.1f,bp_h)));
+        int onTarget=bp_trigger_ready(burst_style,bp_angle(bp_aim[i].yaw-yaw),
+            bp_aim[i].pitch-pitch,bp_dist,bp_gaze[i].speed,current.recent_attacker);
 ""","","",""]
     lines[5765-1:5767] = ["""
         current.aligned = onTarget && !bp_moving;
@@ -737,6 +790,12 @@ static int bp_falling_clear(const float *p){
         d->nact = bp_tick(&bp_bots[i], &current) == BP_FIRE;
 #ifdef BF_FIELD
         if(d->nact && !bf_barrel(eye,yaw,pitch,bp_h))d->nact=0;
+        if(d->nact && (first_burst || bpc_cycles[i].phase!=bp_bots[i].phase))
+            bpc_begin(i,&current,bp_es,pose,hypotf(bp_angle(base_yaw-yaw),base_pitch-pitch));
+        if(bpg_trial && d->nact && first_burst)
+            bot_log("burst: style=%d range=%.2f residual=%.5f offset=%.5f hold=%u",
+                burst_style,bp_dist,hypotf(bp_angle(base_yaw-yaw),base_pitch-pitch),
+                hypotf(bp_angle(bp_aim[i].yaw-yaw),bp_aim[i].pitch-pitch),bp_bots[i].on);
 #endif
         bp_control(&bp_hand[i],&current,&bp_bots[i]);
         if (d->nact && first_burst){
@@ -800,10 +859,13 @@ def main():
     shutil.copyfile(ROOT/"layer.h",args.output/"layer.h")
     shutil.copyfile(ROOT/"recall_weights.h",args.output/"recall_weights.h")
     for file in ("arena.h","arena_routes.h","arena_host.inc","arena_roles.inc","spatial.inc","bearing.h","mobility.inc","field.h","timing_weights.h","intel.inc","ordnance.inc","teamplay.inc","relief.inc","recovery.inc","stock.inc",
-                 "pace.h","pace_weights.h","sequence.inc","route_model.h",
+                 "pace.h","pace_weights.h","sequence.inc","route_model.h","formation.inc","formation.h","wall.inc","navigation_weights.h",
+                 "gaze.h","gaze_policy.h","gaze_weights.h","burst.h","cadence.h","cadence_weights.h","cadence_host.inc",
+                 "exposure.h","exposure_weights.h","exposure_host.inc","crossing.inc",
+                 "tracking.h","tracking_weights.h",
                  "coop.h","coop_weights.h","coop.inc","horizon.inc","priority.inc","composition.h","roster.inc",
                  "player_squads.inc","duel.h","duel_weights.h","contact_host.inc",
-                 "contact.h","contact_weights.h","strategy.inc","lift.inc",
+                 "contact.h","contact_weights.h","strategy.inc","lift.inc","survey.inc","route_field.h","route_host.inc",
                  "station.inc","combined.inc","flow.h","crew.inc","crew.h",
                  "fleet.h","fleet.inc","fleet_squads.inc","stranded.inc","fleet_radio.inc",
                  "radio.h","radio.inc","radio_host.inc","command.h","command_weights.h",

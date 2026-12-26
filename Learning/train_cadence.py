@@ -1,0 +1,133 @@
+"""Train trigger duration on randomized automatic-weapon encounters.
+
+Only the gun profiles come from the local project. Timing, dispersion and
+unlock effects in this simulator are distributions, not BF4 asset data.
+All three schedules see the same situation and the same latent gun.
+"""
+import os
+os.environ['OPENBLAS_NUM_THREADS']='1'
+os.environ['MKL_NUM_THREADS']='1'
+from pathlib import Path
+import argparse
+import re
+import numpy as np
+
+ROOT=Path(__file__).resolve().parents[1]/'BotPolicy'
+N=20
+H=24
+
+
+def schedules(period,rest):
+    hold=np.column_stack((.60*period,2.6*period,7.55*period))
+    pause=np.column_stack((.52*rest+.48*period,.78*rest,rest))
+    return np.clip(hold,36,780),np.clip(pause,85,450)
+
+
+def batch(n,seed):
+    rng=np.random.default_rng(seed)
+    table=re.findall(r'"\s*,[RCL],(\d+),\d+,(\d+),(\d+)\}',(ROOT/'weapons.h').read_text(encoding='utf8'))
+    guns=np.array(table,float)
+    guns=guns[guns[:,1]>90]
+    if len(guns)<40:raise ValueError('gun profiles')
+    active,hold,rest=guns[rng.integers(len(guns),size=n)].T
+    u=lambda:rng.random(n)
+    dist=3+u()**1.6*np.minimum(105,active*1.2)
+    area=rng.choice([1/3,2/3,1.],n)*rng.choice([.30,.69,1.],n,p=[.10,.25,.65])
+    speed=u()**1.65
+    ads=rng.integers(3,size=n)
+    # Relative spread, kick and handling modifiers. Unknown measurements
+    # are dropped from input features, never copied from hidden labels.
+    spread=.68+.64*u()
+    kick=.68+.64*u()
+    bonus=.82+.36*u()
+    period=np.clip(56+.13*hold+rng.normal(0,12,n),50,130)
+    fast=u()**2
+    err=u()**2
+    precision=(u()<.20).astype(float)
+    mag=rng.integers(1,36,size=n)
+    pressure=(u()<.4).astype(float)
+    scoped=np.where(u()<.54,-1,ads)
+    mods=u()>.60
+    perk=u()>.60
+    observed=u()>.68
+    ammo=u()>.08
+    nominal=np.clip(56+.13*hold,50,130)
+    clock=np.where(observed,period,nominal)
+    x=np.column_stack((active/160,hold/360,rest/480,dist/125,area,speed,
+        scoped==0,scoped==1,scoped==2,
+        (spread-1)*mods*2,(kick-1)*mods*2,(bonus-1)*perk*3,mods,perk,
+        (clock-90)/50,fast,err,precision,np.where(ammo,np.minimum(1,mag/10),1),pressure))
+    duration,reset=schedules(clock,rest)
+    # Integrate expected useful hits over 1.25 seconds. Each shot adds
+    # dispersion, which falls during release. A transition may complete
+    # inside a burst. Tracking error also settles while holding the trigger.
+    target=.29*np.sqrt(area)
+    sigma=(.003+.0035*rest/300)*spread*bonus
+    growth=(.0014+.0019*(1-np.minimum(1,hold/350)))*kick*bonus
+    change=70+u()*190
+    gains=[]
+    for arm in range(3):
+        t=np.zeros(n);shot=np.zeros(n);bloom=np.zeros(n);score=np.zeros(n)
+        for _ in range(25):
+            active_shot=(t<1250)&(_<mag)
+            scope=np.where(ads==0,1.75,np.where((ads==1)&(t<change),1.4,1))
+            deviation=dist*(sigma*scope*(1+.68*speed)+bloom)
+            offset=(.06+.38*err)*np.exp(-t/175)+fast*.14+speed*.035
+            prob=1-np.exp(-.5*target**2/(deviation**2+offset**2))
+            score+=active_shot*np.exp(-t*(.00075+.0007*pressure))*(prob-.023-.055*precision)
+            shot+=1
+            release=shot*period>=duration[:,arm]
+            gap=np.maximum(period,duration[:,arm]+reset[:,arm]-(shot-1)*period)
+            step=np.where(release,gap,period)
+            bloom=(bloom+growth*(1+.5*speed)*scope)*np.exp(-np.maximum(0,step-period)/105)
+            t+=step
+            shot=np.where(release,0,shot)
+        gains.append(score)
+    return x.astype('f'),np.stack(gains,axis=1).astype('f')
+
+
+def infer(x,w):
+    a,b,c,d=w
+    return np.tanh(x@a+b)@c+d
+
+
+def fit(x,y,seed=996,epochs=24):
+    rng=np.random.default_rng(seed)
+    w=[rng.normal(0,.24,(N,H)).astype('f'),np.zeros(H,'f'),
+       rng.normal(0,.18,(H,3)).astype('f'),np.zeros(3,'f')]
+    m=[np.zeros_like(a) for a in w];v=[a.copy() for a in m]
+    # Predict centered utility to keep easy and difficult examples comparable.
+    y=(y-y.mean(1,keepdims=True))/(.5+y.std(1,keepdims=True))
+    t=0
+    for e in range(epochs):
+        for ids in np.array_split(rng.permutation(len(x)),max(1,len(x)//512)):
+            a,b,c,d=w;z=x[ids];h=np.tanh(z@a+b)
+            delta=(h@c+d-y[ids])/len(ids)
+            dh=(delta@c.T)*(1-h*h)
+            t+=1
+            for i,g in enumerate((z.T@dh,dh.sum(0),h.T@delta,delta.sum(0))):
+                m[i]=.9*m[i]+.1*g;v[i]=.999*v[i]+.001*g*g
+                w[i]-=(.006*(1-.8*e/epochs))*m[i]/(1-.9**t)/(np.sqrt(v[i]/(1-.999**t))+1e-7)
+    return w
+
+
+def export(path):
+    w=fit(*batch(65536,6148))
+    x,y=batch(16384,2201)
+    pred=infer(x,w).argmax(1)
+    actual=y[np.arange(len(x)),pred].mean()
+    best=y.mean(0).max()
+    print('holdout actions',np.bincount(pred,minlength=3),'expected utility',actual,'fixed',y.mean(0))
+    if not (actual>best and len(set(pred))==3):
+        raise RuntimeError('Insufficient holdout utility or missing action')
+    out=['/* Generated by Learning/train_cadence.py */']
+    for name,a in zip('abcd',w):
+        vals=','.join(f'{v:.8e}f' for v in a.ravel())
+        out.append(f'static const float bpc_{name}[{a.size}]={{'+vals+'};')
+    path.write_text('\n'.join(out)+'\n',encoding='ascii')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('output',type=Path)
+    export(p.parse_args().output)

@@ -1,5 +1,33 @@
 # 大型征服的战术推理和动态平衡
 
+### 交火、掩体和出击
+
+在仓库根目录运行以下命令。训练使用 Python 和 NumPy。视角控制器另需本机 CUDA 环境。项目内已有导出的权重，修改权重后需要重新编译战术服务端。
+
+```powershell
+python Learning/train_exposure.py BotPolicy/exposure_weights.h
+python Learning/train_cadence.py BotPolicy/cadence_weights.h
+python Learning/train_tracking.py BotPolicy/tracking_weights.h
+python Learning/train_gaze.py BotPolicy/gaze_weights.h
+python -m unittest discover -s Learning
+```
+
+- `train_exposure.py` 用 49,152 个模拟遭遇训练共享隐藏层的三个输出组，分别评估受压移动、开火风格和出击身法。16,384 个独立场景用于比较模型最高分动作和各个固定动作。模拟收益反映假设，不能直接换算成实战胜率。运行时会按可执行动作采样，并检查通路、净空、落脚点和跳跃间隔。
+- `crossing.inc` 和 `cadence_host.inc` 在本局内用 LinUCB 修正出击选择。观察约 48 帧后的存活、血量、位移和减弹。窗口内其他动作也能影响结果。对局结束不保存这部分更新。试验日志中的 `exposure: attack` 表示动作选择，`exposure: result` 只记录完成评估的窗口。开火不代表命中。
+- `train_cadence.py` 比较相同场景下三种射击节奏。`train_tracking.py` 预测三轴位移。`train_gaze.py` 优化水平和垂直转向。原 Mod 无法稳定提供逐发来弹向量、玩家枪声和武器改装参数。视线外的估计不能充当可见目标。
+
+### 局部多层路径
+
+常规寻路继续使用原网格。可选的局部路径表来自本地试验采样。以红桥市场为例，运行试验前设置 `$env:BF4_ROUTE_SURVEY = '-111 -113 60 .5'`，采样完成后清除该变量。把 `$survey` 设为本次生成的 `*survey.bin`，`$src` 指向兼容的原 Mod 源码目录。
+
+```powershell
+zig cc -std=gnu11 -O2 -I $src Learning/route_graph.c "$src/nav.c" -o "$env:TEMP/route_graph.exe"
+python Learning/route_field.py $survey "$env:TEMP/route_graph.exe" BotMod_routes_XP3_MarketPl_ConquestLarge0.bin --goal -111 74 -113 --street 64
+python Learning/train_navigation.py $trialLog --output BotPolicy/navigation_weights.h
+```
+
+将生成的路线表放进对应的离线服务端工作目录。它仅描述采样区域内可连接的地面路线，不含跨楼跳跃。路线表和原始日志保留在本机。`$trialLog` 是含有 `formation: sample` 和 `corner: sample` 的试验日志，最后一条命令独立训练分队与墙角脱困的初始参数。样本不足或时间留出集收益不够时会从空模型开始在线学习。
+
 ### 复现 63 人机的服务端负载
 
 ```powershell

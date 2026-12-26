@@ -202,6 +202,7 @@ static int bp_team_move(int i,const float *pos){
             if(plan==BP_WATCH || plan==BP_STAY){
                 if(plan==BP_WATCH && H->frame>=bp_react[i].nextListen){
                     bp_react[i].bearing=atan2f(dx,dz);bp_react[i].lookAt=H->frame+8;
+                    bp_react[i].elevation=atan2f(source->contact[1]-pos[1],fmaxf(4,dist));
                     bp_react[i].lookFor=41;bp_react[i].nextListen=H->frame+165;
                 }
                 have=0;

@@ -5,6 +5,10 @@ typedef struct {
     char *body,*flag[2];
     int side,idx[2],first,contact,arrived,changed;
     float hp,goal[3],origin;
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+    BPChoice formation;
+    float distance;
+#endif
 #ifdef BF_DUEL
     float pos[3],da,db;
 #endif
@@ -30,6 +34,12 @@ static void sp_watch(int i,unsigned f){
     /* An urgent response supersedes the sampled move. Do not attribute
        the outcome of a different assignment to the spatial learner. */
     int invalid=bp_recall[i]!=0;
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+    if(!lost && (g_reviving[i] || g_giveOn[i] || g_boardUntil[i] || g_repVeh[i] ||
+       DRIVE(i)->manual || (bpr_walk[i].active && H->frame-bpr_walk[i].active<15) ||
+       (f-r->start<162 && !DRIVE(i)->enemy && !r->arrived &&
+        hypotf(DRIVE(i)->tx-r->goal[0],DRIVE(i)->tz-r->goal[2])>4)))r->formation.valid=0;
+#endif
     for(int k=0;k<2;k++)if(!bp_flags[r->idx[k]].valid || bp_flags[r->idx[k]].identity!=r->flag[k])invalid=1;
     if(!lost){
         if(DRIVE(i)->enemy)r->contact=1;
@@ -40,6 +50,14 @@ static void sp_watch(int i,unsigned f){
     if(!lost && !invalid && f-r->start<360)return;
     float damage=lost?1:bf_unit((r->hp-soldier_health(s->body))/100);
     int after=invalid?r->first:sp_control(r->idx[0],r->side)+sp_control(r->idx[1],r->side);
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+    if(!invalid && r->formation.valid){
+        float progress=lost?0:bf_unit((r->distance-bp_metres(r->goal,s->position))/fmaxf(4,r->distance));
+        float value=.40f*(r->arrived?1:progress)+.22f*r->contact+
+                    .23f*(1-damage)+.15f*(after>r->first);
+        bpf_feedback(&r->formation,lost?0:value);
+    }
+#endif
 #ifdef BF_DUEL
     if(!invalid){
         const float *q=lost?r->pos:s->position;
@@ -121,8 +139,51 @@ static int sp_order(int i,const float *p){
             z[9]=hp/100;z[10]=own;z[11]=second;z[12]=bp_flags[a].close[side]/3.f;
             z[13]=report>=0;z[14]=report>=0?danger/40:0;z[15]=gap/28;
             for(int k=0;k<16;k++)z[k]=fmaxf(-1,fminf(1,z[k]));
-            prob[j]=sp_eval(z);top=fmaxf(top,prob[j]);
+            prob[j]=sp_eval(z);
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+            if(report>=0 && danger<65 && fabsf(q[j][1]-p[1])<2.5f && cost[j]>2){
+                BPEView v={.hp=hp,.range=danger,.pressure=1-.55f*danger/65,.motion=.65f,
+                    .progress=.5f+.5f*z[0],.gap=.25f};
+                float u[10];
+                bpe_route(p,q[j],bp_team[report].contact,v,1,1,u);
+                prob[j]+=1.6f*(fmaxf(u[2],u[3])-u[0]-.45f);
+            }
+#endif
+            top=fmaxf(top,prob[j]);
         }
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+        /* The squad order supplies direction. The soldier samples a route
+           family, then uses the frozen spatial policy inside that family. */
+        BPChoice formation={0};
+        int sq=player_squad(H->bots[i]),peer=-1;
+        float range=27;
+        for(int j=0;sq>0 && j<H->botCount;j++){
+            BPTeam *t=bp_team+j;
+            if(j==i || !t->mobile || t->team!=side || player_squad(H->bots[j])!=sq ||
+               DRIVE(j)->mode!=3 || bp_metres(t->position,p)>range)continue;
+            range=bp_metres(t->position,p);peer=j;
+        }
+        if(peer>=0){
+            BotDrive *other=DRIVE(peer);
+            float ux=other->tx-p[0],uz=other->tz-p[2],len=hypotf(ux,uz);
+            if(len>3){
+                int arm[12],mask=0;float score[2]={-1e6f,-1e6f};
+                for(int j=0;j<12;j++){
+                    float x=q[j][0]-p[0],z=q[j][2]-p[2],d=hypotf(x,z);
+                    arm[j]=(ux*x+uz*z>.70f*d*len && fabsf(q[j][1]-bp_team[peer].position[1])<3);
+                    if(d<3)continue;
+                    mask|=1<<arm[j];score[arm[j]]=fmaxf(score[arm[j]],prob[j]);
+                }
+                if(mask==3){
+                    formation=bpf_context(i,peer,p,hp,bp_flags[a].pos[1]-p[1],(score[0]-score[1])/4,0);
+                    int join=bpf_pick(&bpf_model,&formation,mask,(bf_mix(seed^0x8591u)>>8)/16777216.f);
+                    top=score[join];
+                    for(int j=0;j<12;j++)if(arm[j]!=join || hypotf(q[j][0]-p[0],q[j][2]-p[2])<3)
+                        prob[j]=-INFINITY;
+                }
+            }
+        }
+#endif
         for(int j=0;j<12;j++)total+=(prob[j]=expf(prob[j]-top));
         if(!(total>0) || !isfinite(total))return 0;
         float dice=(bf_mix(seed^0x793f9a3u)>>8)/16777216.f*total;
@@ -130,6 +191,9 @@ static int sp_order(int i,const float *p){
         *r=(SpMove){.start=f,.body=s->body,.flag={bp_flags[a].identity,bp_flags[b].identity},
             .side=side,.idx={a,b},.first=own+second,.hp=hp,.origin=p[1]};
         memcpy(r->goal,q[pick],12);
+#if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)
+        r->formation=formation;r->distance=bp_metres(p,r->goal);
+#endif
 #ifdef BF_DUEL
         r->da=da;r->db=db;memcpy(r->pos,p,12);
 #endif

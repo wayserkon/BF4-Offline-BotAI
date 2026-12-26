@@ -12,9 +12,14 @@ typedef struct {
     int shelter,withdraw;
     float probeYaw,probePos[3];
     int stage,jump,covered;
-    float bearing,goal[3],source[3],start[3];
+    unsigned heard,fired,dangerAt,still,stepUntil,nextStep,guardAt,probeUntil;
+    float probePoint[3];
+    float sound[3],lastDanger[3],slide,speed,mark[3],sideYaw;
+    int motion,cue,attack;
+    float bearing,elevation,goal[3],source[3],start[3];
 } BPReact;
 static BPReact bp_react[MAX_BOTS];
+#include "exposure_host.inc"
 static void bp_sample_steps(void){
     static unsigned last;
     if(H->frame-last<8)return;
@@ -39,6 +44,14 @@ static void bp_sample_steps(void){
             w.swing=fmaxf(old->swing*.78f,bp_unit(fabsf(bp_angle(w.yaw-old->yaw))/.85f));
             break;
         }
+        int id=bot_index(p);
+        if(id>=0 && bp_react[id].body==so){
+            BPReact *b=bp_react+id;
+            b->speed=w.speed;
+            if(!b->still || bp_metres(w.pos,b->mark)>.8f){
+                b->still=H->frame;memcpy(b->mark,w.pos,12);
+            }
+        }
         next[count++]=w;
     }
     memcpy(bp_walk,next,count*sizeof(*next));bp_walk_count=count;
@@ -50,7 +63,7 @@ static void bp_listen(int i,const float *me,char *so){
        g_gliding[i] || g_giveOn[i] || g_placeAt[i] || g_reviving[i] || g_rocketVeh[i] ||
        g_prone[i] || bp_since_hit(i)<110)return;
     int team=player_team(H->bots[i]),blocked=0;
-    float yaw,best=0,bearing=0,range=0,speed=0;
+    float yaw,best=0,bearing=0,range=0,speed=0,elevation=0;
     if(!safe_read(so+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return;
     for(int k=0;k<bp_walk_count;k++){
         BPWalker *w=bp_walk+k;
@@ -67,10 +80,17 @@ static void bp_listen(int i,const float *me,char *so){
         float strength=bp_step_radius(w->speed,w->pose,dy,wall)/dist;
         if(strength<1 || strength<=best)continue;
         bearing=angle;best=strength;blocked=wall;range=dist;speed=w->speed;
+        /* Sound gives a rough floor, never the shooter's exact pitch. */
+        elevation=dy>2?.19f:dy< -2?-.19f:0;
     }
     if(!best)return;
     b->bearing=bearing+((int)((i*31u+H->frame/12)%13)-6)*(blocked?.067f:.029f);
     bf_sound(i,so,me,b->bearing,range);
+    b->heard=H->frame;
+    float estimate=fmaxf(4,4*roundf(range*.25f));
+    b->sound[0]=me[0]+estimate*sinf(b->bearing);b->sound[1]=me[1]+elevation*18;
+    b->sound[2]=me[2]+estimate*cosf(b->bearing);
+    b->elevation=elevation;
     b->lookAt=H->frame+7+i%8;b->lookFor=46;b->nextListen=H->frame+115+i%40;
     if(H->frame-b->report>480){
         bot_log("policy: steps bot=%d speed=%.1f dist=%.1f blocked=%d",i,speed,range,blocked);
@@ -96,13 +116,6 @@ static int bp_sheltered(int i,const float *p,float yaw){
 static void bp_look_drive(int i,BotDrive *d){
     BPReact *b=bp_react+i;
     if(d->enemy){b->lookFor=0;return;}
-    if(b->stage==1 && b->jump && d->sprint && d->mode==1 && d->fwd>.9f &&
-       H->frame>=d->vaultUntil && H->frame>=d->jumpUntil && H->frame>=d->sideUntil &&
-       bp_escape_jump(1,hypotf(b->start[0]-d->tx,b->start[2]-d->tz),H->frame-b->runAt,b->jump-1)){
-        d->jumpStart=H->frame;d->jumpUntil=H->frame+5;b->lastJump=H->frame;b->jump=0;
-        bp_hand[i].jump_at=GetTickCount();bp_hand[i].jumped=1;
-        bot_log("policy: dodge jump bot=%d",i);
-    }
     if(H->frame-b->lookAt>=b->lookFor || (d->manual && b->stage!=2) ||
        g_giveOn[i]|| g_gliding[i] || g_reviving[i] || g_placeAt[i] || g_rocketVeh[i] ||
        d->nact || H->frame<d->vaultUntil || H->frame<d->sideUntil)return;
@@ -117,13 +130,20 @@ static void bp_look_drive(int i,BotDrive *d){
     if(b->lookFor>limit)b->lookFor=limit;
     if(H->frame-b->lookAt>=b->lookFor)return;
     float error=bp_arc(bp_sight_turn+i,so,H->frame,want,yaw,0);
+    BPGaze *s=bp_gaze+i;
+    float pe=s->body==so && H->frame-s->frame<=3?b->elevation-s->pitch:0;
+    float turn=TURN_SIGN*bpg_motor(bpg_w,error,pe,s->vx,0,s->speed,25,5);
+    if(!g_pitchCmdOn[i] && pe!=0){
+        g_pitchCmd[i]=PITCH_SIGN*bpg_motor(bpg_w,pe,error,s->vy,0,s->speed,25,12);
+        g_pitchCmdOn[i]=1;
+    }
     if(d->mode==3 && d->fwd>.9f && !g_hold[i] && !d->manual && !b->stage){
         if(fabsf(error)>.85f || H->frame-b->lookAt>14){b->lookFor=0;return;}
-        d->turn=fmaxf(-1,fminf(1,TURN_SIGN*error*.66f));
+        d->turn=turn*.55f;
         if(fabsf(error)>.44f)d->sprint=0;
         return;
     }
-    d->turn=fmaxf(-1,fminf(1,TURN_SIGN*error*.92f));d->sprint=0;
+    d->turn=turn;d->sprint=0;
     if(!sheltered && d->mode==3 && d->fwd>.25f && fabsf(error)<.65f)
         d->fwd=fminf(.8f,d->fwd);
     else d->fwd=fabsf(error)>.28f?.19f:0;
@@ -137,10 +157,20 @@ static void bp_release_cover(int i){
     d->manual=d->mode=d->sprint=0;d->turn=d->fwd=d->strafe=0;
 }
 static int bp_escape_goal(int i,const float *me,BPReact *b,int known){
+    b->covered=0;b->motion=BPE_RUN;
     if(!g_nav || g_navBuilding)return 0;
     float back=atan2f(me[0]-b->source[0],me[2]-b->source[2]);
-    int have=0;
-    float best=1e6f;
+    int have=0,uncertain=known!=2;
+    float best=-1e6f,chosen[10]={0};
+    BPEView v={.hp=soldier_health(b->body),.pressure=1,.range=bp_metres(me,b->source),
+        .target=known==2?.84f:0,.gap=.08f,.motion=b->speed/6,
+        .wait=b->still?(H->frame-b->still)/75.f:0,.progress=.72f};
+    if(known)v.start=bpe_shield(me,b->source,uncertain,3);
+    if(v.target){
+        char *foe=player_soldier(bp_threat[i]);
+        if(foe && bp_observe_gap(i,b->body,bp_threat[i],foe))v.gap=1;
+        v.progress=bp_unit(.88f-v.hp*.0065f);
+    }
     for(int j=0;j<16;j++){
         float a=back+((j+i)&1?1:-1)*(.35f+.39f*((j/2)%4));
         float r=j<8?4.8f:8.5f,p[3];
@@ -148,16 +178,18 @@ static int bp_escape_goal(int i,const float *me,BPReact *b,int known){
            fabsf(p[1]-me[1])>1.45f)continue;
         float dist=bp_metres(me,p);
         if(dist<2.5f || dist>11 || bp_metres(p,b->source)<bp_metres(me,b->source)-.7f)continue;
-        float from[3]={me[0],me[1]+1,me[2]},to[3]={p[0],p[1]+1,p[2]};
-        if(!can_see(from,to,dist))continue;
-        float eye[3]={b->source[0],b->source[1]+1.6f,b->source[2]};
-        int hidden=known && (!can_see(eye,to,bp_metres(eye,to)) || bf_smoked(eye,to));
-        to[1]+=.6f;
-        hidden=hidden && (!can_see(eye,to,bp_metres(eye,to)) || bf_smoked(eye,to));
-        float score=hidden?dist:(20+fabsf(dist-6.5f)+fabsf(cosf(a-back)-.55f)*3);
-        if(score<best){best=score;memcpy(b->goal,p,12);b->covered=hidden;have=1;}
-        if(hidden && dist<5.5f)break;
+        if(!bf_floor_link(me,p))continue;
+        float u[10],shield=0;
+        if(known)shield=bpe_route(me,p,b->source,v,uncertain,3,u);
+        else{v.length=dist;bpe_values(v,u);}
+        float score=fmaxf(u[2],u[3])-.045f*fabsf(cosf(a-back)-.55f);
+        if(score>best){
+            best=score;memcpy(b->goal,p,12);memcpy(chosen,u,sizeof chosen);
+            b->covered=shield>.85f;have=1;
+        }
+        if(b->covered && dist<5.5f && j>=3)break;
     }
+    if(have)b->motion=bpe_motion(chosen,v.target?15:12,bpe_roll(i,H->frame));
     return have;
 }
 static void bp_exit_rescue(int i,char *so,const float *me){
@@ -179,21 +211,28 @@ static void bp_exit_rescue(int i,char *so,const float *me){
     bot_log("policy: rescue_exit medic=%d route=1 cover=%d",i,b->covered);
 }
 static void bp_seek(int i,BPReact *b,const float *me,unsigned duration){
+    b->elevation=atan2f(b->source[1]-me[1],fmaxf(4,bp_metres(me,b->source)));
     b->bearing=atan2f(b->source[0]-me[0],b->source[2]-me[2]);
     b->lookAt=H->frame;b->lookFor=duration;b->nextListen=H->frame+duration+30;
 }
 static void bp_cancel_throw(int i);
 static int bp_peek(int i,BPReact *b,const float *me){
-    if(!g_nav || g_navBuilding || !bp_threat[i])return 0;
+    if(!g_nav || g_navBuilding || !b->dangerAt || H->frame-b->dangerAt>165)return 0;
     float x=b->start[0]-me[0], z=b->start[2]-me[2],len=hypotf(x,z);
     if(len<1.5f)return 0;
     float src[3]={b->source[0],b->source[1]+1.3f,b->source[2]};
-    for(float r=1.6f;r<=3.3f;r+=.8f){
+    BPEView v={.hp=soldier_health(b->body),.pressure=.64f,.start=.85f,.range=bp_metres(me,src),
+        .gap=.48f,.target=.47f,.progress=.82f,.wait=.72f};
+    float u[10];bpe_values(v,u);
+    if(bpe_motion(u+6,15,bpe_roll(i,H->frame+7))==BPE_AIM)return 0;
+    for(int k=0;k<7;k++){
+        float r=k<4?2.85f:1.6f+.8f*(k-4);
+        float a=atan2f(x,z)+(k<4?(k&1?1:-1)*(k<2?1.3f:.76f):0);
         float p[3];
-        if(!nav_snap(g_nav,me[0]+x*r/len,me[1],me[2]+z*r/len,p) ||
+        if(!nav_snap(g_nav,me[0]+r*sinf(a),me[1],me[2]+r*cosf(a),p) ||
            bp_metres(me,p)>3.9f || bp_metres(me,p)<1 || fabsf(p[1]-me[1])>1)continue;
-        float eye[3]={p[0],p[1]+1.6f,p[2]},start[3]={me[0],me[1]+1.6f,me[2]};
-        if(!can_see(start,eye,bp_metres(start,eye)) || !can_see(eye,src,bp_metres(eye,src)))continue;
+        float eye[3]={p[0],p[1]+1.6f,p[2]};
+        if(!bf_floor_link(me,p) || !bf_line_open(eye,src))continue;
         BotDrive *d=DRIVE(i);
         b->stage=3;b->holdAt=H->frame;b->lookFor=0;memcpy(b->goal,p,12);
         d->mode=1;d->tx=p[0];d->tz=p[2];g_stopNear[i]=.55f;g_driveTy[i]=p[1];g_pathN[i]=0;
@@ -253,7 +292,7 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
     BPReact *b=bp_react+i; BotDrive *d=DRIVE(i); char *pl=H->bots[i];
     unsigned f=H->frame;
     if(onPanel||g_gliding[i]||g_boardUntil[i]){bp_release_cover(i);return;}
-    int burst=bp_since_hit(i)<95;
+    int burst=hit || bp_since_hit(i)<95;
     int reconsider=!hit && !b->stage && hp<48 && d->enemy && !d->manual && !g_reviving[i] &&
         !g_giveOn[i] && !g_placeAt[i] && !g_nadeAt[i] && !g_rocketVeh[i] &&
         bp_since_hit(i)<230 && f-b->decided>=65 && f>=b->avoidAfter;
@@ -268,24 +307,35 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
             g_inject[i].hash[0]=IN_PRIMARY;g_inject[i].val[0]=1;g_inject[i].n=1;d->swapAt=f;
         }
         if(d->manual && !b->stage)return;
-        if(b->stage==1 && f-b->runAt<75)return;
+        if(b->stage==1 && f-b->runAt<(b->covered?65:36))return;
         if(!b->stage && b->decided && f-b->decided<20 && hp>=35)return;
-        char *sh=hit?who_hit(i,me):d->enemy;
-        char *ss=sh && player_team(sh)==3-player_team(pl)?player_soldier(sh):NULL;
-        int known=ss && safe_read(ss+OFF_SOLDIER_POS,b->source,12) && isfinite(bp_metres(me,b->source));
+        char *sh=NULL;
+        b->cue=bpe_locate(i,me,b,&sh);
+        int known=b->cue!=0;
         if(reconsider && !known)return;
         if(!known){
             float yaw=0;safe_read(b->body+OFF_SOLDIER_YAW,&yaw,4);
             b->source[0]=me[0]-sinf(yaw)*8;b->source[1]=me[1];b->source[2]=me[2]-cosf(yaw)*8;
         }
         if(hit){
-            bp_threat[i]=known && !player_vehicle(sh)?sh:NULL;bp_owner[i]=b->body;bp_hit_time[i]=GetTickCount();
+            bp_threat[i]=sh && !player_vehicle(sh)?sh:NULL;bp_owner[i]=b->body;bp_hit_time[i]=GetTickCount();
         }
         int found=0,plan=-1;
         if(known && !b->stage && (hp<75 || burst) && f>=b->avoidAfter){
-            found=bp_escape_goal(i,me,b,1);
+            found=bp_escape_goal(i,me,b,sh && sh==bp_threat[i]?2:1);
             plan=bp_trade(i,me,hp,b,found && b->covered,burst);
-            if(plan!=BP_BREAK_CONTACT && (b->covered || plan==BP_HOLD_ANGLE || d->enemy)){
+            if(found && b->motion>=BPE_RUN)plan=BP_BREAK_CONTACT;
+            if(found && sh && b->motion==BPE_SLIDE && hp>32 && f>=d->reloadUntil){
+                b->withdraw=0;
+                if(!d->enemy)g_fightStart[i]=f;
+                d->enemy=sh;d->seenAt=f;d->sprint=0;
+                plan=BP_CONTEST_LANE;
+            }
+            if(found && b->motion==BPE_SLIDE && plan!=BP_BREAK_CONTACT){
+                b->nextStep=0;b->anchor=0;
+            }
+            if(bpg_trial)bot_log("exposure: b=%d cue=%d visible=%d exit=%d cover=%d move=%d hp=%.0f",i,b->cue,!!sh,found,b->covered,b->motion,hp);
+            if(plan!=BP_BREAK_CONTACT && (plan==BP_HOLD_ANGLE || d->enemy)){
                 if(plan==BP_HOLD_ANGLE)bp_seek(i,b,me,30);
                 return;
             }
@@ -304,11 +354,11 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
         }
         if(f>=b->avoidAfter || b->stage>=2){
             bp_release_cover(i);
-            b->avoidAfter=f+155+i%37;
             if(plan<0)b->withdraw=0;
             if(found || (plan<0 && bp_escape_goal(i,me,b,known))){
                 b->stage=1;b->runAt=f;memcpy(b->start,me,12);
-                b->jump=(!b->lastJump||f-b->lastJump>390) && (!bp_hand[i].jumped || GetTickCount()-bp_hand[i].jump_at>6500)?1+(i*37u+f)%100:0;
+                b->avoidAfter=f+(b->covered?71:35);
+                b->jump=b->motion==BPE_WEAVE;b->nextStep=f+4;b->stepUntil=0;
                 g_inCover[i]=1;g_prone[i]=0;g_aimPtOn[i]=0;g_pathN[i]=0;
                 d->enemy=NULL;d->aimOn=d->nact=0;d->aimAt[0]=0;d->manual=d->mode=d->on=1;
                 d->tx=b->goal[0];d->tz=b->goal[2];g_driveTy[i]=b->goal[1];g_stopNear[i]=.9f;
@@ -326,7 +376,7 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
         b->stage=2;b->holdAt=f;d->mode=d->sprint=0;d->turn=d->fwd=d->strafe=0;
         bp_seek(i,b,me,75);
     }
-    if(b->stage==2 && b->withdraw && b->covered && dist<1.7f && hp<65 && f<b->regroup){
+    if(b->stage==2 && b->withdraw && b->covered && dist<1.7f && hp<65 && f<b->regroup && f-b->holdAt<88){
         if((f-b->holdAt)%24==0){
             float from[]={b->source[0],b->source[1]+1.55f,b->source[2]};
             float to[]={me[0],me[1]+1.25f,me[2]};

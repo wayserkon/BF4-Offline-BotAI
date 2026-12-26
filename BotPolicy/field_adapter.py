@@ -155,7 +155,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
     lines[2004-1]=lines[2004-1].replace("> 2.25f","> 1.69f")
     before(809,"static int bf_exiting(int);")
     before(809,"static BPOrbit bp_orbits[MAX_BOTS];")
-    before(848,"""    if(d->mode==3 && !d->manual && !d->enemy && !g_gliding[i] &&
+    before(848,"""    if(!fine && d->mode==3 && !d->manual && !d->enemy && !g_gliding[i] &&
         H->frame>=d->sideUntil && H->frame>=d->backUntil && H->frame>=d->vaultUntil &&
         dist>4 && !bf_exiting(i) &&
         bp_orbit(bp_orbits+i,so,H->frame,pos[0],pos[2],yaw)){
@@ -173,6 +173,17 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
     # Face and move independently through an escape, including a real backstep
     # when the exit lies behind us. Otherwise the turn itself pushes into the wall.
     before(859,"""
+    if(fine && !bf_exiting(i)){
+        float len=hypotf(dx,dz);
+        if(len>.03f){
+            float speed=len<.72f?.64f:1.f;
+            d->fwd=speed*(dx*sinf(yaw)+dz*cosf(yaw))/len;
+            d->strafe=speed*(dx*cosf(yaw)-dz*sinf(yaw))/len;
+            d->turn=fmaxf(-1,fminf(1,TURN_SIGN*err*.58f));
+            d->sprint=d->fwd>.95f && len>2.3f && H->frame>=d->reloadUntil;
+            return;
+        }
+    }
     if(d->mode==3 && !d->manual && !g_gliding[i] && !g_inCover[i] && a<1.5f)
         d->turn=fmaxf(-1,fminf(1,TURN_SIGN*err*.34f));
     if(d->mode==3 && !d->manual && bf_exiting(i)){
@@ -190,11 +201,13 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
 #define BF_FIELD 1
 #include "field.h"
 static int bf_pressure(int,BotDrive *);
+static void bp_cross_drive(int,BotDrive *);
 static void bf_team_drive(int,BotDrive *);
 static void bf_coop_tick(void);
 """)
     before(809,"static void bf_unstick(int,char *,BotDrive *,const float *,float *,float *);")
-    before(830,"    bf_unstick(i,so,d,pos,&wx,&wz);")
+    before(809,"static void bp_corner(int,char *,BotDrive *,const float *,float *,float *,int);")
+    before(830,"    if(!fine)bf_unstick(i,so,d,pos,&wx,&wz);\n    bp_corner(i,so,d,pos,&wx,&wz,fine);")
     lines[1092-1]=lines[1092-1].replace("float fwd = d->fwd;", """
         bf_team_drive(i,d);
         int bf_fire=bf_pressure(i,d);
@@ -384,8 +397,9 @@ static int v2_order(int,const float *);
 static void v2_drive(int,BotDrive *);
 #endif""")
     before(1093,"""#ifdef BF_ARENA
-        v2_drive(i,d);fwd=d->fwd;
-#endif""")
+        v2_drive(i,d);
+#endif
+        bp_cross_drive(i,d);fwd=d->fwd;""")
     before(5629,"""#ifdef BF_ARENA
 #include "arena_host.inc"
 #endif""")
@@ -397,10 +411,13 @@ static void v2_drive(int,BotDrive *);
     lines[5446-1]=lines[5446-1].replace('#include "strategy.inc"', '#include "strategy.inc"\n#include "combined.inc"')
     lines[5446-1]=lines[5446-1].replace('#include "combined.inc"', '#include "combined.inc"\n#include "radio.inc"\n#include "radio_host.inc"')
     lines[5446-1]=lines[5446-1].replace('#include "radio_host.inc"', '#include "radio_host.inc"\n#include "fleet_radio.inc"')
-    lines[5449-1]=lines[5449-1].replace("bp_strategy();","br_leaders();bp_strategy();br_tick();bp_help_tick();")
+    lines[5446-1]=lines[5446-1].replace('#include "radio.inc"', 'static int bpr_order(int,const float *,int);\n#define BP_ROUTE_FIELD 1\n#include "radio.inc"\n#include "route_host.inc"')
+    lines[5449-1]=lines[5449-1].replace("bp_strategy();","bpr_start();bpc_tick();br_leaders();bp_strategy();br_tick();bp_help_tick();")
     before(5461,"        if(bp_help_route(i,pos))continue;")
     lines[5461-1]=lines[5461-1].replace("if(bp_respond(i))continue;", """if(br_moves[i].rank>=8 && br_move(i,pos))continue;
-        if(bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos)) || bp_wing_order(i,pos))continue;""")
+        if(bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos)))continue;
+        if(bpr_grid.nodes && bpr_order(i,pos,bp_strategy_goal(team,player_squad(H->bots[i]))))continue;
+        if(bp_wing_order(i,pos))continue;""")
     before(5629,'#include "teamplay.inc"\n#include "intel.inc"')
     before(5679,"""#ifdef BF_FIELD
                 if(bf_smoked(eye,chest))continue;

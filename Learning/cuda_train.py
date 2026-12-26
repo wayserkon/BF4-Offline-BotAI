@@ -13,12 +13,12 @@ def check(fn,*args):
         raise RuntimeError(f"{fn.__name__} returned {code}")
 
 class GPU:
-    def __init__(self,kernel="trainer.cu"):
+    def __init__(self,kernel="trainer.cu",prefix=b""):
         folder=Path(sys.prefix)/"Lib/site-packages/nvidia/cuda_nvrtc/bin"
         self.search=os.add_dll_directory(str(folder))
         self.builtins=ct.WinDLL(str(folder/"nvrtc-builtins64_128.dll"))
         nv=ct.WinDLL(str(folder/"nvrtc64_120_0.dll"))
-        source=Path(__file__).with_name(kernel).read_bytes()
+        source=prefix+b"\n"+Path(__file__).with_name(kernel).read_bytes()
         program=P()
         check(nv.nvrtcCreateProgram,ct.byref(program),source,kernel.encode('ascii'),0,None,None)
         try:

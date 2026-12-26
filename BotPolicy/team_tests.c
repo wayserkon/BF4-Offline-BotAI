@@ -22,7 +22,7 @@ typedef struct {
 } BotDrive;
 static BotDrive drive[MAX_BOTS];
 #define DRIVE(i) (&drive[i])
-typedef struct {unsigned lookAt,lookFor,nextListen;float bearing;} BPReact;
+typedef struct {unsigned lookAt,lookFor,nextListen;float bearing,elevation;} BPReact;
 typedef struct {float pos[3];int team;char *body,*who;float speed,swing,motion,yaw,vx,vz;} BPWalker;
 static BPReact bp_react[MAX_BOTS];
 static BPWalker bp_walk[MAX_BOTS];

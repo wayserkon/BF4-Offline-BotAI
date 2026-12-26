@@ -20,7 +20,8 @@ typedef struct {
 static BotDrive drive;
 static BPHandling bp_hand[MAX_BOTS];
 static BPAim bp_aim[MAX_BOTS];
-static float bp_gain[MAX_BOTS];
+#include "gaze.h"
+static BPGaze bp_gaze[MAX_BOTS];
 static int pose_value;
 #define rd32(address) pose_value
 #define BULLET_SPEED 600.f
@@ -78,7 +79,7 @@ static void start(float metres) {
     g_fightEndAt[0]=0; g_lastFoe[0]=NULL;
     bp_owner[0]=bp_threat[0]=NULL;
     bp_reset(&bp_bots[0]);
-    bp_hand[0]=(BPHandling){0}; test_gun=NULL;
+    bp_hand[0]=(BPHandling){0};bp_gaze[0]=(BPGaze){0}; test_gun=NULL;
 }
 static int step(void) {
     fight_tick(); world.frame++; clock_ms+=16;
@@ -131,7 +132,8 @@ int main(void) {
     for(int n=0;n<40;n++){
         if(step()){swung=n;break;}
         float e=bp_angle(bp_aim[0].yaw-self[3]);
-        self[3]+=5.f*.016f*fminf(1,fmaxf(-1,e*bp_gain[0]));
+        BPGaze *s=bp_gaze;
+        self[3]+=5.f*.016f*bpg_motor(bpg_w,e,0,s->vx,s->tx,s->speed,s->range,5);
     }
     TEST(swung>=10 && swung<32);
     printf("Adapted fight_tick: %d scenarios passed\n",count);

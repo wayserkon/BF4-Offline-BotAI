@@ -19,9 +19,11 @@ typedef struct {
     uintptr_t target;
     uint32_t first, last, phase, delay, on, rest;
     BPKit kit;
-    int started;
+    int started,style;
+    uint32_t style_phase;
     const BPGun *gun;
     float flick;
+    uint32_t opening;
 } BPState;
 
 typedef struct {
@@ -100,6 +102,7 @@ static inline BPAction bp_tick(BPState *s, const BPView *v) {
         return v->now - s->phase < s->on ? BP_FIRE : BP_PAUSE;
 
     uint32_t jitter = bp_draw(v, 721u + v->now) % 61u;
+    if(!s->started)s->opening=v->now;
     s->started = 1;
     s->phase = v->now;
     if (v->gun) {

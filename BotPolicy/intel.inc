@@ -149,7 +149,19 @@ static int bf_pressure(int i,BotDrive *d){
                    moving?(support || style==BF_PIN || moving>=2?1.f:.7f):.1f};
         int a=bp_active?bf_timing(x):(age>.65f?0:moving && support && mag>=22?3:age<.25f?2:1);
         b->previous=b->at;b->next=f+32;
-        if(!bf_roll(a,seed,trust*(1-.66f*age),style,support))return 0;
+        if(!bf_roll(a,seed,trust*(1-.66f*age),style,support)){
+#ifdef BP_EXPOSURE_H
+            /* The timing policy can decline a shot but still offer a
+               short peek into the checked, unobstructed lane. */
+            BPReact *m=bp_react+i;
+            if(m->body==so && age<.63f && !g_prone[i] && !g_hold[i] && d->mode==3 &&
+               d->fwd>.5f && fabsf(bp_angle(atan2f(b->point[0]-p[0],b->point[2]-p[2])-yaw))<.65f){
+                m->probeUntil=f+18;m->nextStep=f;
+                memcpy(m->probePoint,b->point,12);
+            }
+#endif
+            return 0;
+        }
         b->action=a;b->shot=0;
         b->ready=f+(a==2?11:2)+seed%5;
         b->expire=b->ready+26;b->next=f+142+(seed%137);

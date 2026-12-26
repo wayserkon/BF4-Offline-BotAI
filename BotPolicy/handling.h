@@ -1,6 +1,7 @@
 #ifndef BP_HANDLING_H
 #define BP_HANDLING_H
 #include "engagement.h"
+#include "tracking.h"
 typedef struct {
     uintptr_t target;
     uint32_t last, jump_at, roll_at, salt;
@@ -11,6 +12,8 @@ typedef struct {
     float mx,mz,tx,tz,yaw,move,swing,cross,lag,lead_x,lead_z,vx,vz;
     unsigned aim_chance, kick_chance;
     int footwork;
+    BPTMotion track;
+    float lead_y;
 } BPHandling;
 
 static inline float bp_unit(float a){return fminf(1.f,fmaxf(0,a));}
@@ -26,7 +29,7 @@ static inline BPAim bp_sight(const BPHandling *h,float dx,float dy,float dz,int 
     dx+=h->lead_x;dz+=h->lead_z;
     float span=hypotf(dx,dz),offset=h->lateral+h->flick+h->lag*span;
     float az=atan2f(dx,dz)+atan2f(offset,fmaxf(.01f,span));
-    float el=atan2f(dy+rise-1.6f+.5f*gravity*t*t+h->vertical,hypotf(span,offset));
+    float el=atan2f(dy+rise-1.6f+.5f*gravity*t*t+h->vertical+h->lead_y,hypotf(span,offset));
     return (BPAim){az,el,frame,enemy};
 }
 static inline float bp_turn_gain(float range){
@@ -40,15 +43,16 @@ static inline int bp_settled(float yaw_error,float pitch_error,float range){
 /* Motion samples are timestamped, not tied to a particular server tick rate.
    Follow the enemy in world space. Include our lateral movement only in
    tracking difficulty, never in the enemy's ballistic lead. */
-static inline void bp_follow(BPHandling *h,const BPView *v, float mx,float mz,
-                             float tx,float tz,float yaw,float yaw_error) {
+static inline void bp_follow3(BPHandling *h,const BPView *v, float mx,float mz,
+                             float tx,float ty,float tz,float yaw,float yaw_error) {
     uint32_t ms=v->now-h->sample_at;
     float dx=tx-mx,dz=tz-mz,span=fmaxf(.1f,hypotf(dx,dz));
     if(h->observed!=v->target || ms>300 || hypotf(tx-h->tx,tz-h->tz)>12) {
         h->observed=v->target; h->move=h->vx=h->vz=h->cross=0;
         h->swing=bp_unit(fabsf(yaw_error)/1.15f);
         h->lag=fminf(.48f,fmaxf(-.48f,-yaw_error*.33f));
-        h->lead_x=h->lead_z=0;h->roll_at=v->now-2000;
+        h->track=(BPTMotion){.y=ty};
+        h->lead_x=h->lead_y=h->lead_z=0;h->roll_at=v->now-2000;
     } else if(ms>=25) {
         float dt=ms*.001f, alpha=1.f-expf(-dt/.105f);
         float ux=(mx-h->mx)/dt,uz=(mz-h->mz)/dt;
@@ -63,8 +67,9 @@ static inline void bp_follow(BPHandling *h,const BPView *v, float mx,float mz,
         float lateral=((h->vx-ux)*dz-(h->vz-uz)*dx)/span;
         h->cross+=alpha*(bp_unit(fabsf(lateral)/5.f)-h->cross);
         h->lag*=expf(-dt/(.105f+.065f*h->swing));
-        float prediction=fminf(.42f,span/600.f+.095f-.045f*h->swing);
-        h->lead_x=h->vx*prediction; h->lead_z=h->vz*prediction;
+        float lead[3];
+        bpt_update(&h->track,dt,vx,ty,vz,span,lead);
+        h->lead_x=lead[0];h->lead_y=lead[1];h->lead_z=lead[2];
     } else return;
     h->sample_at=v->now;h->mx=mx;h->mz=mz;h->tx=tx;h->tz=tz;h->yaw=yaw;
     unsigned skill=bp_difficulty(v->personality);
@@ -79,6 +84,10 @@ static inline void bp_follow(BPHandling *h,const BPView *v, float mx,float mz,
     h->kick_chance=(unsigned)fminf(85,fmaxf(3,kick+.5f));
 }
 
+static inline void bp_follow(BPHandling *h,const BPView *v,float mx,float mz,
+                             float tx,float tz,float yaw,float yaw_error){
+    bp_follow3(h,v,mx,mz,tx,0,tz,yaw,yaw_error);
+}
 /* A rushed first pull can overshoot or undershoot. Keep the same sign and
    draw through the first shot, then let tracking correct the aim point. */
 static inline void bp_first_pull(BPHandling *h,BPState *s,const BPView *v,float turn){
