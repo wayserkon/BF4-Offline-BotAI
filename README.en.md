@@ -2,11 +2,13 @@
 
 [简体中文](README.md) · **English**
 
-Tactical bots, a Windows launcher and training tools for local Battlefield 4 Conquest Large matches. Version 1.5.4 prioritizes the player's squad, scores [first contact and survival decisions](Learning/接敌与生存.md), coordinates medical and ammo support, and responds to objectives under attack. Learned policies help choose actions within movement and firing constraints.
+Tactical bots, a Windows launcher and training tools for local Battlefield 4 Conquest Large matches. Version 1.5.5 prioritizes the player's squad, scores [first contact and survival decisions](Learning/接敌与生存.md), coordinates medical and ammo support, and responds to objectives under attack. Learned policies help choose actions within movement and firing constraints.
 
 **The base game and this repository alone cannot start an offline match.** This project extends an existing offline installation. It does not include the game, offline client, server binaries, map assets, Mod loader or third-party source code.
 
-Bots try to fill the player's five-person squad. Medics can follow the player and attempt rescues. The game must confirm the revive, and successful revives of human players remain unverified.
+Bots try to fill the player's five-person squad. Medics favor teammates leading a push and give extra weight to a player who advances. Holding back frees the medic to support other attackers. Downed players get priority for a fast rescue attempt. Medics favor a defibrillator and M18 smoke combination and can screen an approach if time and the throw path permit. Visible enemy reloads influence combat and rescue decisions.
+
+**An upstream limitation still affects revives.** Medics can approach, charge the paddles, release and move away. In-place revives remain unconfirmed for both humans and bots. The [rescue notes](BotPolicy/README.md) explain how the logs distinguish releases from ordinary deployments.
 
 | Goal | What you need |
 | --- | --- |

@@ -44,7 +44,12 @@ static inline int bp_attack_count(int squads,int objectives){
     return objectives>0?squads:0;
 }
 static inline float bp_partner_cost(float metres,int squad,int keeping){
-    return metres-(squad?19.f:0)-(keeping?12.f:0);
+    return metres-(squad?8.f:0)-(keeping?7.f:0);
+}
+/* Lower is better. Apply bonuses additively, even when a nearby squad
+   member already has a negative cost. A human must actually be advancing. */
+static inline float bp_escort_cost(float metres,int squad,int keeping,int moving,int rush,int human){
+    return bp_partner_cost(metres,squad,keeping)-(moving?17.f:0)-(rush?9.f:0)-(human?10.f:0);
 }
 static inline float bp_step_radius(float speed,int pose,float dy,int blocked){
     if(!isfinite(speed+dy)||speed<.55f||speed>9.5f||fabsf(dy)>5.f)return 0;

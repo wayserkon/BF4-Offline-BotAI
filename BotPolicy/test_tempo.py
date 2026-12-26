@@ -61,6 +61,17 @@ class TestReport(unittest.TestCase):
         self.assertEqual(f['same_body_returns'],1)
         self.assertEqual(f['near_redeploys'],1)
 
+    def test_moving_draw_and_screened_dispatch(self):
+        for event in ['policy: rescue_dispatch medic=4 target=1',
+                      'revive: test runs to revive ally',
+                      'policy: defib_draw medic=4 target=1 distance=3.20',
+                      'policy: rescue_dispatch medic=3 target=2',
+                      'policy: defib_draw medic=3 target=2 distance=2.30',
+                      'policy: defib_release medic=3 bot=2']:
+            self.write('00:00:01',event)
+        f=self.round.report()
+        self.assertEqual((f['rescue_runs'],f['at_body'],f['released']),(2,1,1))
+
     def test_legacy(self):
         self.write('23:59:59','policy: trigger bot=2 range=20 delay_ms=300')
         self.write('00:00:02','revive: test at target\'s body, defib out')

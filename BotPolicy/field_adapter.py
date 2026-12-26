@@ -101,11 +101,13 @@ static void orders_tick(void)""")
     lines[820-1]=lines[820-1].replace("stop = 3.0f","stop = g_giveOn[i]?1.8f:3.0f")
     # Prefer the persistent box in the quick-drop slot. Never sacrifice
     # the second gadget (especially the defibrillator) for it.
+    before(1114,"static int bf_kit_grenade(char *);")
     lines[1287-1]="""
             if((ok=class_gear_ok(pl,gearRow))){
                 if(gearRow!=0 && gearRow!=2)break;
                 int box=kit_gadget_action(pl,gearRow==2?"ammobag":"/u_medkit");
-                if(box==13 || (tries>=90 && gear_entry(pl,kClassGear[gearRow][0])==13) || tries>=160)break;
+                int quick=gear_entry(pl,kClassGear[gearRow][0])==13;
+                if(bf_accept_kit(gearRow,box==13,quick,gearRow==0?bf_kit_grenade(pl):BF_UNKNOWN,tries))break;
                 ok=0;
             }
 """
@@ -233,7 +235,3 @@ static void v2_drive(int,BotDrive *);
         bf_note(i,so,player_team(H->bots[i]),bp_ep,H->frame,BF_EYE);
 #endif""")
     before(2798,"        if(!best->player || best->medic || best->released || best->removed)continue;")
-    lines[2788-1]=lines[2788-1].replace("H->frame % 15 != (unsigned)i % 15","H->frame % 10 != (unsigned)i % 10")
-    before(2757,"""            if(!g_revStep[i] && dist>1.f && dist<=3.25f && fabsf(me[1]-e->pos[1])>=.85f){
-                end_revive(i,"different floor");bp_hold_off[i]=H->frame+120;continue;
-            }""")

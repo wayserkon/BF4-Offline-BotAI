@@ -23,7 +23,7 @@ typedef struct {
 static BotDrive drive[MAX_BOTS];
 #define DRIVE(i) (&drive[i])
 typedef struct {unsigned lookAt,lookFor,nextListen;float bearing;} BPReact;
-typedef struct {float pos[3];int team;char *body,*who;float speed,swing,motion,yaw;} BPWalker;
+typedef struct {float pos[3];int team;char *body,*who;float speed,swing,motion,yaw,vx,vz;} BPWalker;
 static BPReact bp_react[MAX_BOTS];
 static BPWalker bp_walk[MAX_BOTS];
 static int bp_active=1;
@@ -101,9 +101,25 @@ int main(void){
     bp_walk[6]=(BPWalker){.team=1,.who=(char*)actors[7],.body=(char*)actors[7],.pos={35,0,24}};
     bp_walk_count=7;
     bp_team_update();
+    CHECK(!bp_team[5].human && bp_team[5].partner>0);
+    bp_walk[6].yaw=1.5707963f;bp_walk[6].vx=5;
+    bp_team_update();
     CHECK(bp_team[5].human==(char*)actors[7] && !bp_team[5].partner);
     CHECK(bp_escort[5]==(char*)actors[7] && bp_team_move(5,actors[5]));
-    CHECK(drive[5].tx>30 && drive[5].tz<24);
+    CHECK(fabsf(drive[5].tx-30)<.1f && drive[5].tz<24);
+    bp_walk[6].vx=0;bp_team_update();
+    CHECK(!bp_team[5].human && bp_team[5].partner>0);
+    bp_walk[6].vx=-5;bp_walk[6].yaw=-1.5707963f;
+    bp_team_update();
+    CHECK(!bp_team[5].human && bp_team[5].partner>0);
+    bp_walk[6].vx=5;bp_walk[6].yaw=1.5707963f;bp_walk[6].pos[0]=67;
+    bp_walk[4].body=host.bots[4];bp_walk[4].who=host.bots[4];bp_walk[4].speed=5;
+    bp_team_update();
+    CHECK(!bp_team[5].human && bp_team[5].partner==5);
+    bp_walk[6].pos[0]=25;bp_team_update();
+    CHECK(bp_team[5].human==(char*)actors[7] && bp_team[5].partner==0);
+    bp_walk[6].pos[1]=12;bp_team_update();
+    CHECK(!bp_team[5].human);
     bp_walk_count=6;
     bp_team_update();
     CHECK(!bp_team[5].human && bp_team[5].partner>0);

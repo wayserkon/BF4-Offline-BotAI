@@ -46,6 +46,7 @@ class Round:
         self.last_burst = None
         self.incoming = {}
         self.hits = self.last_hits = 0
+        self.dispatch_log = self.moving_draw = False
 
     def update(self,line):
         if not re.match(rb'\d\d:\d\d:\d\d ',line):
@@ -90,8 +91,17 @@ class Round:
             self.last_hits+=1
         elif b'policy: noncombat removal ' in line:
             f['noncombat']+=1
+        elif b'policy: rescue_dispatch ' in line:
+            self.dispatch_log=True
+            f['rescue_runs']+=1
+        elif b'policy: defib_draw ' in line and b'distance=' in line:
+            self.moving_draw=True
         elif b'policy: defib_release ' in line:
             self.has_release_log()
+            # A moving draw can be several metres away. Count only
+            # arrivals confirmed by the final reach check at release.
+            if self.moving_draw:
+                f['at_body']+=1
             f['released']+=1
         elif b'policy: after_defib ' in line:
             self.has_release_log()
@@ -104,7 +114,7 @@ class Round:
         elif b' revive: ' in line:
             if b' is down at ' in line:
                 f['down']+=1
-            elif b' runs to revive ' in line:
+            elif b' runs to revive ' in line and not self.dispatch_log:
                 f['rescue_runs']+=1
             elif b'body, defib out' in line:
                 f['at_body']+=1

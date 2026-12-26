@@ -70,6 +70,26 @@ static int bp_start_throw(int i,const float *me,const float *goal,int infantry){
     g_aimPtOn[i]=1;memcpy(g_aimPt[i],offset,12);g_aimPt[i][1]+=planned*.08f+t.depth*.22f;
     return 1;
 }
+#ifdef BF_FIELD
+static int bp_has_screen(int i){return bf_grenade[i]==BF_SMOKE && g_nadeLife[i]<2;}
+static void bp_stop_screen(int i){
+    if(!bp_screening[i])return;
+    if(g_nadeAt[i]==bp_screening[i])bp_cancel_throw(i);
+    bp_screening[i]=0;
+}
+static int bp_start_screen(int i,const float *me,Downed *e,const BPRescue *run){
+    if(!bp_has_screen(i) || !g_nav || g_navBuilding || g_nadeAt[i] ||
+       bf_near_cloud(e->team,e->pos))return 0;
+    float x=run->danger[0]-e->pos[0],z=run->danger[2]-e->pos[2],r=hypotf(x,z);
+    if(!(r>4))return 0;
+    float goal[3],gx=e->pos[0]+x*3.8f/r,gz=e->pos[2]+z*3.8f/r;
+    if(!nav_snap(g_nav,gx,e->pos[1],gz,goal) || fabsf(goal[1]-e->pos[1])>1.2f ||
+       hypotf(goal[0]-gx,goal[2]-gz)>2 || !bp_start_throw(i,me,goal,1))return 0;
+    bp_screening[i]=H->frame;
+    bot_log("policy: rescue_smoke medic=%d target=%d",i,bot_index(e->player));
+    return 1;
+}
+#endif
 static void bp_finish_throw(int i,char *so,const float *me){
     unsigned age=H->frame-g_nadeAt[i];BotDrive *d=DRIVE(i);
     if(age<30)return;
@@ -88,6 +108,10 @@ static void bp_finish_throw(int i,char *so,const float *me){
         g_nadeLife[i]++;d->nact=1;d->act[0]=ACT_GRENADE;
 #ifdef BF_FIELD
         bf_area(i,pt);
+        if(bp_screening[i]){
+            bp_screen_until[i]=H->frame+135;
+            bot_log("policy: rescue_smoke_input medic=%d",i);
+        }
 #endif
         BPToss t=bp_tosses[i];
         bot_log("policy: throw bot=%d type=%s dist=%.1f error=%d side=%.2f depth=%.2f",i,bp_frag[i]?"infantry":"vehicle",hypotf(dx,dz),t.miss,t.side,t.depth);

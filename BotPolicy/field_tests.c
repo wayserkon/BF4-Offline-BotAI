@@ -8,6 +8,15 @@
 static int n;
 #define CHECK(expr) do{n++;if(!(expr)){fprintf(stderr,"field %d %s\n",__LINE__,#expr);return 1;}}while(0)
 int main(void){
+    CHECK(bf_accept_kit(0,1,1,BF_SMOKE,1));
+    CHECK(bf_accept_kit(0,0,1,BF_SMOKE,10));
+    CHECK(!bf_accept_kit(0,1,1,BF_FRAG,119));
+    CHECK(!bf_accept_kit(0,1,1,BF_FRAG,299));
+    CHECK(bf_accept_kit(0,0,0,BF_SMOKE,120));
+    CHECK(bf_accept_kit(0,0,0,BF_UNKNOWN,300));
+    CHECK(bf_accept_kit(2,1,1,BF_FRAG,1));
+    CHECK(bf_screen_time(12,20) && !bf_screen_time(12,135));
+    CHECK(!bf_screen_time(7,0) && !bf_screen_time(22,0));
     CHECK(bf_item("Gameplay/Gadgets/M18/U_M18")==BF_SMOKE);
     CHECK(bf_item("U_M34")==BF_FIRE);
     CHECK(bf_item("U_M67")==BF_FRAG);
@@ -39,9 +48,9 @@ int main(void){
     CHECK(!bf_call_safe(15,2,50,0));
     CHECK(!bf_call_safe(16,1,130,1));
     CHECK(bf_call_safe(35,2,540,0));
-    CHECK(!bp_rescue_budget(18,240,1));
+    CHECK(!bp_rescue_budget(18,249,1));
     CHECK(bp_rescue_budget(18,370,1));
-    CHECK(!bp_rescue_budget(18,370,0));
+    CHECK(!bp_rescue_budget(18,358,0));
     CHECK(bp_rescue_budget(1,140,1));
     CHECK(bp_rescue_side(1.2f,.2f,44,235));
     CHECK(!bp_rescue_side(1.2f,1,44,235));

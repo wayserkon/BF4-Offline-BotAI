@@ -5,13 +5,17 @@ static const char *bf_item_name[]={"unknown","frag","M18","M34","flash","flare"}
 typedef struct {float p[3];unsigned start,end;int team,kind;} BFArea;
 static BFArea bf_zones[16];
 static unsigned bf_ring;
-static void bf_inventory(int i,char *pl){
+static int bf_kit_grenade(char *pl){
     char *kit=pl+rd32(EXE(0x02610c60)),name[96]={0};
     char *item=(char *)rd64(kit+0x20+6*0xc0);
     int kind=BF_UNKNOWN;
     if(item && safe_read((void*)rd64(item+0x10),name,95))kind=bf_item(name);
-    bf_grenade[i]=kind;
-    bot_log("field: kit b=%d grenade=%s style=%d",i,bf_item_name[kind],bf_style(i,player_team(pl)));
+    return kind;
+}
+static void bf_inventory(int i,char *pl){
+    int kind=bf_grenade[i]=bf_kit_grenade(pl);
+    bot_log("field: kit b=%d grenade=%s style=%d paddles=%d",i,bf_item_name[kind],
+            bf_style(i,player_team(pl)),!!kit_gadget_action(pl,"defib"));
 }
 static int bf_smoked(const float *a,const float *b){
     if(!bf_ring || bp_metres(a,b)<3.f)return 0;

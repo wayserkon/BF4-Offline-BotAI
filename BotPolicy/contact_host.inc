@@ -46,6 +46,7 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
         float hp=soldier_health(so),facing=.5f,motion=0,usingKit=0;
         int friendly=0,threats=1,fire=hit,checks=0,team=player_team(H->bots[i]);
         float pressure=0;
+        int pauses=0,opening=0;
         for(int j=0;j<bp_walk_count;j++){
             BPWalker *w=bp_walk+j;
             if(w->body==so)continue;
@@ -65,12 +66,15 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
             int busy=jbot>=0 && (g_giveOn[jbot] || g_placeAt[jbot] ||
                 g_reviving[jbot] || g_rocketVeh[jbot] || g_nadeAt[jbot]);
             int shooting=jbot>=0 && toward>.935f && DRIVE(jbot)->nact && DRIVE(jbot)->act[0]==ACT_FIRE;
+            int gap=bp_observe_gap(i,so,w->who,w->body);
+            pauses+=gap;
             if(w->body==foe){
                 facing=bp_unit((toward+.05f)*1.15f);
                 motion=bp_unit(w->speed/5.5f);
-                usingKit=busy;
+                usingKit=busy || gap;
+                opening=gap;
             }else{
-                pressure+=shooting?1.6f:busy?.32f:toward<.25f?.5f:w->speed>4?.75f:1.f;
+                pressure+=shooting?1.6f:gap?.22f:busy?.32f:toward<.25f?.5f:w->speed>4?.75f:1.f;
             }
             if(shooting)fire=1;
         }
@@ -85,7 +89,7 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
              !g_gliding[i] && !g_boardUntil[i] && !g_giveOn[i] && !g_placeAt[i] &&
              f>=d->reloadUntil && f>=d->jumpUntil && f>=d->vaultUntil &&
              r>6 && f-o->first<96 && hp>0 && f>=bp_react[i].anchor;
-        if(mobile && !fire && !bp_bots[i].started && r>12 && facing<.8f &&
+        if(mobile && !fire && !bp_bots[i].started && r>12 && (facing<.8f || opening) &&
            bp_step_safe(me,3.6f*x,3.6f*z,advance))allowed|=1u<<BP_CLOSE_IN;
         if(mobile && ours>.34f){
             for(int k=0;k<2;k++){
@@ -97,14 +101,14 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
         }
         if(mobile && (fire || hp<55) && bp_step_safe(me,-3*x,-3*z,back) &&
            bp_exposure(enemyEye,back,bf_eye_height(so))<ours)allowed|=1u<<BP_EVADE;
-        float in[]={bp_unit(hp*.01f),bp_unit(friendly*.25f),bp_unit((1+pressure)*.25f),
+        float in[]={bp_unit(hp*.01f),bp_unit(friendly*.25f),bp_unit(((opening?.30f:1.f)+pressure)*.25f),
                     ours,theirs,facing,usingKit,motion,precision,rangeRatio,!!fire,
                     !!(allowed&(1u<<BP_STEP_COVER)),bp_aggressive(i)};
         o->action=bp_open_policy(in,allowed,&o->share);
         if(o->action)memcpy(o->goal,o->action==BP_CLOSE_IN?advance:o->action==BP_STEP_COVER?side:back,12);
         if(!o->logged || f-o->logged>210 || (o->action && f-o->logged>60)){
-            bot_log("policy: contact b=%d enemies=%d fire=%d own=%.2f target=%.2f precision=%.2f facing=%.2f gear=%d range=%.2f allowed=%u choice=%d share=%d",
-                    i,threats,fire,ours,theirs,precision,facing,(int)usingKit,rangeRatio,allowed,o->action,o->share);
+            bot_log("policy: contact b=%d enemies=%d fire=%d own=%.2f target=%.2f precision=%.2f facing=%.2f gear=%d range=%.2f allowed=%u choice=%d share=%d gaps=%d",
+                    i,threats,fire,ours,theirs,precision,facing,(int)usingKit,rangeRatio,allowed,o->action,o->share,pauses);
             o->logged=f;
         }
     }

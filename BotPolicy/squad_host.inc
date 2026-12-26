@@ -5,7 +5,7 @@ typedef struct {
     int team,squad,mobile,medic,front,partner;
     char *human;
     float trail[3];
-    unsigned at,reported,logAt,mapLog,relief,paired,checked;
+    unsigned at,reported,logAt,mapLog,relief,checked;
     char *body,*reported_enemy;
 } BPTeam;
 static BPTeam bp_team[MAX_BOTS];
@@ -18,6 +18,29 @@ static void bp_report(int i,const float *p){
     BPTeam *s=bp_team+i;
     if(!s->mobile || (s->reported && H->frame-s->reported<20))return;
     memcpy(s->contact,p,12);s->reported=H->frame;s->reported_enemy=DRIVE(i)->enemy;
+}
+/* Only use a runner's velocity and objectives already known to the team.
+   A sprint back to base or a turn in place does not request an escort. */
+static int bp_advancing(const BPWalker *w){
+    float speed=hypotf(w->vx,w->vz);
+    if(!(speed>=2.5f && speed<=9.5f) || !isfinite(w->yaw) ||
+       w->vx*sinf(w->yaw)+w->vz*cosf(w->yaw)<.3f*speed)return 0;
+    int known=0;
+    for(int k=0;k<g_flagN && k<32;k++){
+        BPFlag *a=bp_flags+k;
+        if(!a->valid || a->state[w->team]==BP_OWN)continue;
+        float x=a->pos[0]-w->pos[0],z=a->pos[2]-w->pos[2],d=hypotf(x,z);
+        if(d<1)continue;
+        known=1;
+        if(w->vx*x+w->vz*z>.32f*speed*d)return 1;
+    }
+    for(int k=0;k<bp_mark_count;k++){
+        BPMarker *m=bp_marks+k;
+        if(m->team!=w->team || m->until<=H->frame || H->frame-m->recorded>150)continue;
+        float x=m->pos[0]-w->pos[0],z=m->pos[2]-w->pos[2],d=hypotf(x,z);
+        if(d>=1 && d<=65 && w->vx*x+w->vz*z>.42f*speed*d)return 1;
+    }
+    return !known && speed>=4.6f;
 }
 static void bp_team_update(void){
     unsigned f=H->frame;
@@ -44,75 +67,73 @@ static void bp_team_update(void){
         if(bf_style(i,team)==BF_HOLD && !s->medic && (i&1))s->front=0;
 #endif
     }
-    /* Keep a single available defibrillator near each human on foot.
-       Reserve the medic before matching AI partners. Never write a human
-       pointer into a bot index, or use a stale snapshot after a death. */
-    char *previous[MAX_BOTS];
-    for(int i=0;i<H->botCount;i++){previous[i]=bp_team[i].human;bp_team[i].human=NULL;}
+    bp_flag_update();
+    /* All eligible leaders compete for the same medics. Reevaluate at
+       4 Hz with a retention bonus instead of locking a pair for 8 seconds. */
+    typedef struct {
+        char *who;
+        const float *pos;
+        int team,squad,slot,moving,rush,taken;
+        float x,z;
+    } Leader;
+    Leader leaders[MAX_BOTS+128];int count=0;
+    int running[MAX_BOTS]={0};
     for(int k=0;k<bp_walk_count;k++){
         BPWalker *w=bp_walk+k;
-        if(!w->body || bot_index(w->who)>=0 || w->team<1 || w->team>2 ||
-           player_soldier(w->who)!=w->body || !isfinite(w->yaw))continue;
-        int squad=player_squad(w->who),chosen=-1;float best=1e6f;
-        for(int i=0;i<H->botCount;i++){
-            BPTeam *s=bp_team+i;
-            if(s->team!=w->team || !s->mobile || !s->medic || s->human || g_reviving[i] ||
-               DRIVE(i)->manual || DRIVE(i)->enemy || g_giveOn[i] || g_inCover[i] ||
-               fabsf(w->pos[1]-s->position[1])>5 || soldier_health(s->body)<40)continue;
-            float r=bp_metres(w->pos,s->position);
-            if(!(r<55))continue;
-            float cost=r-(squad>0 && s->squad==squad?12:0)-(previous[i]==w->who?10:0);
-            if(cost<best){best=cost;chosen=i;}
+        if(!w->who || !w->body || w->team<1 || w->team>2)continue;
+        int j=bot_index(w->who);
+        if(j>=0){
+            if(w->body==bp_team[j].body && w->speed>=2.5f && w->speed<=9.5f)
+                running[j]=1;
+            continue;
         }
-        if(chosen<0)continue;
-        BPTeam *s=bp_team+chosen;
-        s->human=w->who;s->partner=0;
-        bp_escort[chosen]=w->who;bp_escort_at[chosen]=f;
-        float x=sinf(w->yaw),z=cosf(w->yaw),side=(chosen&1)?2.f:-2.f;
-        s->trail[0]=w->pos[0]-5*x+side*z;s->trail[1]=w->pos[1];
-        s->trail[2]=w->pos[2]-5*z-side*x;
-        if(previous[chosen]!=w->who && f-s->logAt>180){
-            bot_log("policy: escort_player medic=%d range=%.1f",chosen,bp_metres(w->pos,s->position));
-            s->logAt=f;
-        }
+        if(!bp_advancing(w) || player_soldier(w->who)!=w->body ||
+           player_team(w->who)!=w->team || player_vehicle(w->who))continue;
+        float speed=hypotf(w->vx,w->vz);
+        leaders[count++]=(Leader){w->who,w->pos,w->team,player_squad(w->who),-1,1,1,0,
+                                   w->vx/speed,w->vz/speed};
     }
-    bp_flag_update();
-    int taken[MAX_BOTS]={0};
-    for(int i=0;i<H->botCount;i++){
-        BPTeam *s=bp_team+i;
-        int j=s->partner-1;
-        if(!s->mobile || !s->medic || j<0 || j>=H->botCount || f-s->paired>480)continue;
+    for(int j=0;j<H->botCount;j++){
         BPTeam *p=bp_team+j;
-        if(!taken[j] && p->mobile && p->team==s->team && !p->medic &&
-           bp_metres(s->position,p->position)<42 && fabsf(s->position[1]-p->position[1])<6)
-            taken[j]=i+1;
+        if(!p->front || !p->mobile || DRIVE(j)->mode!=3)continue;
+        int rush=bp_aggressive(j);
+#ifdef BF_FIELD
+        rush|=bf_style(j,p->team)==BF_RUSH;
+#endif
+        leaders[count++]=(Leader){H->bots[j],p->position,p->team,p->squad,j,running[j],rush,0,0,0};
     }
     for(int i=0;i<H->botCount;i++){
         BPTeam *s=bp_team+i;
-        if(!s->mobile || !s->medic || s->human || g_reviving[i] || DRIVE(i)->manual)continue;
-        int prev=s->partner-1,chosen=-1;float best=1e6f;
-        for(int j=0;j<H->botCount;j++){
-            BPTeam *p=bp_team+j;
-            if(taken[j]==i+1){chosen=j;break;}
-            if(!p->front || taken[j] || p->team!=s->team)continue;
-            float d=bp_metres(s->position,p->position);
-            if(d>52 || fabsf(p->position[1]-s->position[1])>6)continue;
-            float score=bp_partner_cost(d,s->squad>0 && p->squad==s->squad,j==prev);
-            if(bp_aggressive(j))score*=.68f;
-#ifdef BF_FIELD
-            if(bf_style(j,p->team)==BF_RUSH)score*=.82f;
-#endif
-            if(score<best){best=score;chosen=j;}
+        char *prev=s->human;
+        if(s->partner>0 && s->partner<=H->botCount)prev=H->bots[s->partner-1];
+        s->human=NULL;s->partner=0;
+        if(!s->mobile || !s->medic || g_reviving[i] || DRIVE(i)->manual || DRIVE(i)->enemy ||
+           g_giveOn[i] || g_inCover[i] || soldier_health(s->body)<40)continue;
+        Leader *chosen=NULL;float best=1e6f;
+        for(int k=0;k<count;k++){
+            Leader *p=leaders+k;
+            if(p->taken || p->team!=s->team || fabsf(p->pos[1]-s->position[1])>5)continue;
+            float d=bp_metres(s->position,p->pos);
+            if(!(d<52))continue;
+            float score=bp_escort_cost(d,s->squad>0 && p->squad==s->squad,prev==p->who,
+                                       p->moving,p->rush,p->slot<0);
+            if(score<best){best=score;chosen=p;}
         }
-        s->partner=chosen+1;
-        if(chosen>=0){
-            taken[chosen]=i+1;
-            if(chosen!=prev)s->paired=f;
-            bp_escort[i]=H->bots[chosen];bp_escort_at[i]=f;
-            if(chosen!=prev && (!s->logAt || f-s->logAt>300)){
-                bot_log("policy: escort medic=%d partner=%d squad=%d",i,chosen,s->squad);
-                s->logAt=f;
-            }
+        if(!chosen)continue;
+        chosen->taken=1;
+        bp_escort[i]=chosen->who;bp_escort_at[i]=f;
+        if(chosen->slot>=0)s->partner=chosen->slot+1;
+        else{
+            s->human=chosen->who;
+            float side=(i&1)?2.f:-2.f;
+            s->trail[0]=chosen->pos[0]-5*chosen->x+side*chosen->z;
+            s->trail[1]=chosen->pos[1];
+            s->trail[2]=chosen->pos[2]-5*chosen->z-side*chosen->x;
+        }
+        if(prev!=chosen->who && (!s->logAt || f-s->logAt>180)){
+            if(s->human)bot_log("policy: escort_player medic=%d range=%.1f",i,bp_metres(chosen->pos,s->position));
+            else bot_log("policy: escort medic=%d partner=%d squad=%d",i,chosen->slot,s->squad);
+            s->logAt=f;
         }
     }
 }
@@ -124,11 +145,11 @@ static int bp_team_move(int i,const float *pos){
     float goal[3];int have=0;
     BPMapOrder order=bp_read_map(i,pos,goal);
     if(order==BP_AVOID)have=1;
-    else if(s->human && s->medic && bp_metres(s->trail,pos)>4 && soldier_health(s->body)>=40){
-        memcpy(goal,s->trail,12);have=1;
-    }
     else if(bp_point_order(i,pos,goal))have=1;
     else if(order==BP_PUSH||order==BP_FLANK)have=1;
+    else if(s->human && s->medic){
+        memcpy(goal,s->trail,12);have=1;
+    }
     else if(s->medic && s->partner>0 && s->partner<=H->botCount){
         int j=s->partner-1;BPTeam *front=bp_team+j;
         BotDrive *leader=DRIVE(j);

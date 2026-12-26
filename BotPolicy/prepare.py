@@ -117,7 +117,7 @@ static unsigned bp_spawned[MAX_BOTS];
     before(2128, """
 #include "tempo.h"
 static int flag_ours(int k,int team);
-static int bp_helped(int i,int j,char *so);
+static float bp_return_score(int i,char *so,const float *p,float score);
 """)
     before(2133,"""
     int pick=-1;
@@ -129,13 +129,13 @@ static int bp_helped(int i,int j,char *so);
 """)
     lines[2144-1]="""
         if(closeBy)continue;
-        if(bp_helped(i,j,so))return j;
         float score=1e6f;
         for(int k=0;k<g_flagN;k++){
             float point[3];
             if(flag_ours(k,team) || !flag_pos(k,point))continue;
             score=fminf(score,hypotf(point[0]-p[0],point[2]-p[2]));
         }
+        score=bp_return_score(i,so,p,score);
         if(score<best){best=score;pick=j;}
 """
     lines[2146-1]="    return pick;\n"
@@ -163,16 +163,40 @@ static int bp_helped(int i,int j,char *so);
     before(2674,'#include "medic.h"\nstatic BPRetired bp_retired[MAX_BOTS];')
     lines[2674-1]=lines[2674-1].replace("unsigned shockAt;","unsigned shockAt, released; char *helper; int removed;")
     before(2678,"""
-static int bp_helped(int i,int j,char *so){
+static float bp_return_score(int i,char *so,const float *p,float score){
     for(int k=0;k<64;k++){
         Downed *e=&g_downed[k];
-        if(e->player==H->bots[i] && e->released && e->helper==so &&
-           H->frame-e->released<=900 && !DRIVE(j)->enemy)return 1;
+        if(e->player!=H->bots[i] || !e->released || e->removed ||
+           e->team!=player_team(H->bots[i]))continue;
+        float d=hypotf(p[0]-e->pos[0],p[2]-e->pos[2]);
+        return bp_return_cost(score,d,p[1]-e->pos[1],e->helper==so,H->frame-e->released);
     }
-    return 0;
+    return score;
+}
+""")
+    before(1079,"static void bp_rescue_drive(int,BotDrive *);")
+    before(1092,"        bp_rescue_drive(i,d);")
+    before(1079,"static void bp_charge_sample(int,const int *,int);")
+    before(1108,"        bp_charge_sample(i,acts,nact);")
+    before(2678,"""
+static unsigned bp_charge_frames[MAX_BOTS];
+static void bp_charge_sample(int i,const int *acts,int count){
+    if(!g_reviving[i] || g_revStep[i]!=2)return;
+    for(int k=0;k<count;k++)if(acts[k]==ACT_FIRE){bp_charge_frames[i]++;break;}
 }
 """)
     before(2714,"""
+                    /* Native medics may act without the tactical module
+                       ever issuing an input. Observe ALL returns, including
+                       before this module considers a spawn request. */
+                    if(!e->removed){
+                        int slot=bot_index(p);
+                        unsigned age=H->frame-e->at;
+                        int spawned=slot>=0 && bp_spawned[slot] && H->frame-bp_spawned[slot]<=age;
+                        int close=dd<36 && fabsf(sp[1]-e->pos[1])<=2.5f;
+                        bot_log("policy: body_return bot=%d age=%u same=%d near=%d hp=%.1f deployed=%d released=%d",
+                            slot,age,e->so==so,close,soldier_health(so),spawned,!!e->released);
+                    }
                     if(e->released){
                         int b=bot_index(p);
                         int deployed=b>=0 && H->frame-bp_spawned[b]<=H->frame-e->released;
@@ -197,12 +221,14 @@ static int bp_helped(int i,int j,char *so){
                 }
             }
 """)
-    before(2682,"    g_driveTy[i]=NAN;")
+    before(2678,"static void bp_stop_screen(int);")
+    before(2682,"    bp_stop_screen(i);g_driveTy[i]=NAN;")
     before(2799,"""
         g_driveTy[i]=best->pos[1];g_pathN[i]=0;g_pathAt[i]=0;
         bp_rescue_path[i]=(BPRescueProgress){bd,H->frame};
         bp_side_step[i]=(BPSide){0};
         d->sideUntil=d->backUntil=0;
+        if(screen)continue;
 """)
     before(851,"    if(bp_walk_to_body(i,d,pos,yaw))return;")
     before(809,"static int bp_walk_to_body(int,BotDrive *,const float *,float);")
@@ -221,8 +247,7 @@ static unsigned bp_escort_at[MAX_BOTS];
             if(!so || player_team(p)!=e->team || !kit_gadget_action(p,"defib") ||
                !safe_read(so+OFF_SOLDIER_POS,pos,12) || bp_metres(pos,e->pos)>24)continue;
             nearby++;
-            if(DRIVE(j)->manual || DRIVE(j)->enemy || g_giveOn[j] || player_vehicle(p) ||
-               bp_since_hit(j)<180 || H->frame<bp_hold_off[j])continue;
+            if(DRIVE(j)->manual || g_giveOn[j] || player_vehicle(p) || H->frame<bp_hold_off[j])continue;
             freeMedics++;
             if(bp_route_clear(j,pos,e))clear++;
         }
@@ -230,86 +255,65 @@ static unsigned bp_escort_at[MAX_BOTS];
             H->frame-e->at,nearby,freeMedics,clear,!!e->medic,!!e->released);
     }
 """)
-    lines[2755-1] = """
-            if(!bp_medic_time_left(g_revStep[i],H->frame,g_revAt[i],DOWNED_WINDOW_FRAMES-(H->frame-e->at))){
-                end_revive(i,"insufficient charge time");continue;
-            }
-            if (!safe_read(so+OFF_SOLDIER_POS,me,12) || e->medic!=i+1 ||
-                e->team!=player_team(H->bots[i]) || player_vehicle(H->bots[i]) ||
-                d->enemy || bp_since_hit(i)<180 || fabsf(me[1]-e->pos[1])>2.5f ||
-                (g_revStep[i] && bp_metres(me,e->pos)>2.25f)) {
-                end_revive(i,"unsafe or displaced"); bp_area[i]=(BPSafety){0}; continue;
-            }
-            if(H->frame>=bp_next_scan[i] || g_revStep[i]==0 || H->frame>=g_revAt[i]) {
-                bp_next_scan[i]=H->frame+5;
-                if(!bp_route_clear(i,me,e)){
-                    end_revive(i,"unsafe sight line"); bp_area[i]=(BPSafety){0};
-                    bp_hold_off[i]=H->frame+90; continue;
-                }
-            }
+    # Replace the original shock branch entirely. Never invoke the disabled
+    # engine function, including when an upstream console flag changes.
+    lines[2755-1:2785]=[""]*31
+    lines[2755-1]="""
+            if(!safe_read(so+OFF_SOLDIER_POS,me,12)){end_revive(i,"missing position");continue;}
+            bp_paddles(i,d,so,e,me);continue;
 """
-    before(2757,"""
-            if(!g_revStep[i])bp_rescue_adjust(i,me,e,dist);
-            if(!g_revStep[i] && dist>1.f && bp_rescue_stalled(&bp_rescue_path[i],bp_metres(me,e->pos),H->frame)){
-                bot_log("policy: stalled rescue bot=%d remaining=%.1f",i,dist);
-                bp_hold_off[i]=H->frame+240;
-                end_revive(i,"route obstructed");continue;
-            }
-            if((dist<=1.f || g_revStep[i]) &&
-               (!bp_in_reach(dist,me[1]-e->pos[1]) ||
-                (dist>.4f && (!g_revStep[i] || H->frame>=g_revAt[i]) && !bp_final_clear(me,e->pos)))){
-                end_revive(i,"body obstructed or out of reach");bp_hold_off[i]=H->frame+60;continue;
-            }
+    before(2746,"""
+    int pending=0;
+    for(int q=0;q<64;q++){
+        Downed *e=g_downed+q;
+        if(e->player && !e->removed && !e->medic && !e->released && H->frame-e->at<=DOWNED_WINDOW_FRAMES-46)
+            pending|=1<<(e->team&3);
+    }
 """)
-    before(2766,"""
-                if(g_revStep[i]==3){
-                    end_revive(i,"no return after defib");
-                    continue;
-                }
-""")
-    lines[2762-1]="""
-                int slot=kit_gadget_action(H->bots[i],"defib");
-                if(slot!=ACT_GADGET1 && slot!=ACT_GADGET2){end_revive(i,"no defib");continue;}
-                g_inject[i].hash[0]=slot==ACT_GADGET1?IN_GADGET1:IN_GADGET2;
-                g_inject[i].val[0]=1;g_inject[i].n=1;d->swapAt=H->frame;
-                bot_log("policy: defib_draw medic=%d target=%d slot=%d",i,bot_index(e->player),slot);
+    lines[2788-1]="""
+        if(!pending || !so || d->manual || g_giveOn[i] || g_gliding[i] ||
+           H->frame<bp_hold_off[i] || player_vehicle(H->bots[i]) ||
+           !(pending&(1<<(player_team(H->bots[i])&3))))continue;
+        /* Check new casualties immediately. Stagger retries for the same ones. */
+        static unsigned retry[MAX_BOTS],lastDown[MAX_BOTS];
+        if(H->frame<retry[i] && lastDown[i]==bp_last_down)continue;
+        retry[i]=H->frame+10;lastDown[i]=bp_last_down;
 """
-    lines[2782-1]=lines[2782-1].replace("g_inject[i].hash[0] == IN_GADGET2",
-        "(g_inject[i].hash[0]==IN_GADGET2 || g_inject[i].hash[0]==IN_GADGET1)")
-    lines[2770-1]="""
-                    g_revStep[i]=3; g_revAt[i]=H->frame+60;
-                    e->released=H->frame; e->helper=so;
-                    bot_log("policy: defib_release medic=%d bot=%d",i,bot_index(e->player));
-"""
-    before(2793,"            if(e->released || e->removed)continue;")
-    before(2790, """
-        if(d->enemy || bp_since_hit(i)<180 || H->frame<bp_hold_off[i]) {
-            bp_area[i]=(BPSafety){0}; continue;
-        }
-""")
+    before(2688,"static unsigned bp_last_down;")
+    before(2730,"            bp_last_down=H->frame;")
+    before(2790,"        BPRescue selected={0};")
+    lines[2793-1]=lines[2793-1].replace("!e->player", "e->removed || e->released || !e->player").replace(" - 120"," - 46")
     lines[2795-1] = """
-            if(dist<=3.25f && fabsf(me[1]-e->pos[1])>=.85f)continue;
+            float height=fabsf(me[1]-e->pos[1]);
+            if(!isfinite(dist+height) || dist>24 || height>2.5f || (dist<=3.25f && height>=.85f))continue;
             int escort=bp_escort[i]==e->player && H->frame-bp_escort_at[i]<270;
-            if(!bp_medic_can_go(dist,me[1]-e->pos[1],DOWNED_WINDOW_FRAMES-(H->frame-e->at),
-                                d->enemy!=NULL,bp_since_hit(i)))continue;
-            int squad=player_squad(H->bots[i]);
+            int squad=player_squad(H->bots[i]),target=bot_index(e->player);
             int straight=dist<=.4f || bp_final_clear(me,e->pos);
             if(dist<=3.25f && !straight)continue;
             if(!bp_rescue_budget(dist,DOWNED_WINDOW_FRAMES-(H->frame-e->at),straight))continue;
-            int human=bot_index(e->player)<0;
             float priority=bp_rescue_cost(dist,straight,squad>0 && squad==player_squad(e->player),escort);
-            if(human)priority=priority*.30f-9.f;
+            if(target<0)priority=priority*.30f-9.f;
             if(priority>=bd)continue;
-            if(!bp_route_clear(i,me,e))continue;
-            bd=priority;best=e;
+            BPRescue run={0};
+            unsigned lane=bp_rescue_lane(i,me,e,&run);
+            run.style=bp_rescue_style(lane,target<0,e->at,target);
+            if(!run.style && !(lane && run.known && bf_screen_time(dist,H->frame-e->at) && bp_has_screen(i)))continue;
+            if(!run.style)run.style=lane;
+            selected=run;bd=priority;best=e;
 """
-    before(2798,"""        bd=bp_metres(me,best->pos);
-        bot_log("policy: rescue_dispatch medic=%d target=%d distance=%.1f age=%u",i,bot_index(best->player),bd,H->frame-best->at);""")
-    lines[2797-1] = """
-        if(!best){bp_area[i]=(BPSafety){0};continue;}
-        if(!bp_medic_ready(&bp_area[i],(uintptr_t)best->player,best->at,H->frame,1))continue;
-        bp_area[i]=(BPSafety){0}; bp_next_scan[i]=0;
-"""
+    before(2798,"""
+        bd=bp_metres(me,best->pos);
+        bp_screen_until[i]=0;
+        int screen=(selected.style&BP_EXPOSED) && selected.known &&
+            bf_screen_time(bd,H->frame-best->at) && bp_start_screen(i,me,best,&selected);
+        if(!screen && (selected.style&BP_EXPOSED) && !(selected.style&(BP_RISK|BP_PLAYER)))continue;
+        bp_rescue[i]=selected;memcpy(bp_rescue[i].start,me,12);
+        bp_next_scan[i]=H->frame+12;g_prone[i]=0;
+        d->firing=0;d->sprint=0;
+        if(!screen)g_aimPtOn[i]=0;
+        bot_log("policy: rescue_dispatch medic=%d target=%d distance=%.1f age=%u style=%u",
+            i,bot_index(best->player),bd,H->frame-best->at,selected.style);
+""")
     before(4110, r"""
 #include "gun_host.inc"
 #include "engagement.h"
@@ -483,7 +487,7 @@ static unsigned g_fightStart[MAX_BOTS];
 """)
     before(4253,"""
         if(hp>0)bp_cover_tick(i,me,hp,hit,onPanel);
-        if(bp->stage)continue;
+        if(bp->stage || g_reviving[i])continue;
         if(!onPanel)bp_listen(i,me,so);
         if(g_nadeAt[i]||g_rocketVeh[i]||g_gliding[i]||g_boardUntil[i])continue;
 """)

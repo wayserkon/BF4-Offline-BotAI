@@ -1,6 +1,6 @@
 #include "duel.h"
 /* Movement snapshots only. Sound can rotate a listener but cannot assign a target. */
-typedef struct {char *who,*body;float pos[3],speed,yaw,motion,swing;int team,pose;} BPWalker;
+typedef struct {char *who,*body;float pos[3],speed,yaw,motion,swing,vx,vz;int team,pose;} BPWalker;
 static BPWalker bp_walk[128];
 static int bp_walk_count;
 typedef struct {
@@ -29,6 +29,10 @@ static void bp_sample_steps(void){
             if(old->who!=p || old->body!=so)continue;
             if(fabsf(w.pos[1]-old->pos[1])<1.15f)
                 w.speed=hypotf(w.pos[0]-old->pos[0],w.pos[2]-old->pos[2])/dt;
+            if(w.speed>0 && w.speed<=9.5f){
+                w.vx=.45f*old->vx+.55f*(w.pos[0]-old->pos[0])/dt;
+                w.vz=.45f*old->vz+.55f*(w.pos[2]-old->pos[2])/dt;
+            }
             w.motion=fmaxf(old->motion*.78f,bp_unit(w.speed/6.2f));
             w.swing=fmaxf(old->swing*.78f,bp_unit(fabsf(bp_angle(w.yaw-old->yaw))/.85f));
             break;
@@ -139,14 +143,32 @@ static int bp_escape_goal(int i,const float *me,BPReact *b,int known){
         float from[3]={me[0],me[1]+1,me[2]},to[3]={p[0],p[1]+1,p[2]};
         if(!can_see(from,to,dist))continue;
         float eye[3]={b->source[0],b->source[1]+1.6f,b->source[2]};
-        int hidden=known && !can_see(eye,to,bp_metres(eye,to));
+        int hidden=known && (!can_see(eye,to,bp_metres(eye,to)) || bf_smoked(eye,to));
         to[1]+=.6f;
-        hidden=hidden && !can_see(eye,to,bp_metres(eye,to));
+        hidden=hidden && (!can_see(eye,to,bp_metres(eye,to)) || bf_smoked(eye,to));
         float score=hidden?dist:(20+fabsf(dist-6.5f)+fabsf(cosf(a-back)-.55f)*3);
         if(score<best){best=score;memcpy(b->goal,p,12);b->covered=hidden;have=1;}
         if(hidden && dist<5.5f)break;
     }
     return have;
+}
+static void bp_exit_rescue(int i,char *so,const float *me){
+    BPReact *b=bp_react+i;
+    BPRescue *run=bp_rescue+i;
+    BotDrive *d=DRIVE(i);
+    if(b->body!=so)*b=(BPReact){.body=so};
+    if(run->known)memcpy(b->source,run->danger,12);
+    else for(int k=0;k<3;k++)b->source[k]=2*me[k]-run->start[k];
+    if(!bp_escape_goal(i,me,b,run->known)){
+        bot_log("policy: rescue_exit medic=%d route=0",i);
+        return;
+    }
+    b->stage=1;b->runAt=H->frame;b->lookFor=b->withdraw=b->anchor=0;
+    b->jump=1;memcpy(b->start,me,12);
+    g_inCover[i]=1;g_pathN[i]=0;g_pathAt[i]=0;
+    d->enemy=NULL;d->manual=d->mode=d->on=1;d->sideUntil=d->backUntil=0;
+    d->tx=b->goal[0];d->tz=b->goal[2];g_driveTy[i]=b->goal[1];g_stopNear[i]=.9f;
+    bot_log("policy: rescue_exit medic=%d route=1 cover=%d",i,b->covered);
 }
 static void bp_seek(int i,BPReact *b,const float *me,unsigned duration){
     b->bearing=atan2f(b->source[0]-me[0],b->source[2]-me[2]);
@@ -179,9 +201,10 @@ static int bp_trade(int i,const float *me,float hp,BPReact *b,int retreat,int bu
     float eye[]={me[0],me[1]+1.5f,me[2]},yaw=0;
     safe_read(b->body+OFF_SOLDIER_YAW,&yaw,4);
     float x=sinf(yaw),z=cosf(yaw);
+    int pauses=0;
     for(int j=0;j<bp_walk_count;j++){
         BPWalker *w=bp_walk+j;
-        if(w->who==H->bots[i] || w->who==bp_threat[i] || fabsf(w->pos[1]-me[1])>3)continue;
+        if(w->who==H->bots[i] || fabsf(w->pos[1]-me[1])>3)continue;
         float dist=bp_metres(me,w->pos);
         if(!(dist>0 && dist<23))continue;
         if(w->team==team){
@@ -191,7 +214,11 @@ static int bp_trade(int i,const float *me,float hp,BPReact *b,int retreat,int bu
         }else if(w->team==3-team && threats<4 &&
                  (w->pos[0]-me[0])*x+(w->pos[2]-me[2])*z>dist*.5f){
             float p[]={w->pos[0],w->pos[1]+1.2f,w->pos[2]};
-            if(can_see(eye,p,dist))threats++;
+            if(!can_see(eye,p,dist) || bf_smoked(eye,p))continue;
+            int gap=bp_observe_gap(i,b->body,w->who,w->body);
+            if(w->who==bp_threat[i])threats-=gap;
+            else threats+=!gap;
+            pauses+=gap;
         }
     }
     int wall=bp_sheltered(i,me,atan2f(b->source[0]-me[0],b->source[2]-me[2]));
@@ -203,8 +230,8 @@ static int bp_trade(int i,const float *me,float hp,BPReact *b,int retreat,int bu
         b->regroup=H->frame+360;
         bf_request(i,b->body,ORD_NEED_MEDIC);
     }
-    bot_log("policy: trade b=%d hp=%.0f support=%d pressure=%d cover=%d exit=%d action=%d",
-            i,hp,friends,threats,wall,retreat,a);
+    bot_log("policy: trade b=%d hp=%.0f support=%d pressure=%d cover=%d exit=%d action=%d gaps=%d",
+            i,hp,friends,threats,wall,retreat,a,pauses);
     return a;
 }
 static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
@@ -218,7 +245,7 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
     if(hit || reconsider){
         if(hit)g_hitAt[i]=f;
         b->lookFor=0;
-        if(g_reviving[i])end_revive(i,"under fire");
+        if(g_reviving[i])return; /* Resolve urgency in the paddle controller. */
         if(g_rocketVeh[i])end_rocket(i,"under fire");
         if(g_nadeAt[i])bp_cancel_throw(i);
         if(g_placeAt[i]||g_giveOn[i]){

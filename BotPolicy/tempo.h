@@ -3,6 +3,15 @@
 #include <stdint.h>
 #include <math.h>
 
+/* Called only for squadmates that passed all normal spawn checks.
+   Keep a recent rescue connected to its position, even if the medic
+   was in another squad or has moved off. Never override a spawn timer. */
+static inline float bp_return_cost(float objective,float distance,float height,int helper,unsigned since){
+    if(since>900 || !isfinite(distance+height) || distance>26.f || fabsf(height)>3.f)
+        return objective;
+    return -1.f-(26.f-distance)-(helper?9.f:0.f);
+}
+
 /* Only the engine can grant deployment. A failed request must not hold up
    other eligible soldiers, and an old slot must not block its replacement. */
 typedef struct {

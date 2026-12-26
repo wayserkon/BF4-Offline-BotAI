@@ -29,6 +29,15 @@ static inline int bf_item(const char *s){
     if(!strcmp(s,"U_M67")||!strcmp(s,"U_Grenade_RGO")||!strcmp(s,"U_V40"))return BF_FRAG;
     return BF_UNKNOWN;
 }
+/* Only called after both class gadgets have been verified. Retain the
+   original fallback and roll limit when smoke is unavailable. */
+static inline int bf_accept_kit(int row,int quickBox,int quickPack,int kind,unsigned tries){
+    if(row==0 && tries<300)return kind==BF_SMOKE && (quickBox || quickPack || tries>=120);
+    return quickBox || (tries>=90 && quickPack) || tries>=160;
+}
+static inline int bf_screen_time(float distance,unsigned age){
+    return distance>=8 && distance<=21 && age+105+(unsigned)(distance*12)<360;
+}
 static inline float bf_segment(float ax,float az,float bx,float bz,float px,float pz){
     float x=bx-ax,z=bz-az;
     return bf_unit(((px-ax)*x+(pz-az)*z)/fmaxf(.001f,x*x+z*z));

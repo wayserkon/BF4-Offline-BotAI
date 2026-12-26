@@ -23,6 +23,10 @@ static int first(BPView v, unsigned step) {
     return -1;
 }
 static void tests(void) {
+    CHECK(bp_return_cost(3,12,0,0,100)<bp_return_cost(3,35,0,1,100));
+    CHECK(bp_return_cost(3,12,0,1,100)<bp_return_cost(3,12,0,0,100));
+    CHECK(bp_return_cost(3,12,4,1,100)==3 && bp_return_cost(3,12,0,1,901)==3);
+    CHECK(bp_return_cost(3,NAN,0,1,100)==3);
     BPRetry backoff={0};
     CHECK(bp_eligible(&backoff,1,0,0));
     CHECK(!bp_eligible(&backoff,1,0,1) && !bp_eligible(&backoff,1,0,NAN));
@@ -203,6 +207,9 @@ static void motion_checks(void){
     CHECK(bp_attack_count(8,1)==8 && bp_attack_count(8,0)==0 && bp_attack_count(1,1)==1);
     CHECK(bp_partner_cost(13,1,0)<bp_partner_cost(8,0,0));
     CHECK(bp_partner_cost(16,1,1)<bp_partner_cost(10,1,0));
+    CHECK(bp_escort_cost(14,1,0,1,1,1)<bp_escort_cost(14,1,1,1,1,0));
+    CHECK(bp_escort_cost(5,0,0,1,1,0)<bp_escort_cost(40,1,1,1,1,1));
+    CHECK(bp_escort_cost(12,1,0,1,1,0)<bp_escort_cost(4,1,1,0,0,0));
     BPHandling h={0};BPView v=view(BP_RIFLE,25);
     bp_follow(&h,&v,0,0,0,25,0,0);
     unsigned steady=h.aim_chance, steadyKick=h.kick_chance;
@@ -268,21 +275,28 @@ static void motion_checks(void){
         bp_turret(&t,2,7,6,kind,6900,pos,to,1,&az,&el);
         CHECK(!t.motion.vx && t.chance==still);
     }
-    BPSafety area={0};
-    CHECK(!bp_medic_ready(&area,2,3,20,1));
-    CHECK(!bp_medic_ready(&area,2,3,35,1));
-    CHECK(bp_medic_ready(&area,2,3,50,1));
-    CHECK(!bp_medic_ready(&area,2,3,51,0));
-    CHECK(!bp_medic_ready(&area,2,3,52,1));
-    CHECK(bp_medic_can_go(15,1,550,0,200));
-    CHECK(!bp_medic_can_go(15,1,200,0,200));
-    CHECK(!bp_medic_can_go(15,1,550,0,150));
-    CHECK(!bp_medic_can_go(15,1,550,1,200));
-    CHECK(!bp_medic_can_go(15,4,550,0,200));
-    CHECK(bp_medic_time_left(0,500,0,120) && !bp_medic_time_left(0,500,0,119));
-    CHECK(bp_medic_time_left(1,510,550,100) && !bp_medic_time_left(1,510,550,99));
-    CHECK(bp_medic_time_left(2,550,610,60) && !bp_medic_time_left(2,550,610,59));
-    CHECK(bp_medic_time_left(2,611,610,0) && bp_medic_time_left(3,611,670,0));
+    BPGap gap={0};
+    CHECK(!bp_gap(&gap,1,2,40,0,1,0));
+    CHECK(bp_gap(&gap,1,2,41,1,1,0) && bp_gap(&gap,1,2,82,1,0,0));
+    CHECK(!bp_gap(&gap,1,2,83,1,0,0));
+    CHECK(bp_gap(&gap,1,2,84,1,1,0) && !bp_gap(&gap,1,2,85,1,1,1));
+    CHECK(!bp_gap(&gap,1,2,86,1,0,0));
+    CHECK(bp_gap(&gap,1,2,90,1,1,0) && !bp_gap(&gap,1,3,91,1,0,0));
+    CHECK(bp_gap(&gap,1,2,92,1,1,0) && !bp_gap(&gap,3,2,93,1,0,0));
+    unsigned risks=0;
+    for(unsigned at=0;at<3000;at+=3){
+        unsigned risk=bp_rescue_style(BP_EXPOSED,0,at,17);
+        risks+=!!risk;
+        CHECK(risk==bp_rescue_style(BP_EXPOSED,0,at,17));
+        CHECK(bp_rescue_style(BP_EXPOSED,1,at,-1)&BP_PLAYER);
+        CHECK(bp_rescue_style(BP_SCREEN|BP_RELOAD_GAP,0,at,17));
+    }
+    CHECK(risks>110 && risks<210);
+    CHECK(!bp_rescue_style(0,1,0,0));
+    CHECK(bp_charge_time(BP_EXPOSED,50,200)==6);
+    CHECK(bp_charge_time(BP_RELOAD_GAP,50,200)==14 && bp_charge_time(BP_PLAYER,50,200)==22);
+    CHECK(bp_charge_time(BP_SCREEN,50,200)==40 && bp_charge_time(BP_SCREEN,50,2)==6);
+    CHECK(bp_charge_time(BP_PLAYER,4,200)==4);
     CHECK(bp_final_approach(1.01f,0) && bp_final_approach(3.25f,-.4f));
     CHECK(!bp_final_approach(3.26f,0) && !bp_final_approach(2,.9f));
     CHECK(!bp_final_approach(1,0) && !bp_final_approach(NAN,0));
@@ -296,9 +310,6 @@ static void motion_checks(void){
     CHECK(!bp_rescue_stalled(&progress,9.7f,248) && bp_rescue_stalled(&progress,9.7f,251));
     CHECK(!bp_rescue_stalled(&progress,9,252) && !bp_rescue_stalled(&progress,9,402));
     CHECK(bp_rescue_stalled(&progress,9,403) && bp_rescue_stalled(&progress,NAN,404));
-    CHECK(!bp_medic_danger(7,0,0,0) && bp_medic_danger(35,0,1,0));
-    CHECK(bp_medic_danger(1,0,0,0) && bp_medic_danger(7,1,0,0));
-    CHECK(bp_medic_danger(50,0,0,1) && !bp_medic_danger(50,0,0,0));
     CHECK(!bp_lookup("U_Unknown") && !bp_lookup("U_P90_Silencer"));
     CHECK(bp_lookup("XP3/Gameplay/Weapons/SAIGA20K/U_SAIGA_20K")==bp_lookup("saiga20k"));
     for(unsigned i=0;i<BP_GUN_COUNT;i++){
