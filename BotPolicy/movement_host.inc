@@ -12,6 +12,11 @@ static int bp_footwork(int i,BotDrive *d,char *so,char *foe,const float *me,
     BPMotion *m=bp_motion+i;
     BPTeam *s=bp_team+i;
     unsigned f=H->frame;
+    if(bp_react[i].body==so && f<bp_react[i].anchor && !d->manual && !g_inCover[i] &&
+       !g_reviving[i] && !g_gliding[i] && v->distance>5){
+        d->sprint=0;d->fwd=0;d->strafe=0;
+        return 1;
+    }
     if(!bp_active || !s->mobile || s->body!=so || d->manual || f<d->reloadUntil ||
        g_reviving[i] || g_inCover[i] || g_prone[i] || g_boardUntil[i] ||
        g_aimPtOn[i]==2 || g_gliding[i] || v->distance<3 || v->distance>60 ||

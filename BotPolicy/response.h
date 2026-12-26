@@ -73,6 +73,13 @@ static inline int bp_friendly_block(const float *me,const float *goal,const floa
     return d<1.5f*1.5f;
 }
 static inline int bp_escape_jump(int available,float dist,unsigned age,unsigned roll){
-    return available && dist>=3.4f && age>=7 && age<=38 && roll%100<42;
+    return available && dist>=3.4f && age>=5 && age<=38 && roll%100<57;
+}
+static inline unsigned bp_glance_limit(int protected_lane,unsigned since_hit,unsigned draw){
+    if(since_hit<90)return 6+draw%6;
+    return protected_lane?34+draw%15:12+draw%10;
+}
+static inline int bp_travel_jump(float remaining,float turn,unsigned since_hit,unsigned roll){
+    return remaining>8 && fabsf(turn)<.21f && roll%100<(since_hit<120?48u:12u);
 }
 #endif

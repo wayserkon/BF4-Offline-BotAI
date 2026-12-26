@@ -26,6 +26,10 @@ static int bp_open_bearing(int i,char *so,float want,int guard,float *out){
 }
 static void bp_guard_lane(int i,char *so,BotDrive *d,const float *pos){
     float *q=g_aimPt[i],dx=q[0]-pos[0],dz=q[2]-pos[2],yaw;
+    unsigned f=H->frame;
+    int cover=bp_sheltered(i,pos,atan2f(dx,dz));
+    unsigned cap=bp_since_hit(i)<90?32:cover?300+23*(i%7):70+9*(i%6);
+    if(g_secUntil[i]>f+cap)g_secUntil[i]=f+cap;
     if(!bp_open_bearing(i,so,atan2f(dx,dz),1,&yaw)){
         g_aimPtOn[i]=d->aimOn=0;d->turn=0;
         if(g_secUntil[i]>H->frame+150)g_secUntil[i]=H->frame+150;
@@ -126,6 +130,35 @@ static int bp_perch_ok(int i,int k,int flag,const float *p){
     if(!g_twoLab)return 1;
     int a=nav_node_label(g_nav,g_twoLab,p[0],p[1],p[2]);
     return a>0 && a==nav_node_label(g_nav,g_twoLab,q[0],q[1],q[2]);
+}
+/* One roll per stride window. Validate headroom and two landing samples;
+   this does not replace the separate cliff and parachute path. */
+static void bp_stride(int i,BotDrive *d){
+    unsigned f=H->frame;
+    if((f+37u*i)%105 || d->mode!=3 || !d->sprint || d->fwd<.94f || d->manual ||
+       !bp_can_rotate(i) || g_hold[i] || g_prone[i] || d->aimOn || d->nact ||
+       f<d->jumpUntil || f<d->vaultUntil || f<d->sideUntil || f<d->backUntil ||
+       f<d->reloadUntil || g_inject[i].n || !g_nav || g_navBuilding)return;
+    BPReact *b=bp_react+i;BPHandling *h=bp_hand+i;
+    unsigned now=GetTickCount();
+    if((b->lastJump && f-b->lastJump<410) || (h->jumped && now-h->jump_at<6900))return;
+    char *so=player_soldier(H->bots[i]);float p[3],yaw;
+    if(!so || b->body!=so || player_vehicle(H->bots[i]) ||
+       !safe_read(so+OFF_SOLDIER_POS,p,12) || !sane_pos(p) ||
+       !safe_read(so+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return;
+    unsigned roll=(f/105+193u*i)*2654435761u;
+    if(!bp_travel_jump(hypotf(d->tx-p[0],d->tz-p[2]),d->turn,bp_since_hit(i),roll>>16))return;
+    float x=sinf(yaw),z=cosf(yaw);
+    for(int k=1;k<=2;k++){
+        float a[]={p[0],p[1]+1.16f*k,p[2]},t[]={p[0]+4*x,a[1],p[2]+4*z};
+        if(ray_hit(a,t,NULL,NULL))return;
+        float up[]={p[0]+2*k*x,p[1]+2.3f,p[2]+2*k*z},low[]={up[0],p[1]-.7f,up[2]};
+        float hit[3],normal[3],land[3];
+        if(!ray_hit(up,low,hit,normal) || normal[1]<.78f || fabsf(hit[1]-p[1])>.52f ||
+           !nav_snap(g_nav,hit[0],hit[1],hit[2],land) || bp_metres(hit,land)>.95f)return;
+    }
+    d->jumpStart=f;d->jumpUntil=f+5;b->lastJump=f;h->jumped=1;h->jump_at=now;
+    bot_log("policy: stride jump bot=%d",i);
 }
 /* The navigation grid cannot plan an airborne leg. Only initiate a leap
    from a real lip facing a lower objective, over a checked landing. */

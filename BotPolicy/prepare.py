@@ -211,6 +211,25 @@ static int bp_helped(int i,int j,char *so){
 static char *bp_escort[MAX_BOTS];
 static unsigned bp_escort_at[MAX_BOTS];
 """)
+    before(2746,"""
+    if(H->frame%60==0)for(int k=0;k<64;k++){
+        Downed *e=g_downed+k;
+        if(!e->player || e->removed || bot_index(e->player)>=0 || H->frame-e->at>DOWNED_WINDOW_FRAMES)continue;
+        int nearby=0,freeMedics=0,clear=0;
+        for(int j=0;j<H->botCount;j++){
+            char *p=H->bots[j],*so=player_soldier(p);float pos[3];
+            if(!so || player_team(p)!=e->team || !kit_gadget_action(p,"defib") ||
+               !safe_read(so+OFF_SOLDIER_POS,pos,12) || bp_metres(pos,e->pos)>24)continue;
+            nearby++;
+            if(DRIVE(j)->manual || DRIVE(j)->enemy || g_giveOn[j] || player_vehicle(p) ||
+               bp_since_hit(j)<180 || H->frame<bp_hold_off[j])continue;
+            freeMedics++;
+            if(bp_route_clear(j,pos,e))clear++;
+        }
+        bot_log("policy: player_down age=%u nearby=%d free=%d safe=%d assigned=%d released=%d",
+            H->frame-e->at,nearby,freeMedics,clear,!!e->medic,!!e->released);
+    }
+""")
     lines[2755-1] = """
             if(!bp_medic_time_left(g_revStep[i],H->frame,g_revAt[i],DOWNED_WINDOW_FRAMES-(H->frame-e->at))){
                 end_revive(i,"insufficient charge time");continue;
@@ -248,6 +267,15 @@ static unsigned bp_escort_at[MAX_BOTS];
                     continue;
                 }
 """)
+    lines[2762-1]="""
+                int slot=kit_gadget_action(H->bots[i],"defib");
+                if(slot!=ACT_GADGET1 && slot!=ACT_GADGET2){end_revive(i,"no defib");continue;}
+                g_inject[i].hash[0]=slot==ACT_GADGET1?IN_GADGET1:IN_GADGET2;
+                g_inject[i].val[0]=1;g_inject[i].n=1;d->swapAt=H->frame;
+                bot_log("policy: defib_draw medic=%d target=%d slot=%d",i,bot_index(e->player),slot);
+"""
+    lines[2782-1]=lines[2782-1].replace("g_inject[i].hash[0] == IN_GADGET2",
+        "(g_inject[i].hash[0]==IN_GADGET2 || g_inject[i].hash[0]==IN_GADGET1)")
     lines[2770-1]="""
                     g_revStep[i]=3; g_revAt[i]=H->frame+60;
                     e->released=H->frame; e->helper=so;
@@ -268,12 +296,15 @@ static unsigned bp_escort_at[MAX_BOTS];
             int straight=dist<=.4f || bp_final_clear(me,e->pos);
             if(dist<=3.25f && !straight)continue;
             if(!bp_rescue_budget(dist,DOWNED_WINDOW_FRAMES-(H->frame-e->at),straight))continue;
+            int human=bot_index(e->player)<0;
             float priority=bp_rescue_cost(dist,straight,squad>0 && squad==player_squad(e->player),escort);
+            if(human)priority=priority*.30f-9.f;
             if(priority>=bd)continue;
             if(!bp_route_clear(i,me,e))continue;
             bd=priority;best=e;
 """
-    before(2798,"        bd=bp_metres(me,best->pos);")
+    before(2798,"""        bd=bp_metres(me,best->pos);
+        bot_log("policy: rescue_dispatch medic=%d target=%d distance=%.1f age=%u",i,bot_index(best->player),bd,H->frame-best->at);""")
     lines[2797-1] = """
         if(!best){bp_area[i]=(BPSafety){0};continue;}
         if(!bp_medic_ready(&bp_area[i],(uintptr_t)best->player,best->at,H->frame,1))continue;
@@ -298,8 +329,8 @@ static void bp_look_drive(int i,BotDrive *d);
 """)
     lines[858-1]="    d->sprint=bp_run(dist,a,g_inCover[i]) && (g_inCover[i] || H->frame>=d->reloadUntil);\n"
     before(1089,"        if(!d->manual && !d->mode && !d->enemy)d->turn=0;")
-    before(1079,"static void bp_ledge(int,BotDrive *);")
-    before(1092,"        bp_ledge(i,d);\n        bp_look_drive(i,d);")
+    before(1079,"static void bp_ledge(int,BotDrive *);\nstatic void bp_stride(int,BotDrive *);")
+    before(1092,"        bp_ledge(i,d);\n        bp_look_drive(i,d);\n        bp_stride(i,d);")
     # Bound each infantry search and resume from a partial route. The vehicle
     # planner has its own search limits; restore them after each call.
     lines[1948-1]="#define PLAN_BUDGET_PER_TICK 2\n"
@@ -553,6 +584,7 @@ static int bp_falling_clear(const float *p){
     before(4992,"static int bp_perch_ok(int,int,int,const float *);")
     before(4996,"    char *body=player_soldier(H->bots[i]);float p0[3];if(!body || !safe_read(body+OFF_SOLDIER_POS,p0,12))return -1;")
     before(4998,"        if(!bp_perch_ok(i,k,f,p0))continue;")
+    lines[5481-1]=lines[5481-1].replace("defend && g_hold[i]", "g_hold[i] && !d->enemy")
     before(5490,"""                    static unsigned checkAt[MAX_BOTS];
                     if(g_perchFlag[i]!=t || g_perchK[i]>=0 || H->frame>=checkAt[i]){
                     checkAt[i]=H->frame+240;""")
@@ -638,7 +670,9 @@ static int bp_falling_clear(const float *p){
             continue;
         }
 """)
-    before(5713, "        if((H->frame+i)%10==0)bp_report(i,bp_ep);")
+    before(5629,'#if defined(BP_ADVISOR) && defined(BF_FIELD)\n#include "contact_host.inc"\n#endif')
+    lines[5685-1]="#if !defined(BP_ADVISOR) || !defined(BF_FIELD)\n"+lines[5685-1]+"#endif\n"
+    before(5713,"#if !defined(BP_ADVISOR) || !defined(BF_FIELD)\n        if((H->frame+i)%10==0)bp_report(i,bp_ep);\n#endif")
     before(5721, """
             if(bp_team[i].front && ed>7 && ed<45 && H->frame>=d->reloadUntil &&
                 !d->manual && !current.recent_attacker && !g_prone[i]){
@@ -663,15 +697,20 @@ static int bp_falling_clear(const float *p){
 #ifdef BP_ADVISOR
         bp_hand[i].footwork=bp_footwork(i,d,so,bp_es,me,dx,dz,&current);
 #endif
-        if(bp_approach(&bp_hand[i],&current,!d->manual && !g_reviving[i] &&
+        bp_follow(&bp_hand[i],&current,me[0],me[2],ep[0],ep[2],yaw,ye);
+        bp_first_pull(&bp_hand[i],&bp_bots[i],&current,ye);
+        int bp_moving=0;
+#if defined(BP_ADVISOR) && defined(BF_FIELD)
+        bp_moving=bp_opening(i,d,so,bp_es,me,ep,eye,yaw,&current);
+#endif
+        if(bp_approach(&bp_hand[i],&current,!bp_moving && !d->manual && !g_reviving[i] &&
                 H->frame>=d->reloadUntil && !g_prone[i] && H->frame>=d->jumpUntil && !g_inCover[i])) {
             d->jumpStart=H->frame; d->jumpUntil=H->frame+5;
             bot_log("policy: jump bot=%d distance=%.1f",i,bp_dist);
         }
-        if(bp_hand[i].charging && bp_dist>3 && !d->manual){
+        if(!bp_moving && bp_hand[i].charging && bp_dist>3 && !d->manual){
             d->fwd=.85f;d->strafe=(i&1)?.35f:-.35f;
         }
-        bp_follow(&bp_hand[i],&current,me[0],me[2],ep[0],ep[2],yaw,ye);
         int pose=(int)rd32(bp_es+OFF_SOLDIER_POSE);
         bp_aim[i]=bp_sight(&bp_hand[i],dx,bp_y+1.6f-(eye[1]-me[1]),dz,pose,BULLET_SPEED,BULLET_GRAVITY,
                            H->frame,(uintptr_t)d->enemy);
@@ -679,7 +718,7 @@ static int bp_falling_clear(const float *p){
         int onTarget=bp_settled(bp_angle(bp_aim[i].yaw-yaw),bp_aim[i].pitch-pitch,bp_dist);
 ""","","",""]
     lines[5765-1:5767] = ["""
-        current.aligned = onTarget;
+        current.aligned = onTarget && !bp_moving;
         int first_burst = !bp_bots[i].started || bp_bots[i].target != current.target;
         d->nact = bp_tick(&bp_bots[i], &current) == BP_FIRE;
 #ifdef BF_FIELD
@@ -689,7 +728,7 @@ static int bp_falling_clear(const float *p){
         if (d->nact && first_burst){
               int opponent=bot_index(d->enemy);
               bot_log("policy: trigger bot=%d kit=%d model=%s range=%.1f return=%d error=%d delay_ms=%u gate_ms=%u vs_player=%d opponent=%d",
-                    i, (int)bp_kit, bp_g?bp_g->key:"fallback", bp_dist, current.recent_attacker,bp_hand[i].missed,
+                    i, (int)bp_kit, bp_g?bp_g->key:"fallback", bp_dist, current.recent_attacker,bp_hand[i].missed || fabsf(bp_hand[i].flick)>.3f,
                       (unsigned)(bp_now - bp_bots[i].first),(unsigned)bp_bots[i].delay,opponent<0,opponent);
         }
 """, "", ""]
@@ -716,7 +755,8 @@ def main():
     for file in ("arena.h","arena_routes.h","arena_host.inc","arena_roles.inc","spatial.inc","bearing.h","mobility.inc","field.h","timing_weights.h","intel.inc","ordnance.inc","teamplay.inc","relief.inc","recovery.inc","stock.inc",
                  "pace.h","pace_weights.h","sequence.inc","route_model.h",
                  "coop.h","coop_weights.h","coop.inc","horizon.inc","priority.inc","composition.h","roster.inc",
-                 "player_squads.inc"):
+                 "player_squads.inc","duel.h","duel_weights.h","contact_host.inc",
+                 "contact.h","contact_weights.h"):
         shutil.copyfile(ROOT/file,args.output/file)
     (args.output / "core.c").write_bytes(result.encode("utf-8"))
     # Include only the pure combat loop and our state in the mock test.

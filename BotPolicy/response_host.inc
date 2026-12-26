@@ -1,3 +1,4 @@
+#include "duel.h"
 /* Movement snapshots only. Sound can rotate a listener but cannot assign a target. */
 typedef struct {char *who,*body;float pos[3],speed,yaw,motion,swing;int team,pose;} BPWalker;
 static BPWalker bp_walk[128];
@@ -5,6 +6,9 @@ static int bp_walk_count;
 typedef struct {
     char *body;
     unsigned lookAt,lookFor,nextListen,runAt,avoidAfter,holdAt,lastJump,report;
+    unsigned probeAt,decided,regroup,anchor;
+    int shelter,withdraw;
+    float probeYaw,probePos[3];
     int stage,jump,covered;
     float bearing,goal[3],source[3],start[3];
 } BPReact;
@@ -67,6 +71,22 @@ static void bp_listen(int i,const float *me,char *so){
         b->report=H->frame;
     }
 }
+/* Cover in the direction of attention, not just a wall behind us.
+   Cache for stationary observers. A tagged escape goal alone is no proof. */
+static int bp_sheltered(int i,const float *p,float yaw){
+    BPReact *b=bp_react+i;
+    if(!sane_pos(p) || !isfinite(yaw) || !rd64(EXE(RVA_RAYCASTER)))return 0;
+    if(b->probeAt && H->frame-b->probeAt<28 && fabsf(wrap_pi(yaw-b->probeYaw))<.35f &&
+       bp_metres(p,b->probePos)<.9f)return b->shelter;
+    b->probeAt=H->frame;b->probeYaw=yaw;memcpy(b->probePos,p,12);
+    float a[]={p[0],p[1]+.94f,p[2]};
+    for(int k=-1;k<=1;k++){
+        float t=yaw+k*.53f;
+        float z[]={p[0]+2.6f*sinf(t),a[1],p[2]+2.6f*cosf(t)};
+        if(ray_hit(a,z,NULL,NULL)>0)return b->shelter=1;
+    }
+    return b->shelter=0;
+}
 static void bp_look_drive(int i,BotDrive *d){
     BPReact *b=bp_react+i;
     if(d->enemy){b->lookFor=0;return;}
@@ -84,9 +104,18 @@ static void bp_look_drive(int i,BotDrive *d){
     if(!so || so!=b->body || player_vehicle(H->bots[i]) || !safe_read(so+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return;
     float want;
     if(!bp_open_bearing(i,so,b->bearing,0,&want)){b->lookFor=0;return;}
+    float p[3];
+    if(!safe_read(so+OFF_SOLDIER_POS,p,12))return;
+    int sheltered=bp_sheltered(i,p,b->bearing);
+    unsigned limit=bp_glance_limit(sheltered,bp_since_hit(i),b->lookAt+37u*i);
+    if(b->lookFor>limit)b->lookFor=limit;
+    if(H->frame-b->lookAt>=b->lookFor)return;
     float error=bp_arc(bp_sight_turn+i,so,H->frame,want,yaw,0);
     d->turn=fmaxf(-1,fminf(1,TURN_SIGN*error*.92f));d->sprint=0;
-    d->fwd=fabsf(error)>.28f?.19f:0;d->strafe=0;
+    if(!sheltered && d->mode==3 && d->fwd>.25f && fabsf(error)<.65f)
+        d->fwd=fminf(.8f,d->fwd);
+    else d->fwd=fabsf(error)>.28f?.19f:0;
+    d->strafe=0;
 }
 static void bp_release_cover(int i){
     BPReact *b=bp_react+i;BotDrive *d=DRIVE(i);
@@ -143,12 +172,52 @@ static int bp_peek(int i,BPReact *b,const float *me){
     }
     return 0;
 }
+/* Score only observable threats. The tactical model cannot select a goal
+   through a wall or assume a firing lane exists behind cover. */
+static int bp_trade(int i,const float *me,float hp,BPReact *b,int retreat,int burst){
+    int team=player_team(H->bots[i]),friends=0,threats=1,aid=0;
+    float eye[]={me[0],me[1]+1.5f,me[2]},yaw=0;
+    safe_read(b->body+OFF_SOLDIER_YAW,&yaw,4);
+    float x=sinf(yaw),z=cosf(yaw);
+    for(int j=0;j<bp_walk_count;j++){
+        BPWalker *w=bp_walk+j;
+        if(w->who==H->bots[i] || w->who==bp_threat[i] || fabsf(w->pos[1]-me[1])>3)continue;
+        float dist=bp_metres(me,w->pos);
+        if(!(dist>0 && dist<23))continue;
+        if(w->team==team){
+            friends++;
+            int k=bot_index(w->who);
+            if(k>=0 && (BOT_CLASS(k)&3)==0 && !g_reviving[k])aid=1;
+        }else if(w->team==3-team && threats<4 &&
+                 (w->pos[0]-me[0])*x+(w->pos[2]-me[2])*z>dist*.5f){
+            float p[]={w->pos[0],w->pos[1]+1.2f,w->pos[2]};
+            if(can_see(eye,p,dist))threats++;
+        }
+    }
+    int wall=bp_sheltered(i,me,atan2f(b->source[0]-me[0],b->source[2]-me[2]));
+    int a=bp_duel_choice(hp,friends,threats,bp_metres(me,b->source),wall,retreat,aid,bp_aggressive(i),burst);
+    b->decided=H->frame;
+    b->anchor=a==BP_HOLD_ANGLE?H->frame+75:0;
+    b->withdraw=a==BP_BREAK_CONTACT;
+    if(hp<53 && (b->withdraw || a==BP_HOLD_ANGLE)){
+        b->regroup=H->frame+360;
+        bf_request(i,b->body,ORD_NEED_MEDIC);
+    }
+    bot_log("policy: trade b=%d hp=%.0f support=%d pressure=%d cover=%d exit=%d action=%d",
+            i,hp,friends,threats,wall,retreat,a);
+    return a;
+}
 static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
     BPReact *b=bp_react+i; BotDrive *d=DRIVE(i); char *pl=H->bots[i];
     unsigned f=H->frame;
     if(onPanel||g_gliding[i]||g_boardUntil[i]){bp_release_cover(i);return;}
-    if(hit){
-        g_hitAt[i]=f;b->lookFor=0;
+    int burst=bp_since_hit(i)<95;
+    int reconsider=!hit && !b->stage && hp<48 && d->enemy && !d->manual && !g_reviving[i] &&
+        !g_giveOn[i] && !g_placeAt[i] && !g_nadeAt[i] && !g_rocketVeh[i] &&
+        bp_since_hit(i)<230 && f-b->decided>=65 && f>=b->avoidAfter;
+    if(hit || reconsider){
+        if(hit)g_hitAt[i]=f;
+        b->lookFor=0;
         if(g_reviving[i])end_revive(i,"under fire");
         if(g_rocketVeh[i])end_rocket(i,"under fire");
         if(g_nadeAt[i])bp_cancel_throw(i);
@@ -157,17 +226,31 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
             g_inject[i].hash[0]=IN_PRIMARY;g_inject[i].val[0]=1;g_inject[i].n=1;d->swapAt=f;
         }
         if(d->manual && !b->stage)return;
-        char *sh=who_hit(i,me);
+        if(b->stage==1 && f-b->runAt<75)return;
+        if(!b->stage && b->decided && f-b->decided<20 && hp>=35)return;
+        char *sh=hit?who_hit(i,me):d->enemy;
         char *ss=sh && player_team(sh)==3-player_team(pl)?player_soldier(sh):NULL;
         int known=ss && safe_read(ss+OFF_SOLDIER_POS,b->source,12) && isfinite(bp_metres(me,b->source));
+        if(reconsider && !known)return;
         if(!known){
             float yaw=0;safe_read(b->body+OFF_SOLDIER_YAW,&yaw,4);
             b->source[0]=me[0]-sinf(yaw)*8;b->source[1]=me[1];b->source[2]=me[2]-cosf(yaw)*8;
         }
-        bp_threat[i]=known && !player_vehicle(sh)?sh:NULL;bp_owner[i]=b->body;bp_hit_time[i]=GetTickCount();
+        if(hit){
+            bp_threat[i]=known && !player_vehicle(sh)?sh:NULL;bp_owner[i]=b->body;bp_hit_time[i]=GetTickCount();
+        }
+        int found=0,plan=-1;
+        if(known && !b->stage && (hp<75 || burst) && f>=b->avoidAfter){
+            found=bp_escape_goal(i,me,b,1);
+            plan=bp_trade(i,me,hp,b,found && b->covered,burst);
+            if(plan!=BP_BREAK_CONTACT && (b->covered || plan==BP_HOLD_ANGLE || d->enemy)){
+                if(plan==BP_HOLD_ANGLE)bp_seek(i,b,me,30);
+                return;
+            }
+        }
         /* Keep fighting a visible close attacker instead of breaking contact
            on the first hit. Standard weapon, LOS and aim gates still apply. */
-        if(!b->stage && bp_threat[i] && bp_stand_ground(hp,bp_metres(me,b->source),
+        if(plan!=BP_BREAK_CONTACT && !b->stage && bp_threat[i] && bp_stand_ground(hp,bp_metres(me,b->source),
            f>=d->reloadUntil && !d->manual,d->enemy==sh)){
             float from[3]={me[0],me[1]+1.6f,me[2]};
             float to[3]={b->source[0],b->source[1]+1.2f,b->source[2]};
@@ -177,11 +260,11 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
                 return;
             }
         }
-        if(b->stage==1 && f-b->runAt<75)return;
         if(f>=b->avoidAfter || b->stage>=2){
             bp_release_cover(i);
             b->avoidAfter=f+155+i%37;
-            if(bp_escape_goal(i,me,b,known)){
+            if(plan<0)b->withdraw=0;
+            if(found || (plan<0 && bp_escape_goal(i,me,b,known))){
                 b->stage=1;b->runAt=f;memcpy(b->start,me,12);
                 b->jump=(!b->lastJump||f-b->lastJump>390) && (!bp_hand[i].jumped || GetTickCount()-bp_hand[i].jump_at>6500)?1+(i*37u+f)%100:0;
                 g_inCover[i]=1;g_prone[i]=0;g_aimPtOn[i]=0;g_pathN[i]=0;
@@ -200,6 +283,14 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
     if(b->stage==1 && (dist<1.1f || !d->mode || f-b->runAt>limit)){
         b->stage=2;b->holdAt=f;d->mode=d->sprint=0;d->turn=d->fwd=d->strafe=0;
         bp_seek(i,b,me,75);
+    }
+    if(b->stage==2 && b->withdraw && b->covered && dist<1.7f && hp<65 && f<b->regroup){
+        if((f-b->holdAt)%24==0){
+            float from[]={b->source[0],b->source[1]+1.55f,b->source[2]};
+            float to[]={me[0],me[1]+1.25f,me[2]};
+            if(can_see(from,to,bp_metres(from,to)))b->covered=0;
+        }
+        if(b->covered)return;
     }
     if(b->stage==2 && f-b->holdAt>=(b->covered && dist<1.7f?(hp<40?58:27):5)){
         if(b->covered && dist<1.7f && hp>=30 && f-g_hitAt[i]>=32 && bp_peek(i,b,me))return;

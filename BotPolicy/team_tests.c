@@ -6,6 +6,7 @@
 #include <string.h>
 #include "response.h"
 #include "handling.h"
+#include "duel.h"
 #define MAX_BOTS 8
 #define OFF_FLAG_OWNER 0
 #define OFF_SOLDIER_POS 0
@@ -70,6 +71,10 @@ static int all_players(char **out,int max){
     for(int j=0;j<7;j++)out[j]=(char*)actors[j];
     return 7;
 }
+static int bot_index(char *p){
+    for(int i=0;i<H->botCount;i++)if(p==H->bots[i])return i;
+    return -1;
+}
 #include "squad_host.inc"
 #define OFF_SOLDIER_YAW 12
 #define OFF_SOLDIER_PITCH 16
@@ -93,6 +98,15 @@ int main(void){
     CHECK(bp_team[5].medic && bp_team[5].partner>0 && bp_team[5].partner<=5);
     CHECK(bp_team_move(5,actors[5]) && drive[5].tx<20);
     CHECK(bp_flags[0].state[1]==BP_OWN && bp_flags[0].close[1]==6);
+    bp_walk[6]=(BPWalker){.team=1,.who=(char*)actors[7],.body=(char*)actors[7],.pos={35,0,24}};
+    bp_walk_count=7;
+    bp_team_update();
+    CHECK(bp_team[5].human==(char*)actors[7] && !bp_team[5].partner);
+    CHECK(bp_escort[5]==(char*)actors[7] && bp_team_move(5,actors[5]));
+    CHECK(drive[5].tx>30 && drive[5].tz<24);
+    bp_walk_count=6;
+    bp_team_update();
+    CHECK(!bp_team[5].human && bp_team[5].partner>0);
     host.frame=1206;
     float ttl=7;uintptr_t friendly=(uintptr_t)host.bots[2],vtable=EXE(0x01d8e920);
     memcpy(component,&vtable,8);memcpy(component+0x78,&ttl,4);

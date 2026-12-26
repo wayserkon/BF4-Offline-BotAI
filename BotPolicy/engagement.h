@@ -21,6 +21,7 @@ typedef struct {
     BPKit kit;
     int started;
     const BPGun *gun;
+    float flick;
 } BPState;
 
 typedef struct {
@@ -69,23 +70,30 @@ static inline int bp_candidate(const BPView *v) {
     return v->distance <= bp_limit(v);
 }
 
-static inline BPAction bp_tick(BPState *s, const BPView *v) {
-    if (!v->visible || !bp_candidate(v)) {
-        bp_reset(s);
-        return BP_IGNORE;
-    }
+/* Sample once per acquisition, including reacquiring the same opponent. */
+static inline int bp_contact(BPState *s,const BPView *v){
     if (s->target != v->target || s->kit != v->kit || s->gun!=v->gun || v->now - s->last > 250u) {
         bp_reset(s);
         s->target = v->target;
         s->kit = v->kit;
         s->gun = v->gun;
         s->first = v->now;
-        uint32_t base = 160u + bp_draw(v,1931)%55u + bp_draw(v,331)%61u;
+        uint32_t base = 160u + bp_draw(v,v->now+1931u)%115u;
         uint32_t extra = (uint32_t)fminf(285.f,v->distance*2.7f);
         s->delay = base + extra;
         if (v->recent_attacker) s->delay = s->delay * 3u / 4u;
+        s->last=v->now;
+        return 1;
     }
     s->last = v->now;
+    return 0;
+}
+static inline BPAction bp_tick(BPState *s, const BPView *v) {
+    if (!v->visible || !bp_candidate(v)) {
+        bp_reset(s);
+        return BP_IGNORE;
+    }
+    bp_contact(s,v);
     if (v->now - s->first < s->delay) return BP_WAIT;
     if (!v->aligned) return BP_TRACK;
     if (s->started && v->now - s->phase < s->on + s->rest)

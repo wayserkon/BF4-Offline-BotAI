@@ -4,7 +4,7 @@
 typedef struct {
     uintptr_t target;
     uint32_t last, jump_at, roll_at, salt;
-    float lateral, vertical;
+    float lateral, vertical, flick;
     int jumped, charging, tried, bad_aim, kick, missed;
     uintptr_t observed;
     uint32_t sample_at;
@@ -24,7 +24,7 @@ static inline BPAim bp_sight(const BPHandling *h,float dx,float dy,float dz,int 
     float t=hypotf(dx,dz)/speed;
     float rise=pose==2?.35f:pose==1?.85f:1.2f;
     dx+=h->lead_x;dz+=h->lead_z;
-    float span=hypotf(dx,dz),offset=h->lateral+h->lag*span;
+    float span=hypotf(dx,dz),offset=h->lateral+h->flick+h->lag*span;
     float az=atan2f(dx,dz)+atan2f(offset,fmaxf(.01f,span));
     float el=atan2f(dy+rise-1.6f+.5f*gravity*t*t+h->vertical,hypotf(span,offset));
     return (BPAim){az,el,frame,enemy};
@@ -77,6 +77,23 @@ static inline void bp_follow(BPHandling *h,const BPView *v, float mx,float mz,
     float kick=(h->kick_chance*(1-.16f*tier)-tier)*(1-.16f*bonus);
     h->aim_chance=(unsigned)fminf(88,fmaxf(3,aim+.5f));
     h->kick_chance=(unsigned)fminf(85,fmaxf(3,kick+.5f));
+}
+
+/* A rushed first pull can overshoot or undershoot. Keep the same sign and
+   draw through the first shot, then let tracking correct the aim point. */
+static inline void bp_first_pull(BPHandling *h,BPState *s,const BPView *v,float turn){
+    if(bp_contact(s,v)){
+        float haste=bp_unit((340.f-s->delay)/185.f);
+        float load=bp_unit(.68f*h->swing+.18f*h->move+.24f*h->cross);
+        float chance=(.018f+.10f*load+haste*(.08f+.32f*load))*(1-.12f*bp_tier(v->personality));
+        if(bp_draw(v,s->first+7831u)%10000u<(unsigned)(chance*10000)){
+            float sign=turn<0?-1.f:1.f;
+            if(bp_draw(v,s->first+9211u)&1u)sign=-sign;
+            s->flick=sign*fminf(1.f,v->distance/8.f)*(.52f+.62f*load+.22f*haste);
+        }
+    }
+    float age=(float)(v->now-s->first);
+    h->flick=s->flick*bp_unit((s->delay+250.f-age)/235.f);
 }
 
 /* Decide once per approach. The cooldown survives a change of enemy. */

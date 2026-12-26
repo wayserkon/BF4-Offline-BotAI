@@ -21,7 +21,7 @@ static inline int bp_medic_can_go(float dist, float height, unsigned remaining,
         && !engaged && since_hit>=180 && remaining>=150+(unsigned)(dist*12);
 }
 static inline int bp_medic_danger(float nearest, int observes_medic, int observes_body, int observes_route) {
-    return !isfinite(nearest) || nearest<=8 ||
+    return !isfinite(nearest) || nearest<=1.5f ||
         (nearest<=60 && (observes_medic || observes_body || observes_route));
 }
 /* Drawing and charging take 60 frames each. */

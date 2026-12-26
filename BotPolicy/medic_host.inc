@@ -26,8 +26,10 @@ static int bp_route_clear(int i, const float *me, const Downed *e) {
         if(!isfinite(d0+d1+d2))return 0;
         float closest=fminf(d0,fminf(d1,d2));
         if(closest>60)continue;
-        if(closest<=8 || bp_medic_danger(closest,can_see(eye,pts[0],d0),can_see(eye,pts[1],d1),
-                 d0>3 && can_see(eye,pts[2],d2)))return 0;
+        /* A close enemy on the other side of a solid wall cannot cover
+           this route. Check the entire lane even on the last approach. */
+        if(closest<=1.5f || bp_medic_danger(closest,can_see(eye,pts[0],d0),
+             can_see(eye,pts[1],d1),can_see(eye,pts[2],d2)))return 0;
     }
     return 1;
 }

@@ -296,7 +296,8 @@ static void motion_checks(void){
     CHECK(!bp_rescue_stalled(&progress,9.7f,248) && bp_rescue_stalled(&progress,9.7f,251));
     CHECK(!bp_rescue_stalled(&progress,9,252) && !bp_rescue_stalled(&progress,9,402));
     CHECK(bp_rescue_stalled(&progress,9,403) && bp_rescue_stalled(&progress,NAN,404));
-    CHECK(bp_medic_danger(7,0,0,0) && bp_medic_danger(35,0,1,0));
+    CHECK(!bp_medic_danger(7,0,0,0) && bp_medic_danger(35,0,1,0));
+    CHECK(bp_medic_danger(1,0,0,0) && bp_medic_danger(7,1,0,0));
     CHECK(bp_medic_danger(50,0,0,1) && !bp_medic_danger(50,0,0,0));
     CHECK(!bp_lookup("U_Unknown") && !bp_lookup("U_P90_Silencer"));
     CHECK(bp_lookup("XP3/Gameplay/Weapons/SAIGA20K/U_SAIGA_20K")==bp_lookup("saiga20k"));
