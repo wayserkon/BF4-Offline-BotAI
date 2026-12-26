@@ -471,6 +471,8 @@ static unsigned g_fightStart[MAX_BOTS];
     before(4337,"        if(g_placeAt[i]||g_reviving[i]||bp_since_hit(i)<105 || bp_group_throw(i,so,me))continue;")
     for n in range(4355,4362):lines[n-1]=""
     before(4362,"            if(!launcher && sp<=3 && bp_start_throw(i,me,vp,0))break;")
+    before(4817,'#include "player_squads.inc"')
+    before(4826,'        if(bp_player_squads(team,pl,n,human,&moves))continue;')
     lines[4881-1] = """
     int attackers=bp_attack_count(ns,na);
     int centre=-1;
@@ -713,7 +715,8 @@ def main():
     shutil.copyfile(ROOT/"recall_weights.h",args.output/"recall_weights.h")
     for file in ("arena.h","arena_routes.h","arena_host.inc","arena_roles.inc","spatial.inc","bearing.h","mobility.inc","field.h","timing_weights.h","intel.inc","ordnance.inc","teamplay.inc","relief.inc","recovery.inc","stock.inc",
                  "pace.h","pace_weights.h","sequence.inc","route_model.h",
-                 "coop.h","coop_weights.h","coop.inc","horizon.inc","priority.inc","composition.h","roster.inc"):
+                 "coop.h","coop_weights.h","coop.inc","horizon.inc","priority.inc","composition.h","roster.inc",
+                 "player_squads.inc"):
         shutil.copyfile(ROOT/file,args.output/file)
     (args.output / "core.c").write_bytes(result.encode("utf-8"))
     # Include only the pure combat loop and our state in the mock test.
