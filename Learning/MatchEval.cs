@@ -42,9 +42,10 @@ internal static class MatchEval {
         bool compare=args.Length==7 && (args[5]=="on" || args[5]=="off") &&
             int.TryParse(args[6],out limit) && limit>=1 && limit<=16;
         if(!(args.Length==4 || (args.Length==5 && report) || (compare && (report || args[4]=="no-report"))) ||
-           !int.TryParse(args[1],out count) || count<2 || count>LocalMatch.Slots || count%2!=0 ||
+           !int.TryParse(args[1],out count) || count<2 || count>LocalMatch.Slots || (count%2!=0 && args[0]!="profile") ||
            !int.TryParse(args[2],out seconds) || seconds<15 || seconds>3600 ||
-           !new[]{"stock","rules","policy","gpu","balanced"}.Contains(args[0]))return 2;
+           !new[]{"stock","rules","policy","gpu","balanced","profile"}.Contains(args[0]))return 2;
+        bool profile=args[0]=="profile";
         if(LocalMatch.Playing() || LocalMatch.Running("BF4OfflinePad") || LocalMatch.Running("bf4_Server_Final"))return 3;
         var map=BattleMap.FromKey(args[3]+" ConquestLarge0");
         if(map==null)return 2;
@@ -54,7 +55,7 @@ internal static class MatchEval {
         try{
             using(var room=new LocalMatch{Trial=true,TrialMedicLimit=limit,NativeMedics=compare && args[5]=="on"}){
                 room.Start(count,map,true,false,tactical,
-                           args[0]=="rules"?0:args[0]=="gpu"?3:1,args[0]=="balanced");
+                           args[0]=="rules"?0:args[0]=="gpu" || profile?3:1,args[0]=="balanced" || profile);
                 var timer=new Stopwatch();int next=0,probe=0;
                 string scores=Environment.GetEnvironmentVariable("BF4_TRIAL_SCORES");
                 Console.WriteLine("mode,map,sec,n1,n2,k1,k2,d1,d2,kills_per_min,parity");
@@ -65,7 +66,18 @@ internal static class MatchEval {
                        File.Exists(Environment.GetEnvironmentVariable("BF4_TRIAL_STOP")))return 3;
                     room.Poll();
                     if(!room.Ready)continue;
-                    if(!timer.IsRunning)timer.Start();
+                    if(!timer.IsRunning){
+                        if(profile){
+                            // The mod reads this once on the server thread. Never overwrite another command.
+                            string cmd=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"OfflineAI\Server\BotMod_25205.cmd");
+                            string tmp=cmd+"."+Guid.NewGuid().ToString("N");
+                            try{
+                                File.WriteAllText(tmp,"perf 1\r\n",System.Text.Encoding.ASCII);
+                                File.Move(tmp,cmd);
+                            }finally{File.Delete(tmp);}
+                        }
+                        timer.Start();
+                    }
                     int t=(int)timer.Elapsed.TotalSeconds;
                     if(t<next && t<seconds && (string.IsNullOrEmpty(scores)||t<probe))continue;
                     string[] r=room.TrialRoster();
@@ -109,7 +121,7 @@ internal static class MatchEval {
                                 Thread.Sleep(250);
                             }
                         }
-                        return n[1]==count/2 && n[2]==count/2?0:4;
+                        return n[1]+n[2]==count && Math.Abs(n[1]-n[2])<=1?0:4;
                     }
                 }
             }

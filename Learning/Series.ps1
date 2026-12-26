@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$Folder,
     [Parameter(Mandatory)][string[]]$Maps,
     [ValidateRange(30,3600)][int]$Seconds=300,
-    [ValidateSet('rules','policy','balanced','gpu')][string]$Mode='policy',
+    [ValidateSet('rules','policy','balanced','gpu','profile')][string]$Mode='policy',
     [ValidateRange(2,64)][int]$Bots=64,
     [string]$Candidate,
     [string]$Reports,
@@ -18,7 +18,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if([string]::IsNullOrWhiteSpace($Game)){throw 'Pass -Game or set BF4_GAME to the BF4 directory.'}
-if ($Bots%2 -or (Test-Path -LiteralPath $Folder)) { throw 'Use even teams and a fresh results folder.' }
+if (($Bots%2 -and $Mode -ne 'profile') -or (Test-Path -LiteralPath $Folder)) { throw 'Use even teams outside profile mode and a fresh results folder.' }
 $Game=(Resolve-Path -LiteralPath $Game).Path
 $root=Split-Path $PSScriptRoot -Parent
 $driver=Join-Path $Game 'BF4TacticsEval.exe'

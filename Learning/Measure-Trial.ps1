@@ -19,6 +19,10 @@ $fields=[ordered]@{map=$map;mode=$Mode;bots=([int]$result.n1+[int]$result.n2);of
 foreach($p in $report.PSObject.Properties){$fields[$p.Name]=$p.Value}
 $fields.bad=($frames|Measure-Object bad -Sum).Sum
 $fields.worst_ms=[math]::Round(1000*($frames|Measure-Object worst -Maximum).Maximum,2)
+if($Mode -eq 'profile'){
+    python "$PSScriptRoot\profile_ticks.py" $log $offset $fields.end "$base-ticks.csv"
+    if($LASTEXITCODE){throw 'Could not read performance counters'}
+}
 [pscustomobject]$fields|Export-Csv -LiteralPath "$Folder\summary.csv" -NoTypeInformation -Append
 python "$PSScriptRoot\field.py" $log $Folder --cache | Out-Null
 if($LASTEXITCODE){throw 'Could not summarize contacts'}

@@ -76,6 +76,9 @@ with tempfile.TemporaryDirectory(prefix="BotPolicy-") as tmp:
         layer = root / "layer.exe"
         sp.run(cc + ["-I",stage,here/"layer_tests.c",stage/"nav.c","-o",layer],check=True)
         sp.run([layer],check=True)
+        shore = root / "shore.exe"
+        sp.run(cc + ["-I",stage,here/"shore_tests.c","-o",shore],check=True)
+        sp.run([shore],check=True)
         sp.run(cc + ["-shared", stage/"core.c", stage/"chat.c", stage/"nav.c", "-lws2_32",
                       "-o", stage/"BotModCore.test.dll"], check=True)
         print("Integration linked successfully. Test DLL not loaded.")

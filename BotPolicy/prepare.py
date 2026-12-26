@@ -18,6 +18,13 @@ def render(source):
     def before(n, code):
         lines[n-1] = code.strip("\n") + "\n" + lines[n-1]
 
+    # The voice-event branch only dumps raw receiver addresses. The order
+    # queue and the voice playback path are separate and remain active.
+    lines[386-1:390]=[""]*5
+    # The passive passenger watchdog has a three-second timeout. Stagger
+    # checks, leaving interact, explicit dismount and boarding at full rate.
+    before(2534,"        if((H->frame+i)%6)continue;")
+
     lines[681-1:689]=['#include "bearing.h"\nstatic BPTurn bp_nav_turn[MAX_BOTS],bp_sight_turn[MAX_BOTS];\n']+[""]*8
     lines[834-1:836]=[""]*3
     lines[843-1:847]=["    float err=bp_arc(bp_nav_turn+i,so,H->frame,want,yaw,1);\n"]+[""]*4
@@ -771,8 +778,23 @@ def main():
             raise SystemExit("Unsupported chat.c bridge")
         src=src.replace(old,new)
     bridge.write_bytes(src.encode("utf-8"))
-    with (args.output/"nav.c").open("ab") as nav:
-        nav.write(b"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n")
+    nav_path=args.output/"nav.c"
+    nav=nav_path.read_text(encoding="utf8")
+    build=nav.index("unsigned char *nav_boat_mask(")
+    finish=nav.index("    return m;",build)
+    query=nav.index("int nav_landings(",finish)
+    scan="    for (int node = 0; node < n; node++) {"
+    start=nav.index(scan,query)
+    if not nav[start+len(scan):].lstrip().startswith("if (mask[node] != 3)"):
+        raise SystemExit("Unsupported nav.c beach scan")
+    nav=(nav[:build]+'#include "shore.h"\n'+nav[build:finish]+
+         "    bp_shore_build(g,m,n);\n"+nav[finish:start]+
+         """    int indexed=bp_shore_ready(g,mask,n);
+    int end=indexed?bp_shore.count:n;
+    for(int idx=0;idx<end;idx++){
+        int node=indexed?bp_shore.nodes[idx]:idx;"""+nav[start+len(scan):])
+    nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
+    shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):
         shutil.copyfile(ROOT/file,args.output/file)
     shutil.copyfile(ROOT/"layer.h",args.output/"layer.h")
