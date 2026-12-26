@@ -1,0 +1,45 @@
+/* Actual grenade slot of the spawned bot, as reported by the engine.
+   No kit changes. A throw command is not confirmation of detonation. */
+static int bf_grenade[MAX_BOTS];
+static const char *bf_item_name[]={"unknown","frag","M18","M34","flash","flare"};
+typedef struct {float p[3];unsigned start,end;int team,kind;} BFArea;
+static BFArea bf_zones[16];
+static unsigned bf_ring;
+static void bf_inventory(int i,char *pl){
+    char *kit=pl+rd32(EXE(0x02610c60)),name[96]={0};
+    char *item=(char *)rd64(kit+0x20+6*0xc0);
+    int kind=BF_UNKNOWN;
+    if(item && safe_read((void*)rd64(item+0x10),name,95))kind=bf_item(name);
+    bf_grenade[i]=kind;
+    bot_log("field: kit b=%d grenade=%s style=%d",i,bf_item_name[kind],bf_style(i,player_team(pl)));
+}
+static int bf_smoked(const float *a,const float *b){
+    if(!bf_ring || bp_metres(a,b)<3.f)return 0;
+    for(int k=0;k<16;k++){
+        BFArea *z=bf_zones+k;
+        if(z->kind==BF_SMOKE && H->frame>=z->start && H->frame<z->end && bf_cloud(a,b,z->p,5.7f))return 1;
+    }
+    return 0;
+}
+static void bf_area(int i,const float *p){
+    int kind=bf_grenade[i];
+    bf_record_use(i,kind,p);
+    bot_log("field: release b=%d grenade=%s command=1",i,bf_item_name[kind]);
+}
+static void bf_confirm_area(int i,int kind,const float *p,unsigned at){
+    int team=player_team(H->bots[i]);
+    if(kind!=BF_SMOKE && kind!=BF_FIRE && kind!=BF_FLASH)return;
+    BFArea *z=bf_zones+(bf_ring++%16);
+    z->kind=kind;z->team=team;z->start=at+(kind==BF_SMOKE?118:87);
+    z->end=z->start+(kind==BF_SMOKE?540:kind==BF_FIRE?300:64);
+    memcpy(z->p,p,12);
+}
+static int bf_near_cloud(int team,const float *p){
+    for(int k=0;k<16;k++){
+        BFArea *z=bf_zones+k;
+        if(z->kind==BF_SMOKE && team==z->team && H->frame<z->end && bp_metres(z->p,p)<12)return 1;
+    }
+    return 0;
+}
+static int bf_throw_plan(int i,const float *p);
+static void bf_sound(int i,char *so,const float *p,float bearing,float range);

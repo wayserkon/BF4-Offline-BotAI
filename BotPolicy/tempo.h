@@ -1,0 +1,55 @@
+#ifndef BP_TEMPO_H
+#define BP_TEMPO_H
+#include <stdint.h>
+#include <math.h>
+
+/* Only the engine can grant deployment. A failed request must not hold up
+   other eligible soldiers, and an old slot must not block its replacement. */
+typedef struct {
+    uintptr_t player;
+    unsigned failed_at;
+    int failures,deployed;
+    unsigned deferred;
+} BPRetry;
+static inline int bp_eligible(BPRetry *r,uintptr_t player,unsigned frame,float timer){
+    if(player!=r->player)*r=(BPRetry){.player=player};
+    if(!player || !isfinite(timer) || timer>0)return 0;
+    unsigned wait=r->failures<=1?30u:r->failures==2?60u:120u;
+    return !r->failures || frame-r->failed_at>=wait;
+}
+static inline void bp_result(BPRetry *r,unsigned frame,int ok){
+    r->failed_at=frame;
+    if(ok)r->deployed=1;
+    r->failures=ok?0:r->failures<3?r->failures+1:3;
+}
+/* Space out the first wave at HQ. Never delay a respawn or an available
+   squad deployment, and never restart the two-second bound on a new wave. */
+static inline int bp_stagger(BPRetry *r,unsigned frame,unsigned last_hq,int mate){
+    if(r->deployed || mate>=0 || !last_hq || frame-last_hq>=135)return 0;
+    if(!r->deferred)r->deferred=frame;
+    return frame-r->deferred<120;
+}
+static inline int bp_queue_slot(unsigned cursor,int offset,int count){
+    return count>0?(int)((cursor+(unsigned)offset)%(unsigned)count):-1;
+}
+static inline int bp_drive_limit(float length){
+    return length<90?6200:length<240?9200:12500;
+}
+static inline int bp_drive_replan(unsigned elapsed,int nodes,float shift,float end_dist){
+    if(!nodes)return elapsed>180 || (shift>5 && elapsed>=30);
+    return elapsed>600 || (elapsed>=30 && (shift>5 || end_dist<14));
+}
+/* One squad captures the nearest objective. The remaining front squads
+   concentrate on the central objective and the next lane, without
+   sending a lone squad on a long trip to the farthest neutral flag. */
+static inline int bp_lane(int order,int available,int owned,int centre){
+    if(available<=0)return -1;
+    if(!order || available==1)return 0;
+    if(owned==0 && centre>0 && centre<available){
+        if(order<=2)return centre;
+        return order%2==1?(centre==1 && available>=3?2:1):0;
+    }
+    if(available>=3 && order==3)return 2;
+    return order%2;
+}
+#endif

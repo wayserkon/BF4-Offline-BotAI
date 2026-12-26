@@ -1,0 +1,163 @@
+﻿using System;
+using System.IO;
+using System.Windows.Forms;
+using System.Drawing;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+internal static class FeatureTests {
+    static int checks;
+    static void Verify(bool result,string label) {
+        if(!result)throw new Exception(label);
+        checks++;
+    }
+    [STAThread] static void Main(string[] args) {
+        Verify(LocalMatch.EffectiveBots(127,false)==63 && LocalMatch.EffectiveBots(64,false)==63 &&
+            LocalMatch.EffectiveBots(64,true)==64 && LocalMatch.EffectiveBots(0,false)==0,"seat reservation");
+        string[] info={"OK","Offline","59","64","ConquestLarge0","XP0_Metro","0","1","2","1234","1510","0","IN_GAME"};
+        int a,b;
+        Verify(Advisor.ReadScore(info,out a,out b) && a==1234 && b==1510,"ticket order");
+        info[9]="1596.25732";Verify(Advisor.ReadScore(info,out a,out b) && a==1597,"fractional bleed");
+        info[9]="NaN";Verify(!Advisor.ReadScore(info,out a,out b),"malformed score");
+        Verify(!Advisor.ReadScore(null,out a,out b) && !Advisor.ReadScore(new[]{"OK"},out a,out b),"missing score");
+        info[9]="-1";Verify(!Advisor.ReadScore(info,out a,out b),"negative score");
+        info[9]="1234"; info[8]="3";Verify(!Advisor.ReadScore(info,out a,out b),"not two teams");
+        info[8]="2";info[4]=BattleMap.Air;Verify(!Advisor.ReadScore(info,out a,out b),"wrong mode");
+        info[4]=BattleMap.Conquest;info[12]="PRE_ROUND";
+        Verify(!Advisor.ReadScore(info,out a,out b),"loading");
+        info[12]="IN_GAME";
+        int pid=System.Diagnostics.Process.GetCurrentProcess().Id;
+        using(var advisor=new Advisor(pid,1,true))
+        using(var shared=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(@"Local\BF4Coach1_"+pid))
+        using(var box=shared.CreateViewAccessor()){
+            advisor.Observe(info);
+            Verify(box.ReadInt32(8)==1 && box.ReadInt32(12)==1234 && box.ReadInt32(16)==1510,"score publisher");
+            info[5]="MP_Abandoned";advisor.Observe(info);
+            Verify(box.ReadInt32(8)==2,"new round");
+            var x=new float[512];var y=new float[256];var actual=new float[256];
+            for(int i=0;i<x.Length;i++)x[i]=(i%17)/16f;
+            for(int i=7;i<x.Length;i+=16)x[i]=-1-x[i];
+            var probes=new[]{
+                new[]{.6f,1f,.9f,1f,1f,0f,1f,-1.8f},
+                new[]{.5f,1f,0f,1f,1f,0f,1f,-1.8f},
+                new[]{.6f,.4f,0f,0f,.5f,.2f,1f,-1.5f}
+            };
+            for(int i=0;i<probes.Length;i++)Array.Copy(probes[i],0,x,i*8,8);
+            Policy.Run(x,y);
+            Verify(y[3]>y[0] && y[3]>y[1] && y[3]>y[2],"crowded flag, split");
+            Verify(y[6]>y[4] && y[6]>y[5] && y[6]>y[7],"free lane, press");
+            Verify(y[8]>y[9] && y[8]>y[10] && y[8]>y[11],"wounded, anchor");
+            box.WriteArray(64,x,0,x.Length);box.Write(24,4);
+            for(int i=0;i<100 && box.ReadInt32(28)!=4;i++)System.Threading.Thread.Sleep(10);
+            Verify(box.ReadInt32(28)==4,"inference response");
+            box.ReadArray(2112,actual,0,actual.Length);
+            for(int i=0;i<y.Length;i++)Verify(y[i]==actual[i],"CPU result");
+            advisor.Observe(null);Verify(box.ReadInt32(8)==0,"invalidate round");
+        }
+        using(var advisor=new Advisor(pid,0,false))
+        using(var shared=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(@"Local\BF4Coach1_"+pid))
+        using(var box=shared.CreateViewAccessor()){
+            advisor.Observe(info);
+            Verify(box.ReadInt32(12)==0 && box.ReadInt32(16)==0 && box.ReadInt32(20)==0,"all disabled");
+        }
+        Verify(AutoSprint.WantsSprint(0,26214,0,0,80,false),"80% on");
+        Verify(!AutoSprint.WantsSprint(0,26213,0,0,80,false),"below 80%");
+        Verify(AutoSprint.WantsSprint(0,24900,0,0,80,true),"hysteresis");
+        Verify(!AutoSprint.WantsSprint(0,24575,0,0,80,true),"release");
+        Verify(!AutoSprint.WantsSprint(0,-32768,0,0,80,false),"reverse");
+        Verify(!AutoSprint.WantsSprint(32767,0,0,0,80,false),"strafe");
+        Verify(AutoSprint.WantsSprint(-22000,22000,0,0,80,false),"diagonal");
+        Verify(!AutoSprint.WantsSprint(0,32767,255,0,80,true),"aim");
+        Verify(!AutoSprint.WantsSprint(0,32767,0,255,80,true),"fire");
+        Verify(AutoSprint.WantsSprint(0,32767,0,0,100,false),"100%");
+        Verify(!AutoSprint.WantsSprint(0,0,0,0,50,true),"neutral");
+        string[] old={"Player","47","XP0_Metro ConquestLarge0"};
+        Verify(AutoSprint.GuardEnabled(old) && AutoSprint.GuardEnabled(new[]{"Player","63","map","0"})
+            && !AutoSprint.GuardEnabled(new[]{"Player","63","map","1","ime=0"}),"IME independent of pad");
+        Verify(AutoSprint.ChineseLayout(new IntPtr(0x08040804)) &&
+               AutoSprint.ChineseLayout(new IntPtr(0x0404)) &&
+               !AutoSprint.ChineseLayout(new IntPtr(0x04090409)),"Chinese IME only");
+        Verify(!AutoSprint.CloseGameIme(IntPtr.Zero,pid),"no IME target");
+        Verify(AutoSprint.Enabled(old) && AutoSprint.ReadThreshold(old)==80,"default");
+        string[] saved={"Player","47","XP0_Metro ConquestLarge0","0","89","1"};
+        Verify(!AutoSprint.Enabled(saved) && AutoSprint.ReadThreshold(saved)==89,"preferences");
+        Verify(Marshal.SizeOf(typeof(AutoSprint).GetNestedType("Input",BindingFlags.NonPublic))==40,"Win64 input");
+        Verify(Marshal.SizeOf(typeof(AutoSprint).GetNestedType("State",BindingFlags.NonPublic))==16,"XInput state");
+        string root=AppDomain.CurrentDomain.BaseDirectory;
+        string server=Path.Combine(root,"Server");
+        string original=File.ReadAllText(Path.Combine(server,@"Instance\Admin\Startup.txt"));
+        foreach(bool on in new[]{false,true}) {
+            BattleMap.All[0].Prepare(server,args[0],"test-only",on);
+            string cfg=File.ReadAllText(Path.Combine(args[0],@"Admin\Startup.txt"));
+            Verify(cfg.Contains(on?"vars.serverType UNRANKED":"vars.serverType RANKED"),"server type");
+            Verify(cfg.Contains(on?"vars.unlockMode all":"vars.unlockMode stats"),"unlock mode");
+            Verify(cfg.IndexOf("vars.unlockMode")==cfg.LastIndexOf("vars.unlockMode"),"no duplicate");
+            foreach(string key in new[]{"vars.playerRespawnTime","vars.playerManDownTime","vars.vehicleSpawnDelay","vars.killCam"}) {
+                string expected=Array.Find(original.Split('\n'),line=>line.StartsWith(key+" "));
+                Verify(expected!=null && cfg.Contains(expected) && cfg.IndexOf(key)==cfg.LastIndexOf(key),"preserve "+key);
+            }
+        }
+        Verify(File.ReadAllText(Path.Combine(server,@"Instance\Admin\Startup.txt"))==original,"source unchanged");
+        Application.EnableVisualStyles();
+        using(var center=new ArenaPanel(delegate{return true;})){
+            center.StartPosition=FormStartPosition.Manual;center.Location=new Point(-10000,-10000);
+            center.ShowInTaskbar=false;center.Show();center.Refresh();
+            Verify(!AutoSprint.CloseGameIme(center.Handle,pid+1),"foreign window denied");
+            bool disabled=false;
+            foreach(Control c in center.Controls)if(c.Text=="继续训练 128 轮")disabled=!c.Enabled;
+            Verify(disabled,"arena blocked while playing");
+            foreach(Control c in center.Controls)if(c.Text=="查看选位统计"){
+                ((Button)c).PerformClick();Verify(c.Text=="返回训练概览","show spatial feedback");
+                ((Button)c).PerformClick();
+            }
+            foreach(Control c in center.Controls)if(c is ComboBox)((ComboBox)c).SelectedIndex=1;
+            foreach(Control c in center.Controls)if(c.Text=="查看任务统计"){
+                ((Button)c).PerformClick();Verify(c.Text=="返回训练概览","show role details");
+                using(var view=new Bitmap(center.Width,center.Height)){
+                    center.DrawToBitmap(view,new Rectangle(Point.Empty,view.Size));
+                    view.Save(args[1]+".roles.png",System.Drawing.Imaging.ImageFormat.Png);
+                }
+                ((Button)c).PerformClick();Verify(c.Text=="查看任务统计","restore overview");
+            }
+            foreach(Control c in center.Controls)if(c is ComboBox)((ComboBox)c).SelectedIndex=0;
+            using(var shot=new Bitmap(center.Width,center.Height)){
+                center.DrawToBitmap(shot,new Rectangle(Point.Empty,shot.Size));
+                shot.Save(args[1]+".arena.png",System.Drawing.Imaging.ImageFormat.Png);
+            }
+            center.Close();
+        }
+        using(var form=new Launcher())
+        using(var bmp=new Bitmap(form.Width,form.Height)){
+            form.StartPosition=FormStartPosition.Manual;
+            form.Location=new Point(-10000,-10000);
+            form.ShowInTaskbar=false;
+            form.Show();
+            form.Refresh();
+            bool found=false, ai=false, sound=false,balance=false,policy=false,limit=false;
+            foreach(Control field in form.Controls) {
+                var amount=field as NumericUpDown;
+                if(amount!=null && amount.Maximum==127){
+                    decimal priorCount=amount.Value;amount.Value=127;
+                    foreach(Control c in form.Controls)if(c.Text=="本服最多 63 人机")limit=true;
+                    amount.Value=priorCount;
+                }
+                Verify(!field.Text.Contains("复活"),"no respawn control");
+                if(field is CheckBox && field.Text=="屏幕中央圆点准星")found=true;
+                if(field is CheckBox && field.Text=="战术人机（实验）")ai=true;
+                var list=field as ComboBox;
+                if(field is CheckBox && field.Text=="动态平衡")balance=true;
+                if(list!=null && list.Items.Contains("仅规则") && list.Items.Contains("GPU (CUDA)")
+                    && list.Items.Contains("自动") && list.Items.Contains("CPU"))policy=true;
+                if(list!=null && list.Items.Count==4 && list.Items.Contains("轻度")
+                   && list.Items.Contains("关闭") && list.Items.Contains("较强"))sound=true;
+            }
+            Verify(!found && typeof(Launcher).Assembly.GetType("CenterDot")==null,"no dot UI or overlay");
+            Verify(limit && ai && sound,"target limit, tactics and detail controls");
+            Verify(balance && policy,"balance and policy controls");
+            form.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));
+            form.Close();
+            bmp.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);
+        }
+        Console.WriteLine("PASS  "+checks);
+    }
+}

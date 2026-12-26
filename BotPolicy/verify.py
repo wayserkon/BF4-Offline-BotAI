@@ -1,0 +1,57 @@
+"""Run only our standalone tests. Build the upstream integration without loading it."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+here = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--zig", type=Path, required=True)
+parser.add_argument("--src", type=Path, help="Battl4Bots src folder, for adapter tests")
+args = parser.parse_args()
+cc = [str(args.zig.resolve()), "cc", "-std=gnu11", "-O2"]
+
+with tempfile.TemporaryDirectory(prefix="BotPolicy-") as tmp:
+    root = Path(tmp)
+    check = root / "check.exe"
+    sp.run(cc + ["-Wall", "-Wextra", "-Werror", here/"check.c", "-o", check], check=True)
+    report = sp.check_output([check])
+    teams = root / "teams.exe"
+    sp.run(cc + [here/"team_tests.c", "-o", teams], check=True)
+    sp.run([teams], check=True)
+    angles = root / "angles.exe"
+    sp.run(cc + ["-Wall", "-Wextra", "-Werror", here/"bearing_tests.c", "-o", angles], check=True)
+    sp.run([angles], check=True)
+    deploy = root / "deploy.exe"
+    sp.run(cc + ["-Wall", "-Wextra", "-Werror", here/"deploy_tests.c", "-o", deploy], check=True)
+    sp.run([deploy], check=True)
+    field = root / "field.exe"
+    sp.run(cc + ["-Wall", "-Wextra", "-Werror", here/"field_tests.c", "-o", field], check=True)
+    sp.run([field],check=True)
+    sim = root / "field_sim.exe"
+    sp.run(cc + [here/"field_sim.c", "-o", sim], check=True)
+    sp.run([sim],check=True)
+    relief = root / "relief.exe"
+    sp.run(cc + [here/"relief_tests.c", "-o", relief], check=True)
+    sp.run([relief],check=True)
+    (here/"sample.csv").write_bytes(report)
+    data = {}
+    for row in csv.reader(report.decode("ascii").splitlines()[1:]):
+        data.setdefault(row[0], {})[row[1]] = list(map(int,row[2:]))
+    page = (here/"preview.template").read_text(encoding="utf-8")
+    (here/"交战模拟.html").write_text(page.replace("__DATA__",json.dumps(data)),encoding="utf-8")
+    if args.src:
+        stage = root / "stage"
+        sp.run([sys.executable, here/"prepare.py", args.src, stage], check=True)
+        mock = root / "mock.exe"
+        sp.run(cc + ["-I", stage, here/"scenarios.c", "-o", mock], check=True)
+        sp.run([mock], check=True)
+        layer = root / "layer.exe"
+        sp.run(cc + ["-I",stage,here/"layer_tests.c",stage/"nav.c","-o",layer],check=True)
+        sp.run([layer],check=True)
+        sp.run(cc + ["-shared", stage/"core.c", stage/"chat.c", stage/"nav.c", "-lws2_32",
+                      "-o", stage/"BotModCore.test.dll"], check=True)
+        print("Integration linked successfully. Test DLL not loaded.")

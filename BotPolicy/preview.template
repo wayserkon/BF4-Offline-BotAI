@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>步兵交战距离模拟</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d161e;color:#eef5fa;font:15px/1.6 "Microsoft YaHei UI",sans-serif}
+main{width:min(920px,92%);margin:5vh auto}h1{margin:6px 0;font-size:clamp(24px,5vw,36px);letter-spacing:1px}
+p{color:#afc0cc;margin:4px 0 20px}header{letter-spacing:2px;font:bold 13px Arial;color:#ffad63}
+section{border:1px solid #344658;background:#16232f;padding:clamp(15px,3vw,28px);border-radius:14px;margin:14px 0}
+.flex{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+output{font:bold 32px Consolas,monospace;color:#ffad63}input{accent-color:#ffa65d;cursor:pointer}
+input[type=range]{width:100%;margin:22px 0 2px;display:block}.marks{display:flex;justify-content:space-between;color:#9db0bd;font:13px Consolas}
+select{background:#0d161e;color:#edf4fa;border:1px solid #425668;padding:9px 12px;border-radius:6px;font:inherit}
+.tabs{display:flex;gap:4px;background:#0d161e;padding:4px;border-radius:9px}
+button{font:inherit;color:#c7d7e3;background:none;cursor:pointer;border:none;border-radius:6px;padding:6px 13px}
+button[aria-pressed=true]{color:#101c24;background:#ffad63;font-weight:700}
+label{cursor:pointer}#conditions{margin-top:22px;border-top:1px solid #344658;padding-top:17px}
+.row{display:grid;grid-template-columns:100px 1fr 85px 110px;gap:15px;align-items:center;padding:14px 0}
+.row+.row{border-top:1px solid #2b3e4d}.row>*:nth-last-child(-n+2){text-align:right}
+.head{color:#a6bbcb;font-size:13px;padding:0 0 10px}.row strong,.row span{font-variant-numeric:tabular-nums}
+.track{background:#304251;border-radius:3px;height:12px;overflow:hidden}.bar{height:100%;background:#72d8cc}
+#summary{color:#d5e4ee;margin:15px 0 0;border-left:3px solid #ffad63;padding-left:12px}
+footer{color:#9fb5c4;font-size:13px;margin:16px 4px 30px}
+@media(max-width:600px){.row{grid-template-columns:60px 1fr 58px 72px;gap:6px;font-size:13px}.head{font-size:11px}main{margin:24px auto}.tabs button{font-size:13px;padding:6px 10px}}
+</style>
+<main>
+<header>BF4 &nbsp; / &nbsp; BOT AI &nbsp; · &nbsp; 离线实验</header>
+<h1>人机会在多远开火？</h1>
+<p>拖动距离，比较不同兵种主动开火和受到攻击后的反应。此页只展示模拟数据，未连接游戏。</p>
+<section>
+<div class="flex"><label for="metres">目标距离</label><output for="metres" id="distance"></output></div>
+<input type="range" id="metres" min="5" max="225" step="5" value="80">
+<div class="marks"><span>5 m</span><span>60</span><span>115</span><span>170</span><span>225 m</span></div>
+<div class="flex" id="conditions">
+<select id="gun" aria-label="枪械"><option value="">兵种基准</option></select>
+<div class="tabs"><button id="normal" aria-pressed="true">主动交战</button><button id="back" aria-pressed="false">还击攻击者</button></div>
+<label><input type="checkbox" id="wall"> 有掩体完全遮挡</label>
+</div></section>
+<section aria-live="polite">
+<div class="row head"><div>配置</div><div>开火样本</div><div>占比</div><div>平均首枪</div></div>
+<div id="rows"></div><p id="summary"></p>
+</section>
+<footer>每组模拟 4,096 对人机与目标。目标在正前方，已瞄准且持续可见。首枪时间按 10 毫秒取整，仅统计会开火的样本。选枪后第一行是该枪规则，后五行是未识别枪型时的基准。实战还受移动、跟枪和压枪影响。开火比例不代表命中率。</footer>
+</main>
+<script>
+const data=__DATA__;
+const names={Rifle:'突击步枪',Carbine:'卡宾枪',Support:'支援兵',Recon:'侦察兵',Pistol:'手枪'};
+const $=id=>document.getElementById(id);
+for(const k of Object.keys(data).filter(k=>!(k in names)).sort())$('gun').add(new Option(k,k));
+$('gun').value='M416';
+let reply=false;
+function show(){
+ const m=$('metres').value, blocked=$('wall').checked;
+ $('distance').textContent=m+' m';
+ $('normal').setAttribute('aria-pressed',String(!reply));
+ $('back').setAttribute('aria-pressed',String(reply));
+ let lines=[],active=[];
+ const gun=$('gun').value;
+ for(const [id,name] of Object.entries(gun?{[gun]:gun,...names}:names)){
+   const [initial,returned,n,t1,t2]=data[id][m];
+   const count=blocked?0:reply?returned:initial;
+   const pct=100*count/n;
+   if(count)active.push(name);
+   lines.push('<div class="row"><div>'+name+'</div><div class="track"><div class="bar" style="width:'+pct+'%"></div></div><strong>'+Number(pct.toFixed(1))+'%</strong><span>'+(count?(reply?t2:t1)+' ms':'—')+'</span></div>');
+ }
+ $('rows').innerHTML=lines.join('');
+ $('summary').textContent=blocked?'视线被完全挡住。所有兵种停止开火，重新看见目标后再计时。':active.length?
+    m+' 米处，'+active.join('、')+'有机会'+(reply?'还击。':'主动开火。'):'这个距离下，所有配置均停止射击。';
+}
+$('gun').onchange=$('metres').oninput=$('wall').onchange=show;
+$('normal').onclick=()=>{reply=false;show()};
+$('back').onclick=()=>{reply=true;show()};
+show();
+</script></html>

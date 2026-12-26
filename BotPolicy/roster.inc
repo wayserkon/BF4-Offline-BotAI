@@ -1,0 +1,44 @@
+#include "composition.h"
+static BFNeeds bf_demand_by_team[3];
+static int is_pilot_bot(int);
+static void bf_signal(int team,int role,int urgent){
+    if(team==1 || team==2)bf_demand(bf_demand_by_team+team,role,H->frame,urgent);
+}
+static unsigned bf_picked[MAX_BOTS],bf_changed[MAX_BOTS],bf_last_change[3];
+static char *bf_owner_role[MAX_BOTS];
+static int bf_confirmed[MAX_BOTS];
+static void bf_choose_role(int i,int team,int sq){
+    char *pl=H->bots[i];unsigned f=H->frame;
+    if(!bp_spawned[i] || roster_role(team)>=0 || BOT_CLASS(i)>3 || is_pilot_bot(i) ||
+       bf_owner_role[i]!=pl || bf_picked[i]==bp_spawned[i])return;
+    bf_picked[i]=bp_spawned[i];
+    if(f-bf_last_change[team]<240 || (bf_changed[i] && f-bf_changed[i]<1800))return;
+    int count[4]={0},ready[4]={0},squad[4]={0};
+    for(int j=0;j<H->botCount;j++){
+        char *other=H->bots[j];
+        if(!other || player_team(other)!=team || BOT_CLASS(j)>3 || is_pilot_bot(j))continue;
+        int c=BOT_CLASS(j);
+        count[c]++;
+        if(sq>0 && player_squad(other)==sq)squad[c]++;
+        if(bf_owner_role[j]==other && bf_confirmed[j] && player_soldier(other) &&
+           !player_vehicle(other))ready[c]++;
+    }
+    int old=BOT_CLASS(i);
+    BFNeeds *need=bf_demand_by_team+team;
+    int role=bf_role(old,count,ready,squad,need,f);
+    if(old==role)return;
+    bf_changed[i]=bf_last_change[team]=f;
+    BOT_CLASS(i)=(unsigned char)role;
+    g_kitOkFor[i]=NULL;bf_confirmed[i]=0;
+    bot_log("staff: change b=%d side=%d old=%d new=%d med=%d armor=%d ammo=%d defib=%d",i,team,old,role,
+        bf_count_need(need,0,f),bf_count_need(need,1,f),bf_count_need(need,2,f),ready[0]);
+}
+static void bf_check_role(int i,int team){
+    char *pl=H->bots[i];
+    if(bf_owner_role[i]!=pl){bf_changed[i]=bf_picked[i]=0;bf_owner_role[i]=pl;}
+    int k=BOT_CLASS(i);
+    if(k>3)return;
+    bf_confirmed[i]=k==0?class_gear_ok(pl,0):k==1?gear_entry(pl,kClassGear[1][1])!=0:
+                    k==2?gear_entry(pl,kClassGear[2][0])!=0:class_gear_ok(pl,3);
+    bot_log("staff: kit b=%d side=%d role=%d pilot=%d verified=%d",i,team,k,is_pilot_bot(i),bf_confirmed[i]);
+}

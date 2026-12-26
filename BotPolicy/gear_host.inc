@@ -1,0 +1,130 @@
+/* Shared by launchers and throws. Check living teammates at release. */
+static int bp_clear_allies(int i,const float *me,const float *goal,int rocket){
+    char *all[128];int n=all_players(all,128),team=player_team(H->bots[i]);
+    if(n<=0||n>128||!isfinite(bp_metres(me,goal)))return 0;
+    for(int k=0;k<n;k++){
+        if(all[k]==H->bots[i] || player_team(all[k])!=team)continue;
+        char *so=player_soldier(all[k]); float p[3];
+        if(!so)continue;
+        if(!safe_read(so+OFF_SOLDIER_POS,p,12))return 0;
+        p[1]+=1;
+        if(bp_friendly_block(me,goal,p,rocket?5.5f:8.f,rocket))return 0;
+    }
+    return 1;
+}
+static int bf_throw_clear(int i,const float *a,const float *p){
+#ifdef BF_FIELD
+    if(bf_grenade[i]==BF_SMOKE || bf_grenade[i]==BF_FLARE){
+        float t[3]={p[0],p[1]+1.f,p[2]};
+        int team=player_team(H->bots[i]);
+        for(int k=0;k<bp_walk_count;k++){
+            BPWalker *w=bp_walk+k;
+            if(w->team==team && w->who!=H->bots[i] && bp_metres(a,w->pos)<4 &&
+                bf_lane(a,t,w->pos))return 0;
+        }
+        return 1;
+    }
+#endif
+    return bp_clear_allies(i,a,p,0);
+}
+static unsigned bp_throw_after[MAX_BOTS],bp_team_throw[3];
+static float bp_throw_pos[MAX_BOTS][3],bp_team_pos[3][3];
+static int bp_frag[MAX_BOTS];
+static BPToss bp_tosses[MAX_BOTS];
+static float bp_intended[MAX_BOTS][3];
+static void bp_cancel_throw(int i){
+    BotDrive *d=DRIVE(i);
+    g_nadeAt[i]=0;d->nact=d->manual=d->aimOn=0;g_aimPtOn[i]=0;
+    bp_throw_after[i]=H->frame+240;
+}
+static int bp_start_throw(int i,const float *me,const float *goal,int infantry){
+    BotDrive *d=DRIVE(i);unsigned f=H->frame;
+    int team=player_team(H->bots[i]);
+#ifdef BF_FIELD
+    int kind=bf_grenade[i],stock,reserve;
+    if(!kind || (!infantry && kind!=BF_FRAG) || (kind==BF_SMOKE && bf_near_cloud(team,goal)))return 0;
+    if(bf_stock(player_soldier(H->bots[i]),6,&stock,&reserve) && stock+reserve==0)return 0;
+#endif
+    float dist=bp_metres(me,goal);
+    if(team<1||team>2 || f<bp_throw_after[i] || bp_since_hit(i)<105 ||
+       d->manual || g_giveOn[i] || g_placeAt[i] || g_reviving[i] || g_gliding[i] ||
+       g_rocketVeh[i] || f<d->reloadUntil || f<d->jumpUntil || g_prone[i] ||
+       !bp_throw_ok(dist,goal[1]-me[1],g_nadeLife[i],1,1))return 0;
+    if(bp_team_throw[team] && f-bp_team_throw[team]<270 && bp_metres(goal,bp_team_pos[team])<13)return 0;
+    float from[3]={me[0],me[1]+1.5f,me[2]},to[3]={goal[0],goal[1]+1.f,goal[2]};
+    if(!can_see(from,to,bp_metres(from,to)) || !bf_throw_clear(i,from,goal))return 0;
+    float motion=0,swing=0,dx=goal[0]-me[0],dz=goal[2]-me[2],span=hypotf(dx,dz);
+    for(int k=0;k<bp_walk_count;k++)if(bp_walk[k].who==H->bots[i]){
+        motion=bp_walk[k].motion;swing=fmaxf(bp_walk[k].swing,bp_unit(fabsf(bp_angle(atan2f(dx,dz)-bp_walk[k].yaw))/1.3f));break;
+    }
+    BPView v={.personality=i+1,.target=(uintptr_t)H->bots[i]};
+    BPToss t=bp_toss(dist,motion,swing,bp_draw(&v,f+49),bp_draw(&v,f+97));
+    float offset[3]={goal[0]+(dz*t.side+dx*t.depth)/span,goal[1],goal[2]+(dz*t.depth-dx*t.side)/span};
+    float planned=bp_metres(me,offset);
+    if(planned<9 || planned>29 || !bf_throw_clear(i,from,offset))return 0;
+    bp_tosses[i]=t;memcpy(bp_intended[i],goal,12);
+    bp_team_throw[team]=f;memcpy(bp_team_pos[team],goal,12);
+    memcpy(bp_throw_pos[i],offset,12);bp_frag[i]=infantry;
+    g_nadeAt[i]=f;d->enemy=NULL;d->on=d->manual=d->aimOn=1;d->nact=d->mode=d->sprint=0;
+    d->fwd=d->strafe=0;d->aimAt[0]=0;
+    g_aimPtOn[i]=1;memcpy(g_aimPt[i],offset,12);g_aimPt[i][1]+=planned*.08f+t.depth*.22f;
+    return 1;
+}
+static void bp_finish_throw(int i,char *so,const float *me){
+    unsigned age=H->frame-g_nadeAt[i];BotDrive *d=DRIVE(i);
+    if(age<30)return;
+    if(age==30){
+        float *pt=bp_throw_pos[i],yaw,pitch,dx=pt[0]-me[0],dz=pt[2]-me[2];
+        float from[3]={me[0],me[1]+1.5f,me[2]},to[3]={pt[0],pt[1]+1.f,pt[2]};
+        float arc[3]={me[0]+dx*.20f,me[1]+1.9f,me[2]+dz*.20f};
+        if(!safe_read(so+OFF_SOLDIER_YAW,&yaw,4)||!safe_read(so+OFF_SOLDIER_PITCH,&pitch,4)||
+           fabsf(bp_angle(atan2f(dx,dz)-yaw))>.26f ||
+           fabsf(atan2f(g_aimPt[i][1]+.2f-me[1]-1.6f,hypotf(dx,dz))-pitch)>.23f ||
+           !bp_throw_ok(bp_metres(me,bp_intended[i]),me[1]-pt[1],g_nadeLife[i],can_see(from,to,bp_metres(from,to)),bp_since_hit(i)>90) ||
+           !bf_throw_clear(i,from,bp_intended[i]) || bp_metres(me,pt)<9 ||
+           !can_see(from,arc,bp_metres(from,arc)) || !bf_throw_clear(i,from,pt)){
+            bp_cancel_throw(i);return;
+        }
+        g_nadeLife[i]++;d->nact=1;d->act[0]=ACT_GRENADE;
+#ifdef BF_FIELD
+        bf_area(i,pt);
+#endif
+        BPToss t=bp_tosses[i];
+        bot_log("policy: throw bot=%d type=%s dist=%.1f error=%d side=%.2f depth=%.2f",i,bp_frag[i]?"infantry":"vehicle",hypotf(dx,dz),t.miss,t.side,t.depth);
+    }
+    if(age>=45)d->nact=0;
+    if(age>=85){bp_cancel_throw(i);bp_throw_after[i]=H->frame+540;}
+}
+static int bp_group_throw(int i,char *so,const float *me){
+    BotDrive *d=DRIVE(i);
+#ifdef BF_FIELD
+    if(!bf_grenade[i] || bf_grenade[i]==BF_SMOKE || bf_grenade[i]==BF_FLARE)return 0;
+#endif
+    if(!d->enemy || H->frame-d->seenAt>16 || g_nadeLife[i]>=2 || H->frame<bp_throw_after[i] ||
+        player_vehicle(d->enemy) || player_team(d->enemy)!=3-player_team(H->bots[i]))return 0;
+    char *body=player_soldier(d->enemy);float p[3],yaw;
+    if(!body || !safe_read(body+OFF_SOLDIER_POS,p,12)||!safe_read(so+OFF_SOLDIER_YAW,&yaw,4))return 0;
+    float distance=bp_metres(me,p);
+    if(distance<10||distance>26 || fabsf(bp_angle(atan2f(p[0]-me[0],p[2]-me[2])-yaw))>.40f)return 0;
+    float eye[3]={me[0],me[1]+1.6f,me[2]};
+#ifdef BF_FIELD
+    if(bf_smoked(eye,p))return 0;
+#endif
+    int grouped=0,holding=0;
+    for(int k=0;k<bp_walk_count;k++){
+        BPWalker *w=bp_walk+k;
+        if(w->team!=player_team(d->enemy))continue;
+        if(w->body==body){holding=w->speed<1.6f;continue;}
+        if(bp_metres(p,w->pos)>5.5f)continue;
+        float q[3]={w->pos[0],w->pos[1]+1.2f,w->pos[2]};
+        if(can_see(eye,q,bp_metres(eye,q)))grouped=1;
+    }
+    unsigned roll=(H->frame/30*37+i*17)%100;
+#ifdef BF_FIELD
+    if(bf_grenade[i]==BF_FIRE && holding && roll<54)return bp_start_throw(i,me,p,1);
+    if(bf_grenade[i]==BF_FLASH && distance<20 && roll<38)return bp_start_throw(i,me,p,1);
+#endif
+    if(!grouped && !(holding && bp_bots[i].target==(uintptr_t)body &&
+        GetTickCount()-bp_bots[i].first>1250))return 0;
+    return roll<(grouped?46:17) && bp_start_throw(i,me,p,1);
+}

@@ -1,0 +1,143 @@
+/* One pending delivery per resource for the single offline client. Team
+   broadcasts fan out into many identical engine orders; collapse them here. */
+typedef struct {
+    char *client,*life;
+    unsigned since,next,quiet;
+    int last,tries;
+    unsigned watch;
+    float before;
+    int retried;
+} BFTicket;
+static BFTicket bf_ticket[3];
+static int bf_priority_order(int k){
+    int type=g_ord[k].type;
+    if(!g_ord[k].from || (type!=ORD_NEED_AMMO && type!=ORD_NEED_MEDIC))return 0;
+    int id=bot_index(g_ord[k].from);
+#if BF_LEAGUE && BF_PROXY >= 0
+    if(id==BF_PROXY && GetEnvironmentVariableA("BF4_TRIAL_STOP",NULL,0))return 1;
+#endif
+    return id<0;
+}
+static int bf_member(char *who){
+    char *pl[128];int n=all_players(pl,128);
+    if(n<1 || n>128)return 0;
+    for(int j=0;j<n;j++)if(pl[j]==who)return 1;
+    return 0;
+}
+static float bf_ticket_level(BFTicket *t,int kind){
+    if(kind==2)return soldier_health(t->life);
+    int mag,left;
+    return bf_primary(t->client,&mag,&left)?mag+left:-1;
+}
+/* A cancellable AI-to-AI delivery must still be on the way, not already
+   dropping its bag or attending to a critical casualty. */
+static int bf_redirect(int j,int kind){
+    BFJob *a=bf_jobs+j;BotDrive *d=DRIVE(j);
+    if(!g_giveOn[j] || !g_give[j].walking || a->kind!=kind ||
+       !a->client || a->client==bf_ticket[kind].client || bot_index(a->client)<0 ||
+       !bf_member(a->client) || player_soldier(a->client)!=a->life || !a->life ||
+       d->manual || d->enemy || d->nact || g_placeAt[j] || g_inCover[j] || g_gliding[j] ||
+       g_boardUntil[j] || g_inject[j].n || player_vehicle(H->bots[j]) ||
+       H->frame<d->reloadUntil || H->frame<bf_drop[j] ||
+       (g_hitAt[j] && H->frame-g_hitAt[j]<=100))return 0;
+    if(kind==2 && soldier_health(a->life)<35)return 0;
+    float from[3],to[3];
+    char *giver=player_soldier(H->bots[j]);
+    return giver && giver==a->giver && safe_read(giver+OFF_SOLDIER_POS,from,12) &&
+           safe_read(a->life+OFF_SOLDIER_POS,to,12) && hypotf(to[0]-from[0],to[2]-from[2])>8;
+}
+static void bf_priority_done(int b){
+    BFJob *job=bf_jobs+b;
+    BFTicket *t=bf_ticket+job->kind;
+    if(t->client!=job->client || t->life!=job->life || !t->since)return;
+    bot_log("assist: drop kind=%d wait=%u tries=%d",job->kind,H->frame-t->since,t->tries);
+    t->since=0;t->quiet=H->frame+180;
+    t->before=bf_ticket_level(t,job->kind);t->watch=H->frame+(job->kind==1?240:390);
+}
+static void bf_priority(void){
+    unsigned f=H->frame;
+    for(int k=0;k<g_ordN;k++){
+        if(!bf_priority_order(k))continue;
+        int kind=g_ord[k].type==ORD_NEED_AMMO?1:2;
+        BFTicket *t=bf_ticket+kind;
+        char *who=g_ord[k].from;
+        if(!bf_member(who))continue;
+        char *life=player_soldier(who);
+        if(!life || player_vehicle(who))continue;
+        if(t->client==who && t->life==life && (t->since || f<t->quiet))continue;
+        int last=t->client==who && t->life==life && t->watch?t->last:-1;
+        *t=(BFTicket){.client=who,.life=life,.since=f,.next=f,.last=last};
+        bf_signal(player_team(who),kind==1?2:0,1);
+        bot_log("assist: request kind=%d proxy=%d",kind,bot_index(who)>=0);
+    }
+    for(int kind=1;kind<=2;kind++){
+        BFTicket *t=bf_ticket+kind;
+        if(t->watch && !(f%15)){
+            if(!bf_member(t->client) || player_soldier(t->client)!=t->life || player_vehicle(t->client))t->watch=0;
+            else {
+                float level=bf_ticket_level(t,kind);
+                if(t->before>=0 && level>t->before+.5f){
+                    bot_log("assist: gain kind=%d",kind);t->watch=0;
+                }else if(f>=t->watch){
+                    t->watch=0;
+                    if(kind==1 && !t->retried && t->before>=0 && level>=0 && t->tries<4){
+                        t->retried=1;t->since=t->next=f;
+                        bot_log("assist: retry ammo unconfirmed b=%d",t->last);
+                    }
+                }
+            }
+        }
+        if(!t->since || f<t->next)continue;
+        t->next=f+30;
+        char *who=t->client;
+        if(!bf_member(who) || player_soldier(who)!=t->life || player_vehicle(who)){
+            t->since=0;continue;
+        }
+        if(bf_claimed(who,kind))continue;
+        if(f-t->since>720 || t->tries>=4){
+            bot_log("assist: expired kind=%d tries=%d",kind,t->tries);
+            t->since=0;continue;
+        }
+        float p[3];
+        if(!safe_read(t->life+OFF_SOLDIER_POS,p,12))continue;
+        int team=player_team(who),squad=player_squad(who);
+        if(team!=1 && team!=2)continue;
+        int carrier=-1,action=0,slot=kind==1?2:0,nearby=0,free=0;float best=1e6f;
+        for(int j=0;j<H->botCount;j++){
+            char *pl=H->bots[j],*so=player_soldier(pl);float q[3];
+            if(!so || who==pl || player_team(pl)!=team ||
+               !safe_read(so+OFF_SOLDIER_POS,q,12) || fabsf(p[1]-q[1])>3)continue;
+            int a=gear_entry(pl,kClassGear[slot][0]);
+            if(a!=13 && a!=14)continue;
+            float r=hypotf(q[0]-p[0],q[2]-p[2]);
+            if(!(r<=60))continue;
+            nearby++;
+            if(!bf_giver(j) && !bf_redirect(j,kind))continue;
+            free++;
+            if(r<=4.5f && !bf_handoff(q,p))continue;
+            float cost=r+(t->last==j?70:0)+(squad>0 && player_squad(pl)==squad?0:3)+(g_giveOn[j]?8:0);
+            if(r<=16 && !bf_handoff(q,p))cost+=12;
+            if(cost<best){carrier=j;action=a;best=cost;}
+        }
+        if(carrier<0){
+            if((f-t->since)%180==0)
+                bot_log("assist: waiting kind=%d nearby=%d free=%d",kind,nearby,free);
+            continue;
+        }
+        int j=carrier;
+        char name[40];player_name(who,name,sizeof name);
+        if(!name[0] || strlen(name)>=sizeof g_give[j].who)continue;
+        if(g_giveOn[j]){
+            bf_end_give(j);
+            bot_log("assist: redirect kind=%d b=%d",kind,j);
+        }
+        bf_jobs[j]=(BFJob){who,t->life,player_soldier(H->bots[j]),kind,f,f,1e6f};
+        g_giveOn[j]=1;g_give[j].bot=j;g_give[j].act=action;
+        g_give[j].walking=1;g_give[j].at=f;
+        snprintf(g_give[j].who,sizeof g_give[j].who,"%s",name);
+        BotDrive *d=DRIVE(j);
+        d->on=1;d->mode=2;snprintf(d->follow,sizeof d->follow,"%s",name);
+        t->last=j;t->tries++;
+        bot_log("assist: assign kind=%d b=%d wait=%u attempt=%d",kind,j,f-t->since,t->tries);
+    }
+}

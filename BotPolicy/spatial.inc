@@ -1,0 +1,153 @@
+/* Experimental independent waypoint policy. No tactical classes or goal bonuses. */
+#include "spatial_weights.h"
+typedef struct {
+    unsigned start;
+    char *body,*flag[2];
+    int side,idx[2],first,contact,arrived,changed;
+    float hp,goal[3],origin;
+#ifdef BF_DUEL
+    float pos[3],da,db;
+#endif
+} SpMove;
+static SpMove sp_move[MAX_BOTS];
+static unsigned sp_after[MAX_BOTS];
+static float sp_eval(const float *x){
+    float z=0;
+    for(int j=0;j<24;j++){
+        float h=sp_w[384+j];
+        for(int k=0;k<16;k++)h+=x[k]*sp_w[k*24+j];
+        z+=tanhf(h)*sp_w[408+j];
+    }
+    return z;
+}
+static int sp_control(int k,int side){
+    return flag_ours(k,side)?1:flag_ours(k,3-side)?-1:0;
+}
+static void sp_watch(int i,unsigned f){
+    SpMove *r=sp_move+i;if(!r->start)return;
+    BPTeam *s=bp_team+i;
+    int lost=s->body!=r->body || s->team!=r->side || !s->mobile;
+    /* An urgent response supersedes the sampled move. Do not attribute
+       the outcome of a different assignment to the spatial learner. */
+    int invalid=bp_recall[i]!=0;
+    for(int k=0;k<2;k++)if(!bp_flags[r->idx[k]].valid || bp_flags[r->idx[k]].identity!=r->flag[k])invalid=1;
+    if(!lost){
+        if(DRIVE(i)->enemy)r->contact=1;
+        if(bp_metres(s->position,r->goal)<3 && fabsf(s->position[1]-r->goal[1])<1.65f)r->arrived=1;
+        float dy=r->goal[1]-r->origin;
+        if(fabsf(dy)>=2.6f && (s->position[1]-r->origin)*(dy>0?1:-1)>=2.4f)r->changed=1;
+    }
+    if(!lost && !invalid && f-r->start<360)return;
+    float damage=lost?1:bf_unit((r->hp-soldier_health(s->body))/100);
+    int after=invalid?r->first:sp_control(r->idx[0],r->side)+sp_control(r->idx[1],r->side);
+#ifdef BF_DUEL
+    if(!invalid){
+        const float *q=lost?r->pos:s->position;
+        bot_log("duel %u %d %d %d %.3f %.3f %.3f %.3f %d %d %.4f %d",r->start,i,r->side,
+            duel_original(i),bp_metres(q,r->pos),r->da-bp_metres(q,bp_flags[r->idx[0]].pos),
+            r->db-bp_metres(q,bp_flags[r->idx[1]].pos),q[1]-r->origin,r->contact,lost,damage,after-r->first);
+    }
+    if(duel_original(i)){r->start=0;return;}
+#endif
+#ifndef BF_SPATIAL_LIVE
+    bot_log("spR %u %d %u %d %d %d %d %d %d %.4f",r->start,i,f-r->start,r->arrived,r->contact,lost,
+        r->changed,after-r->first,invalid,damage);
+#endif
+    r->start=0;
+}
+static int sp_order(int i,const float *p){
+    unsigned f=H->frame;
+    BPTeam *s=bp_team+i;int side=s->team;
+    SpMove *r=sp_move+i;
+    /* Fixed, balanced trial cohort. The rest keep the installed baseline. */
+    if(!v2_enabled || !bp_active || !g_nav || g_navBuilding ||
+#if !defined(BF_DUEL) && !defined(BF_SPATIAL_LIVE)
+       (i/2)%3 ||
+#endif
+       side<1 || side>2 ||
+       !bp_can_rotate(i) || is_pilot_bot(i) || g_inject[i].n || g_gliding[i] ||
+       g_hold[i] || g_prone[i] || DRIVE(i)->mode!=3 || DRIVE(i)->nact)return 0;
+    if(!r->start){
+        if(f<sp_after[i] || (f/15+i)%3)return 0;
+        sp_after[i]=f+60;
+        int a=-1,b=-1,ally=-1,report=-1;
+        float da=1e6f,db=1e6f,gap=1e6f,danger=41;
+        for(int j=0;j<32;j++)if(bp_flags[j].valid){
+            float d=bp_metres(p,bp_flags[j].pos);
+            if(d<da){b=a;db=da;a=j;da=d;}
+            else if(d<db){b=j;db=d;}
+        }
+        if(b<0)return 0;
+        for(int j=0;j<H->botCount;j++){
+            BPTeam *t=bp_team+j;
+            if(!t->mobile || t->team!=side)continue;
+            float d=bp_metres(p,t->position);if(j!=i && d<gap){gap=d;ally=j;}
+            if(!t->reported || f-t->reported>180)continue;
+            float e=bp_metres(p,t->contact);if(e<danger){danger=e;report=j;}
+        }
+#if defined(BF_DUEL) || defined(BF_SPATIAL_LIVE)
+        /* Distances are clipped at 48 and 70 m. Preserve the original long
+           route outside the model's local context instead of resetting the
+           path at every short waypoint. Use the same scope for both sides. */
+        if(report<0 && db>=70.f && (da>=48.f || flag_ours(a,side)))return 0;
+#endif
+#ifdef BF_DUEL
+        if(duel_original(i)){
+            *r=(SpMove){.start=f,.body=s->body,.flag={bp_flags[a].identity,bp_flags[b].identity},
+                .side=side,.idx={a,b},.first=sp_control(a,side)+sp_control(b,side),
+                .hp=soldier_health(s->body),.origin=p[1],.da=da,.db=db};
+            memcpy(r->pos,p,12);
+            return 0;
+        }
+#endif
+        if(ally<0)return 0;
+        int root=nav_nearest_node(g_nav,p[0],p[1],p[2]);
+        if(root<0)return 0;
+        int nodes[12];float cost[12],q[12][3],x[12][16],prob[12],tmp[2],scratch[2][3];
+        unsigned seed=bf_mix(7151u*i+7309u*f);
+        if(v2_search(g_nav,root,0,0,tmp,scratch,nodes,cost,seed)<12)return 0;
+        nav_node_pos(g_nav,root,q[0]);
+        if(bp_metres(p,q[0])>3 || fabsf(p[1]-q[0][1])>1.5f)return 0;
+        float hp=soldier_health(s->body),top=-1e9f,total=0;
+        int own=sp_control(a,side),second=sp_control(b,side);
+        for(int j=0;j<12;j++){
+            nav_node_pos(g_nav,nodes[j],q[j]);
+            float d=bp_metres(q[j],bp_flags[a].pos),e=bp_metres(q[j],bp_flags[b].pos);
+            float *z=x[j];
+            z[0]=(da-d)/20;z[1]=(db-e)/20;z[2]=d/48;z[3]=e/70;
+            z[4]=(q[j][1]-p[1])/7;z[5]=cost[j]/22;z[6]=__builtin_popcount(g_nav->edges[nodes[j]])/8.f;
+            z[7]=bp_metres(q[j],bp_team[ally].position)/28;
+            z[8]=report>=0?(danger-bp_metres(q[j],bp_team[report].contact))/20:0;
+            z[9]=hp/100;z[10]=own;z[11]=second;z[12]=bp_flags[a].close[side]/3.f;
+            z[13]=report>=0;z[14]=report>=0?danger/40:0;z[15]=gap/28;
+            for(int k=0;k<16;k++)z[k]=fmaxf(-1,fminf(1,z[k]));
+            prob[j]=sp_eval(z);top=fmaxf(top,prob[j]);
+        }
+        for(int j=0;j<12;j++)total+=(prob[j]=expf(prob[j]-top));
+        if(!(total>0) || !isfinite(total))return 0;
+        float dice=(bf_mix(seed^0x793f9a3u)>>8)/16777216.f*total;
+        int pick=0;while(pick<11 && dice>=prob[pick])dice-=prob[pick++];
+        *r=(SpMove){.start=f,.body=s->body,.flag={bp_flags[a].identity,bp_flags[b].identity},
+            .side=side,.idx={a,b},.first=own+second,.hp=hp,.origin=p[1]};
+        memcpy(r->goal,q[pick],12);
+#ifdef BF_DUEL
+        r->da=da;r->db=db;memcpy(r->pos,p,12);
+#endif
+#ifndef BF_SPATIAL_LIVE
+        bot_log("spD %u %d %d %d %.8f %.3f %.3f",f,i,side,pick,prob[pick]/total,
+                bp_metres(p,r->goal),r->goal[1]-p[1]);
+        for(int j=0;j<12;j++){
+            float *z=x[j];
+            bot_log("spX %u %d %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f",
+                f,i,j,z[0],z[1],z[2],z[3],z[4],z[5],z[6],z[7],z[8],z[9],z[10],z[11],z[12],z[13],z[14],z[15]);
+        }
+#endif
+        g_pathN[i]=g_pathAt[i]=0;
+    }
+    if(r->body!=s->body || r->side!=side || f-r->start>=285)return 0;
+#if defined(BF_DUEL) || defined(BF_SPATIAL_LIVE)
+    if(r->arrived || f-r->start>=162)return 0;
+#endif
+    BotDrive *d=DRIVE(i);d->tx=r->goal[0];d->tz=r->goal[2];g_driveTy[i]=r->goal[1];g_stopNear[i]=1.35f;
+    return 1;
+}

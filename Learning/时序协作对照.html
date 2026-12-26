@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BF4 离线人机 · 地图对照</title>
+<style>
+*{box-sizing:border-box}body{background:#101b25;color:#f3f6fa;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;margin:auto;max-width:980px;padding:4vh 4vw 6vh;font-variant-numeric:tabular-nums}
+h1{font-size:clamp(24px,4vw,38px);margin:0}h2{font-size:18px}p,small,footer{color:#b5c6d6}small{font-size:14px}
+header{border-top:3px solid #82dbe0;padding-top:16px}header p{margin:4px 0 22px}
+#filters{display:flex;flex-wrap:wrap;gap:12px}label{flex:auto}select{display:block;border:1px solid #4a6475;background:#172736;color:white;border-radius:4px;padding:.55em;font:inherit;width:100%}
+section{margin:22px 0;padding:12px 20px 20px;background:#172736;border-radius:8px}
+#a,.a{color:#82dbe0}#b,.b{color:#ffbc7c}.row{display:grid;grid-template-columns:minmax(6em,22%) 1fr;align-items:center;margin:15px 0}
+.line{display:flex;align-items:center;gap:8px;font-size:14px}.line span{flex:1;background:#26394a}.line i{display:block;height:10px;background:currentColor}.line b{width:5em;text-align:right}
+table{width:100%;border-collapse:collapse;text-align:right}th,td{border-bottom:1px solid #34495d;padding:7px 0}th:first-child,td:first-child{text-align:left}th{font-weight:500}#note{min-height:3em}footer{font-size:14px}
+@media(max-width:550px){section{padding:8px 12px}body{font-size:14px}.line b{width:4em}.row{grid-template-columns:6.5em 1fr}th{max-width:7em}}
+</style>
+<header><small>BF4　/　大型征服　·　离线测试</small><h1>不同地图的交火机会</h1>
+<p>30 对 30　·　每种配置每图一局　·　就绪后 5 分钟　·　关闭动态平衡</p></header>
+<div id="filters">
+<label class="a">上条<select id="a"></select></label>
+<label class="b">下条<select id="b"></select></label>
+<label>观察指标<select id="metric"></select></label>
+</div>
+<section><h2 id="title"></h2><div id="bars"></div><small id="note"></small></section>
+<h2 id="scope"></h2>
+<table><thead><tr><th>指标</th><th class="a" id="first"></th><th class="b" id="second"></th></tr></thead><tbody id="stats"></tbody></table>
+<h2>时序协作版全部测试地图</h2><p>下表固定显示时序协作版。动作统计包括开服准备期，接触频率按上面的公共地图和时间窗口单独计算。</p>
+<section style="overflow:auto"><h2>时序推进</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>决策</th>
+<th>满四次观察</th>
+<th>放慢</th>
+<th>持枪推进</th>
+<th>冲刺</th>
+<th>改变原速度</th>
+<th>烟区</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>1274</td>
+<td>220</td>
+<td>165</td>
+<td>464</td>
+<td>645</td>
+<td>638</td>
+<td>417</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>666</td>
+<td>167</td>
+<td>138</td>
+<td>236</td>
+<td>292</td>
+<td>385</td>
+<td>118</td>
+</tr>
+<tr><td>上海之围</td>
+<td>119</td>
+<td>38</td>
+<td>25</td>
+<td>44</td>
+<td>50</td>
+<td>66</td>
+<td>36</td>
+</tr>
+<tr><td>合计</td>
+<td>2059</td>
+<td>425</td>
+<td>328</td>
+<td>744</td>
+<td>987</td>
+<td>1089</td>
+<td>571</td>
+</tr>
+</tbody></table><small>决策按 24 帧间隔统计。观察不足四次时用首次观测补齐。紧急动作可以覆盖推进选择。</small></section>
+<section style="overflow:auto"><h2>推进后 1.2 秒</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>可跟踪</th>
+<th>前进 ≥ 2 米</th>
+<th>出现目标</th>
+<th>生命下降</th>
+<th>跟踪中断</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>609</td>
+<td>413</td>
+<td>150</td>
+<td>37</td>
+<td>2</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>325</td>
+<td>217</td>
+<td>85</td>
+<td>16</td>
+<td>0</td>
+</tr>
+<tr><td>上海之围</td>
+<td>55</td>
+<td>32</td>
+<td>8</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr><td>合计</td>
+<td>989</td>
+<td>662</td>
+<td>243</td>
+<td>53</td>
+<td>2</td>
+</tr>
+</tbody></table><small>只在无人测试期间记录，跟踪期间不重复起算。前进量为沿原方向的位移，期间可能发生其他动作。</small></section>
+<section style="overflow:auto"><h2>不同选择的后续表现</h2><table style="min-width:560px"><thead><tr><th>动作</th><th>烟区决策</th><th>其他决策</th><th>可跟踪</th><th>前进 ≥ 2 米</th><th>出现目标</th><th>生命下降</th></tr></thead><tbody>
+<tr><td>放慢</td><td>43</td><td>285</td><td>149</td><td>68</td><td>35</td><td>5</td></tr>
+<tr><td>持枪推进</td><td>150</td><td>594</td><td>322</td><td>204</td><td>80</td><td>19</td></tr>
+<tr><td>冲刺</td><td>378</td><td>609</td><td>518</td><td>390</td><td>128</td><td>29</td></tr>
+</tbody></table><small>汇总本版全部地图。按跟踪开始时的选择分组，不同局势触发不同选择，不能据此推断某个动作更安全。</small></section>
+<section style="overflow:auto"><h2>绕行后 3 秒</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>学习样本</th>
+<th>离开 ≥ 3 米</th>
+<th>靠近目标 ≥ 2 米</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>126</td>
+<td>77</td>
+<td>25</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>99</td>
+<td>47</td>
+<td>18</td>
+</tr>
+<tr><td>上海之围</td>
+<td>92</td>
+<td>55</td>
+<td>16</td>
+</tr>
+<tr><td>合计</td>
+<td>317</td>
+<td>179</td>
+<td>59</td>
+</tr>
+</tbody></table><small>每局从零开始学习。中途交火、换目标或更换角色等中断不作为训练样本。两项位移可重叠。</small></section>
+<section style="overflow:auto"><h2>提前枪</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>开火指令</th>
+<th>主武器扣弹</th>
+<th>烟区</th>
+<th>声音</th>
+<th>标记</th>
+<th>队友报点</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>18</td>
+<td>17</td>
+<td>5</td>
+<td>1</td>
+<td>0</td>
+<td>2</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>25</td>
+<td>25</td>
+<td>4</td>
+<td>0</td>
+<td>0</td>
+<td>5</td>
+</tr>
+<tr><td>上海之围</td>
+<td>7</td>
+<td>7</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr><td>合计</td>
+<td>50</td>
+<td>49</td>
+<td>10</td>
+<td>1</td>
+<td>0</td>
+<td>8</td>
+</tr>
+</tbody></table><small>主武器扣弹只表示指令后短时间内弹药减少，可能包含后续正面交火。烟区由人机投掷位置推算。情报来源还包括自己目击和友军倒地。</small></section>
+<section style="overflow:auto"><h2>投掷物消耗</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>指令</th>
+<th>爆炸</th>
+<th>烟雾</th>
+<th>燃烧</th>
+<th>闪光</th>
+<th>照明棒</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>36</td>
+<td>4</td>
+<td>23</td>
+<td>4</td>
+<td>2</td>
+<td>0</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>69</td>
+<td>7</td>
+<td>26</td>
+<td>16</td>
+<td>6</td>
+<td>11</td>
+</tr>
+<tr><td>上海之围</td>
+<td>9</td>
+<td>1</td>
+<td>4</td>
+<td>2</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr><td>合计</td>
+<td>114</td>
+<td>12</td>
+<td>53</td>
+<td>22</td>
+<td>8</td>
+<td>12</td>
+</tr>
+</tbody></table><small>五类均按投掷物槽位扣减计数。扣减无法确认最终落点、爆炸或遮挡效果。</small></section>
+<section style="overflow:auto"><h2>小队支援</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>接单</th>
+<th>送医</th>
+<th>送弹</th>
+<th>主动丢包</th>
+<th>回血观察</th>
+<th>补弹观察</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>80</td>
+<td>13</td>
+<td>2</td>
+<td>27</td>
+<td>44</td>
+<td>2</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>58</td>
+<td>23</td>
+<td>0</td>
+<td>39</td>
+<td>60</td>
+<td>1</td>
+</tr>
+<tr><td>上海之围</td>
+<td>4</td>
+<td>1</td>
+<td>0</td>
+<td>8</td>
+<td>6</td>
+<td>1</td>
+</tr>
+<tr><td>合计</td>
+<td>142</td>
+<td>37</td>
+<td>2</td>
+<td>74</td>
+<td>110</td>
+<td>4</td>
+</tr>
+</tbody></table><small>送医和送弹按到达后的投放指令统计。资源变化也可能来自地图补给及自然恢复。</small></section>
+<section style="overflow:auto"><h2>电击救援</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>出发</th>
+<th>取出电击器</th>
+<th>放电</th>
+<th>原士兵起身</th>
+<th>附近重部署</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>6</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>5</td>
+<td>1</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr><td>上海之围</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr><td>合计</td>
+<td>11</td>
+<td>1</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody></table><small>重新部署不计入救活。伤员由引擎确认恢复，未启用有崩溃记录的强制复活调用。</small></section>
+<section style="overflow:auto"><h2>短距离脱困</h2><table style="min-width:560px"><thead><tr><th>地图</th>
+<th>转向尝试</th>
+<th>完成观察</th>
+<th>移出 3 米</th>
+<th>抵达侧路点</th>
+<th>受困重部署</th>
+</tr></thead><tbody>
+<tr><td>极地监狱</td>
+<td>203</td>
+<td>186</td>
+<td>82</td>
+<td>44</td>
+<td>14</td>
+</tr>
+<tr><td>政宣口号</td>
+<td>144</td>
+<td>134</td>
+<td>51</td>
+<td>27</td>
+<td>14</td>
+</tr>
+<tr><td>上海之围</td>
+<td>114</td>
+<td>110</td>
+<td>61</td>
+<td>22</td>
+<td>9</td>
+</tr>
+<tr><td>合计</td>
+<td>461</td>
+<td>430</td>
+<td>194</td>
+<td>93</td>
+<td>37</td>
+</tr>
+</tbody></table><small>一次受困可能尝试多次。移出 3 米与抵达侧路点可能同时发生，无法据此判断后续整条路线是否畅通。</small></section>
+<footer>
+<p>只比较两组都测过的地图。前四项取各图均值，其余项目求和。每名人机按 10 秒划分时段，任一方首次向对方开火就记一次接触。每段内对同一对手去重，跨段重计，包含开局和没有交火的时段。</p>
+<p>每组仅测一次。局势、出生和路线都有随机性，结果无法推算真人击杀数或客户端帧率。旧版会把部分受困清退计入救援，跨版本的出发和放电次数不能直接比较。只把原士兵重新起身计为救活。</p>
+</footer>
+<script>
+const data={"run-candidate":{"MP_Prison":{"active_windows_pct":20.22,"multi_pct":6.33,"per_min":2.75,"top10_per_min":5.53,"trapped":19.0,"bad":5.0,"rescue_runs":9.0,"at_body":1.0,"released":1.0,"same_body_returns":0.0,"near_redeploys":0.0},"XP3_Prpganda":{"active_windows_pct":22.94,"multi_pct":4.22,"per_min":2.43,"top10_per_min":5.53,"trapped":16.0,"bad":0.0,"rescue_runs":17.0,"at_body":1.0,"released":1.0,"same_body_returns":0.0,"near_redeploys":0.0},"MP_Siege":{"active_windows_pct":14.39,"multi_pct":2.33,"per_min":1.41,"top10_per_min":4.37,"trapped":13.0,"bad":17.0,"rescue_runs":1.0,"at_body":1.0,"released":1.0,"same_body_returns":0.0,"near_redeploys":0.0},"XP0_Metro":{"active_windows_pct":3.94,"multi_pct":0.56,"per_min":0.4,"top10_per_min":1.83,"trapped":20.0,"bad":1.0,"rescue_runs":1.0,"at_body":0.0,"released":0.0,"same_body_returns":0.0,"near_redeploys":0.0},"MP_Resort":{"active_windows_pct":13.0,"multi_pct":1.78,"per_min":1.29,"top10_per_min":4.63,"trapped":5.0,"bad":5.0,"rescue_runs":0.0,"at_body":0.0,"released":0.0,"same_body_returns":0.0,"near_redeploys":0.0}},"run-seq":{"MP_Prison":{"active_windows_pct":24.89,"multi_pct":7.28,"per_min":3.35,"top10_per_min":7.03,"trapped":14.0,"bad":1.0,"rescue_runs":6.0,"at_body":0.0,"released":0.0,"same_body_returns":0.0,"near_redeploys":0.0},"XP3_Prpganda":{"active_windows_pct":31.67,"multi_pct":9.28,"per_min":3.95,"top10_per_min":9.17,"trapped":14.0,"bad":1.0,"rescue_runs":5.0,"at_body":1.0,"released":1.0,"same_body_returns":0.0,"near_redeploys":0.0},"MP_Siege":{"active_windows_pct":10.78,"multi_pct":1.83,"per_min":1.07,"top10_per_min":3.93,"trapped":9.0,"bad":7.0,"rescue_runs":0.0,"at_body":0.0,"released":0.0,"same_body_returns":0.0,"near_redeploys":0.0}}};
+const names={cached:'v1.3 基线',live1:'走位 344',context14:'走位 14',water:'v1.4 走位 344 ＋ 水域修复','run-candidate':'v1.5 提前枪与协作','run-seq':'v1.5 时序协作'};
+const maps={XP0_Metro:'地铁行动',MP_Prison:'极地监狱',XP3_Prpganda:'政宣口号',MP_Siege:'上海之围',MP_Resort:'度假胜地',XP3_MarketPl:'红桥市场'};
+const metrics=[
+ ['top10_per_min','前一成人均接触 / 分','每张图中接触最多的 6 名人机，平均每人每分钟接触多少名对手。'],
+ ['multi_pct','密集交火时段','同一个人 10 秒内接触至少 3 名对手的时段占比。'],
+ ['per_min','全员人均接触 / 分','60 名人机平均每人每分钟接触多少名对手。'],
+ ['active_windows_pct','有交火的时段','同一个人 10 秒内至少接触 1 名对手的时段占比。'],
+ ['trapped','受困重部署','服务端判断无法脱困后进行的重部署次数，越少越好。'],
+ ['bad','服务端异常帧','取服务端运行 40 秒起各报告中的 Bad frames 之和，越少越好。'],
+ ['rescue_runs','医疗兵出发','同一伤员可能先后由不同医疗兵接手。'],
+ ['at_body','抵达并取出电击器','抵达后仍可能因危险或时间不足而中断。'],
+ ['released','放电动作','已发出放电动作，仍需原士兵起身才能确认。'],
+ ['same_body_returns','确认原士兵起身','必须观察到原士兵起身。零表示本次未观察到。'],
+ ['near_redeploys','靠近施救者重部署','引擎正常允许部署后出现在施救者附近，单列统计。']
+];
+const el=id=>document.getElementById(id);
+function add(node,tag,text,cls=''){
+ const child=document.createElement(tag);child.textContent=text;if(cls)child.className=cls;node.appendChild(child);return child;
+}
+function refresh(){
+ const [x,y]=[el('a').value,el('b').value];
+ const common=Object.keys(data[x]).filter(k=>data[y][k]);
+ const idx=Number(el('metric').value),[key,title,note]=metrics[idx];
+ const values=k=>[data[x][k][key],data[y][k][key]];
+ const max=Math.max(1,...common.flatMap(values));
+ const fmt=(n,j)=>n.toFixed(j<4?2:0)+(j===1||j===3?'%':'');
+ el('bars').textContent='';el('stats').textContent='';
+ el('title').textContent=title;el('note').textContent=note;
+ el('scope').textContent='共同测试的 '+common.length+' 张地图';
+ el('first').textContent=names[x]||x;el('second').textContent=names[y]||y;
+ for(const k of common){
+   const row=add(el('bars'),'div','','row');add(row,'span',maps[k]||k);
+   const pair=add(row,'div','');
+   values(k).forEach((v,i)=>{
+     const line=add(pair,'div','',i?'line b':'line a');
+     add(add(line,'span',''),'i','').style.width=(100*v/max)+'%';add(line,'b',fmt(v,idx));
+   });
+ }
+ if(!common.length)return;
+ metrics.forEach(([field,label],j)=>{
+   const row=add(el('stats'),'tr','');add(row,'td',label);
+   for(const id of [x,y]){
+     const total=common.reduce((s,k)=>s+data[id][k][field],0);
+     add(row,'td',fmt(j<4?total/common.length:total,j));
+   }
+ });
+}
+const groups=Object.keys(data);
+if(groups.length){
+ for(const id of ['a','b'])for(const k of groups)add(el(id),'option',names[k]||k).value=k;
+ el('b').value=groups[groups.length-1];
+ metrics.forEach((m,i)=>add(el('metric'),'option',m[1]).value=i);
+ for(const id of ['a','b','metric'])el(id).onchange=refresh;
+ refresh();
+}else el('title').textContent='请打开由 compare_trials.py 生成的对照页。';
+</script></html>
