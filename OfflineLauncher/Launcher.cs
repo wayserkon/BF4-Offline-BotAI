@@ -14,11 +14,11 @@ internal sealed class Launcher : Form
     readonly NumericUpDown threshold=new NumericUpDown();
     readonly CheckBox sprint=new CheckBox(),unlock=new CheckBox();
     readonly CheckBox tactics=new CheckBox();
-    readonly CheckBox balance=new CheckBox();
+    readonly CheckBox balance=new CheckBox(),nativeMedics=new CheckBox();
     readonly ComboBox inference=new ComboBox();
     readonly Label backend=new Label();
     readonly ToolTip policyTips=new ToolTip{AutoPopDelay=12000};
-    void EnablePolicy(){balance.Enabled=inference.Enabled=tactics.Enabled && tactics.Checked;}
+    void EnablePolicy(){nativeMedics.Enabled=balance.Enabled=inference.Enabled=tactics.Enabled && tactics.Checked;}
     readonly ComboBox detail=new ComboBox();
     Process detailPlayer;
     bool soundFailed;
@@ -136,7 +136,8 @@ internal sealed class Launcher : Form
         Put(unlock,27,296,400,32,"枪械与配件全解锁（非排位房间）",11,Color.White);
         unlock.Checked=true;
         Put(tactics,27,337,186,32,"战术人机（实验）",11,Color.White);
-        Put(new Label(),208,343,220,25,"大型征服可用，取消恢复原版",9.5f,pale);
+        Put(nativeMedics,215,337,213,32,"原包协同救援（实验）",10,Color.White);
+        policyTips.SetToolTip(nativeMedics,"仅大型征服。原包会同时控制最多 16 名人机的移动、瞄准和射击。已验证人机互救，尚未验证救起玩家。停服还原配置。");
         tactics.Checked=true;
         Put(new Label(),25,384,190,26,"脚步与轻声增强",11,Color.White);
         detail.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -170,6 +171,7 @@ internal sealed class Launcher : Form
             unlock.Checked=lines.Length<=5 || lines[5]!="0";
             tactics.Checked=Array.IndexOf(lines,"tactics=0")<0;
             balance.Checked=Array.IndexOf(lines,"balance=0")<0;
+            nativeMedics.Checked=Array.IndexOf(lines,"nativeMedics=1")>=0;
             for(int v=0;v<=3;v++)if(Array.IndexOf(lines,"inference="+v)>=0)inference.SelectedIndex=v;
             for(int v=0;v<=3;v++)if(Array.IndexOf(lines,"detail="+v)>=0)detail.SelectedIndex=v;
         } catch(IOException) {} catch(UnauthorizedAccessException) {} catch(IndexOutOfRangeException) {}
@@ -181,6 +183,7 @@ internal sealed class Launcher : Form
         tactics.CheckedChanged+=delegate{EnablePolicy();};
         EnablePolicy();
         balance.CheckedChanged+=OptionChanged;
+        nativeMedics.CheckedChanged+=OptionChanged;
         inference.SelectedIndexChanged+=OptionChanged;
         detail.SelectedIndexChanged+=OptionChanged;
         Put(now,25,470,404,24,"首次使用战术人机时需等待地图寻路数据生成。",10,orange,true);
@@ -229,7 +232,11 @@ internal sealed class Launcher : Form
         FormClosing+=delegate(object sender,FormClosingEventArgs e) {
             if(!ConfirmStop()){e.Cancel=true;return;}
             if(training!=null && !training.IsDisposed)training.RequestPause();
-            timer.Stop(); stop.Set(); if(match!=null)match.Dispose();
+            timer.Stop(); stop.Set();
+            if(match!=null){
+                match.Dispose();
+                if(match.RestoreWarning!=null)MessageBox.Show(match.RestoreWarning,"原包救援配置");
+            }
         };
         Disposed+=delegate {StopDetail();};
         Shown+=delegate { name.SelectAll(); name.Focus(); };
@@ -290,7 +297,8 @@ internal sealed class Launcher : Form
         var lines=new[]{name.Text,count.Value.ToString(),Selected.Key,sprint.Checked?"1":"0",
                         threshold.Value.ToString(),unlock.Checked?"1":"0",
                         tactics.Checked?"tactics=1":"tactics=0","detail="+detail.SelectedIndex,
-                        balance.Checked?"balance=1":"balance=0","inference="+inference.SelectedIndex};
+                        balance.Checked?"balance=1":"balance=0","inference="+inference.SelectedIndex,
+                        nativeMedics.Checked?"nativeMedics=1":"nativeMedics=0"};
         if(File.Exists(prefs)) {
             var old=File.ReadAllLines(prefs);
             if(optionsOnly && old.Length>=3)Array.Copy(old,lines,3);
@@ -311,7 +319,7 @@ internal sealed class Launcher : Form
         if(!Client.Valid(name.Text)){status.Text="昵称请用 3 至 16 个字母、汉字、数字、下划线或短横线。";name.Focus();return;}
         try {
             SavePreferences();stop.Reset();
-            match=new LocalMatch();
+            match=new LocalMatch{NativeMedics=nativeMedics.Checked};
             bool resume=CanResume();
             match.Start((int)count.Value,Selected,unlock.Checked,resume,tactics.Checked,inference.SelectedIndex,balance.Checked);
             tactics.Enabled=false;EnablePolicy();
@@ -382,7 +390,7 @@ internal sealed class Launcher : Form
         tactics.Enabled=mode.SelectedIndex==0;
         EnablePolicy();backend.Text="";
         stop.Set();
-        if(match!=null) {match.Dispose(); match=null;}
+        if(match!=null) {match.Dispose(); if(match.RestoreWarning!=null)message=match.RestoreWarning;match=null;}
         if(helper!=null) {try{helper.WaitForExit(900);}catch(Win32Exception){}helper.Dispose();helper=null;}
         sent=playing=false;
         name.Enabled=count.Enabled=go.Enabled=browser.Enabled=map.Enabled=mode.Enabled=unlock.Enabled=true;

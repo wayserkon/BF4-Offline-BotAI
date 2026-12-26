@@ -72,3 +72,13 @@ class ContactReportTests(unittest.TestCase):
             "RoundHeader", "Revived\t-1\t6\t9",
         ])
         self.assertEqual((c["pairs"],c["by_player"],c["on_player"],c["anonymous_pair"]), (3,1,1,1))
+
+    def test_in_place_recovery_does_not_attribute_a_reviver(self):
+        event = "policy: body_return bot=2 age=276 same=1 near=1 hp=100.0 deployed=0 released=0"
+        c = report([event, event.replace("released=0","released=1").replace("100.0","20.0"),
+                    event.replace("near=1","near=0"), event.replace("same=1","same=0"),
+                    event.replace("age=276","age=750"), event.replace("deployed=0","deployed=1"),
+                    event.replace("bot=2","bot=-1")])
+        self.assertEqual((c["same_with_input"], c["same_without_input"], c["same_full_hp"]), (1,1,1))
+        self.assertEqual(c["same_without_request"], 2)
+        self.assertEqual(c["same_near_return"], 0)

@@ -37,7 +37,12 @@ internal static class MatchEval {
     }
     static int Main(string[] args){
         int count,seconds;
-        if(args.Length!=4 || !int.TryParse(args[1],out count) || count<2 || count>LocalMatch.Slots || count%2!=0 ||
+        int limit=0;
+        bool report=args.Length>=5 && args[4]=="round-report";
+        bool compare=args.Length==7 && (args[5]=="on" || args[5]=="off") &&
+            int.TryParse(args[6],out limit) && limit>=1 && limit<=16;
+        if(!(args.Length==4 || (args.Length==5 && report) || (compare && (report || args[4]=="no-report"))) ||
+           !int.TryParse(args[1],out count) || count<2 || count>LocalMatch.Slots || count%2!=0 ||
            !int.TryParse(args[2],out seconds) || seconds<15 || seconds>3600 ||
            !new[]{"stock","rules","policy","gpu","balanced"}.Contains(args[0]))return 2;
         if(LocalMatch.Playing() || LocalMatch.Running("BF4OfflinePad") || LocalMatch.Running("bf4_Server_Final"))return 3;
@@ -47,7 +52,7 @@ internal static class MatchEval {
         string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"OfflineAI\BotMod\botcount_25205.txt");
         byte[] old=tactical?File.ReadAllBytes(path):null;
         try{
-            using(var room=new LocalMatch{Trial=true}){
+            using(var room=new LocalMatch{Trial=true,TrialMedicLimit=limit,NativeMedics=compare && args[5]=="on"}){
                 room.Start(count,map,true,false,tactical,
                            args[0]=="rules"?0:args[0]=="gpu"?3:1,args[0]=="balanced");
                 var timer=new Stopwatch();int next=0,probe=0;
@@ -95,6 +100,15 @@ internal static class MatchEval {
                     next=t+15;
                     if(t>=seconds){
                         Console.Error.WriteLine(room.Diagnostics);
+                        if(report && tactical && players==count && name>=0 &&
+                           Enumerable.Range(0,players).All(j=>r[3+fields+j*fields+name].StartsWith("[BOT] ",StringComparison.Ordinal))){
+                            room.FinishTrialRound();
+                            for(int wait=0;wait<24;wait++){
+                                if(LocalMatch.Playing() || LocalMatch.Running("BF4OfflinePad") ||
+                                   File.Exists(Environment.GetEnvironmentVariable("BF4_TRIAL_STOP")))return 3;
+                                Thread.Sleep(250);
+                            }
+                        }
                         return n[1]==count/2 && n[2]==count/2?0:4;
                     }
                 }

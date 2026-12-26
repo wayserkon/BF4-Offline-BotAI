@@ -11,6 +11,9 @@ param(
     [string]$Reports,
     [switch]$Sample,
     [switch]$Scores,
+    [switch]$RoundReport,
+    [ValidateSet('On','Off')][string]$NativeRescue,
+    [ValidateRange(1,16)][int]$MedicLimit=16,
     [DateTimeOffset]$Until=[DateTimeOffset]::MaxValue
 )
 $ErrorActionPreference='Stop'
@@ -68,12 +71,33 @@ try{
         $start=Get-Date
         $offset=if(Test-Path $log){(Get-Item $log).Length}else{0}
         Write-Host "$($start.ToString('HH:mm:ss')) $map $Mode $Bots"
-        $job=Start-Process -FilePath $driver -WorkingDirectory $Game -WindowStyle Hidden -Wait -PassThru -ArgumentList @($Mode,$Bots,$Seconds,$map) -RedirectStandardOutput "$base.csv" -RedirectStandardError "$base.txt"
+        $trialArgs=@($Mode,$Bots,$Seconds,$map)
+        if($RoundReport){$trialArgs+='round-report'}
+        if($NativeRescue){
+            if(!$RoundReport){$trialArgs+='no-report'}
+            $trialArgs+=@($NativeRescue.ToLowerInvariant(),$MedicLimit)
+        }
+        $job=Start-Process -FilePath $driver -WorkingDirectory $Game -WindowStyle Hidden -Wait -PassThru -ArgumentList $trialArgs -RedirectStandardOutput "$base.csv" -RedirectStandardError "$base.txt"
         $status=$job.ExitCode
         if($status -eq 3){break}
         if($status -ne 0){throw "Trial failed ($status) $base"}
+        if($NativeRescue){
+            [ordered]@{NativeRescue=$NativeRescue;ControlBotLimit=$MedicLimit}|ConvertTo-Json|
+                Set-Content -LiteralPath "$base.medic.json" -Encoding ASCII
+            python "$root\BotPolicy\contact_report.py" $log | Tee-Object -FilePath "$base.rescues.txt"
+            if($LASTEXITCODE){throw 'Could not summarize the server log'}
+        }
         if((Get-FileHash $playerConfig).Hash -ne $previous){throw 'Check bot count'}
         & "$PSScriptRoot\Measure-Trial.ps1" $Folder $base $server $Mode $map $offset $Seconds
+        if($RoundReport){
+            $rounds=Get-ChildItem -LiteralPath "$server\BotTrials\TelemetryTransactionLog" -Filter 'TelemetryTransactionLog*.log' -File -ErrorAction SilentlyContinue |
+                Where-Object {$_.LastWriteTime -ge $start} | Sort-Object LastWriteTime
+            if(!$rounds){Write-Warning 'No engine round log was written. Revive count unknown.'}
+            foreach($round in $rounds){
+                python "$root\BotPolicy\contact_report.py" --telemetry $round.FullName | Tee-Object -FilePath "$base.events" -Append
+                if($LASTEXITCODE){throw 'Could not read engine events'}
+            }
+        }
     }
 }finally{
     $env:BF4_TRIAL_STOP=$stopBefore

@@ -2,13 +2,53 @@
 
 [简体中文](README.md) · **English**
 
-Tactical bots, a Windows launcher and training tools for local Battlefield 4 Conquest Large matches. Version 1.5.5 prioritizes the player's squad, scores [first contact and survival decisions](Learning/接敌与生存.md), coordinates medical and ammo support, and responds to objectives under attack. Learned policies help choose actions within movement and firing constraints.
+A tactical bot extension for local Battlefield 4 Conquest Large matches. The project includes server-side AI, a Windows launcher and training tools. The current gameplay build is **v1.5.5**. You can lead a squad or switch back to the original offline Mod for comparison.
 
-**The base game and this repository alone cannot start an offline match.** This project extends an existing offline installation. It does not include the game, offline client, server binaries, map assets, Mod loader or third-party source code.
+**Before you play**　The base game and this repository still require a compatible offline installation. The repository excludes the game, offline client, server binaries, map assets, Mod loader and third-party source code.
 
-Bots try to fill the player's five-person squad. Medics favor teammates leading a push and give extra weight to a player who advances. Holding back frees the medic to support other attackers. Downed players get priority for a fast rescue attempt. Medics favor a defibrillator and M18 smoke combination and can screen an approach if time and the throw path permit. Visible enemy reloads influence combat and rescue decisions.
+[Bot behavior](#how-bots-play-a-round) · [Technology](#from-observations-to-actions) · [Requirements](#check-the-game-installation) · [Build](#build-from-source) · [Play](#install-and-join-a-match) · [Development](#development-and-verification)
 
-**An upstream limitation still affects revives.** Medics can approach, charge the paddles, release and move away. In-place revives remain unconfirmed for both humans and bots. The [rescue notes](BotPolicy/README.md) explain how the logs distinguish releases from ordinary deployments.
+## Project goals
+
+The aim is to give players repeated, challenging fights where positioning, shooting and teamwork can lead to high kill counts. We look at travel time between fights, opportunities to engage several opponents, how well teammates keep up with a push and whether a losing squad can recover. Total kills capture only part of that experience.
+
+Imagine leading a push into a defended street when your team starts losing a flag behind you. Nearby teammates can suppress the defenders, advance behind smoke or try another level of the map. The reinforcement policy estimates how many people to send back. They can intercept the attackers on their approach and rejoin the push when the danger passes. The following systems work together to produce different outcomes.
+
+## How bots play a round
+
+| Situation | What bots consider and try to do |
+| --- | --- |
+| First contact | The [contact policy](Learning/接敌与生存.md) samples head, chest and lower-body exposure on both sides. It weighs health, allies, threats, incoming fire, weapon range and shot confidence to choose between firing, closing the gap, stepping into cover or withdrawing. It can also report the target. |
+| Lost sight | [Prefire](BotPolicy/intel.inc) uses recent sightings, footstep direction, teammate reports and spots to look for an opening beside cover or in smoke. Bots can wait, fire a short burst or suppress. Ray, friendly-fire and ammo checks still apply. |
+| Aiming and tracking | [Weapon handling](BotPolicy/handling.h) accounts for weapon type, movement and turn angle. Fast reactions coupled with large aim changes increase the chance of a wide miss. Five skill bands concentrate most bots in the middle. Vehicle gunners and grenade throws also have aim error. |
+| Under pressure | Health, cover, support and enemy fire influence whether to trade shots, recover behind cover or relocate. Seeing a bot reload briefly reduces the estimated threat from that opponent. Other enemies still count. Wounded or low-ammo bots can ask for help and look for packs or boxes. |
+| Moving between flags | [Movement](Learning/玩家中心与兵种.md) considers elevation, different floors, connected paths and teammate distribution. Some bots rotate early and try sprint jumps where the approach and landing permit. Detour outcomes can change the ranking of exits during a round. |
+| Defending objectives | [Reinforcement decisions](Learning/临时回防.md) account for lost capture progress, incoming contacts, engaged teammates and other threatened flags. Bots can intercept attackers or leave the situation to teammates already nearby. Assignments expire as the danger passes. |
+| Squads and kits | Bots try to fill the player's five-person squad. [Class selection](BotPolicy/roster.inc) weighs anti-vehicle, medical and ammo demand alongside the current team composition at redeployment. Medics favor advancing teammates. A player leading the push gets extra weight, while holding back frees the medic to help others. |
+| Downed teammates | [Medics](BotPolicy/medic_host.inc) favor defibrillators paired with M18 smoke. They can use cover, smoke and reload windows or take a chance in the open. A downed player gets priority for a fast attempt. When time and the throw path permit, the medic can screen the route, draw paddles on approach and look for an exit at release. |
+
+### Assisted revives with the original Mod
+
+Select Conquest Large, enable tactical bots (`战术人机（实验）`) and check `原包协同救援（实验）` before starting the server. The second option is off by default. It allows the original Mod to control up to a quarter of the starting bot count, rounded up and capped at 16. **The original Mod also influences movement, aim and firing for these bots.** This can change the pace of combat. Stopping the server restores the tactical configuration. Uncheck the option before the next match to return to tactical control alone.
+
+In two five-minute bot-only trials with 64 bots on Pearl Market, engine reports recorded six bot-to-bot revives with the original medic feature enabled and zero with it disabled. This confirms that revives can occur in the combined setup. The sample cannot establish a success rate. **Human players giving or receiving revives on the tactical server and the tactical controller reviving teammates independently remain unverified.** See the [controlled test](Learning/原包救援对照.md) and [rescue behavior](BotPolicy/README.md#v155-医疗兵跟随与救援).
+
+Ordinary squad deployments are counted separately. Respawn timers are unchanged. Recon beacons remain experimental. Automatic deployment uses squadmates or headquarters.
+
+## From observations to actions
+
+1. **Perception and constraints**　The server-side C module filters candidate actions using visibility, time and navigation checks. For instance, a solid obstruction rules out a prefire ray.
+2. **Positioning and combat**　The [spatial policy](BotPolicy/spatial.inc) scores the current position and nearby connected alternatives. Height, path cost, flags, allies and recent reports help the model find positions on a flank or higher ground. Small models independently evaluate contact, damage response and reinforcement counts.
+3. **Execution and feedback**　The server handles pathfinding, turning, aiming, reloads, equipment changes and action conflicts. Rescue, evasion or a blocked path can interrupt a plan. Match analysis distinguishes action commands, inventory changes and engine-confirmed outcomes.
+
+### Inference, difficulty and training
+
+- **CPU and GPU**　The [launcher](OfflineLauncher/Advisor.cs) receives batches of spotting and combat movement requests asynchronously through local shared memory. Auto uses the CPU. GPU mode runs these models on CUDA with CPU fallback on failure or timeout. Pathfinding, physics and other small models stay on the server.
+- **Rules and balancing**　Rules-only mode disables launcher inference and switches several policies to rules. Built-in contact and injury scoring still runs on the server. Optional [dynamic balancing](Learning/README.md#动态平衡) gradually improves aim, recoil control and aggression for roughly a quarter of the bots on a team that stays far behind. Player attributes, health, damage and tickets remain unchanged.
+- **How models are trained**　[Prefire and advance timing](Learning/战术协作.md) use adversarial training with discriminator feedback and Double DQN respectively. [Spatial selection](Learning/战术训练V2.md) uses simplified self-play and policy gradients. Contact and injury models fit action values on synthetic samples. [Multi-agent experiments on local servers](Learning/实战协作训练.md) and [side-swapped comparisons](Learning/对抗训练与脱困.md) run separately from the gameplay build.
+- **How we evaluate changes**　With the same map and population, compare first-shot time, number of bots in contact, distinct opponents seen in short windows, stuck events and server frame time. Human playtests check support, rescue and the pace of a push. Bot-only results cannot predict a player's kill count.
+
+## Runtime and development requirements
 
 | Goal | What you need |
 | --- | --- |

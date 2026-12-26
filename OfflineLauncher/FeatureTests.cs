@@ -11,7 +11,35 @@ internal static class FeatureTests {
         if(!result)throw new Exception(label);
         checks++;
     }
+    static void TestMedics(string root){
+        string dir=Path.Combine(root,@"OfflineAI\Server");
+        Directory.CreateDirectory(dir);
+        string path=Path.Combine(dir,"dinput8_bf4hook.ini");
+        string original="[bf4hook]\r\n; 保留注释\r\nEnableControl=0\r\nEnableAim=0\r\nEnableFire=0\r\n"+
+            "ControlBotLimit=128\r\nCaptureObjectives=0\r\nBotAcceptRevive=1\r\nBotMedicRevive=0\r\n"+
+            "BotReviveWindowMs=6000\r\nBotFrontlineSpawn=0\r\nBotSquadSpawn=0\r\n";
+        File.WriteAllText(path,original,System.Text.Encoding.UTF8);
+        string bytes=Convert.ToBase64String(File.ReadAllBytes(path));
+        MedicProfile.Start(dir,16,true);
+        string on=File.ReadAllText(path);
+        Verify(on.Contains("ControlBotLimit=16\r\n") && on.Contains("BotMedicRevive=1") &&
+            on.Contains("EnableFire=1") && on.Contains("保留注释"),"native trial profile");
+        MedicProfile.Restore(dir);
+        Verify(Convert.ToBase64String(File.ReadAllBytes(path))==bytes,"medic ini byte restoration");
+        MedicProfile.Start(dir,8,false);
+        Verify(File.ReadAllText(path).Contains("ControlBotLimit=8\r\n") &&
+            File.ReadAllText(path).Contains("BotMedicRevive=0"),"medic off comparison");
+        File.AppendAllText(path,"changed=1");
+        bool conflict=false;
+        try{MedicProfile.Restore(dir);}catch(IOException){conflict=true;}
+        Verify(conflict && File.ReadAllText(path).Contains("changed=1") &&
+               File.Exists(path+".before-medic"),"preserve user modifications");
+        bool refused=false;
+        try{MedicProfile.Apply(new byte[0],1,true);}catch(IOException){refused=true;}
+        Verify(refused,"missing profile settings");
+    }
     [STAThread] static void Main(string[] args) {
+        TestMedics(Path.Combine(Path.GetTempPath(),"BF4-medic-test-"+Guid.NewGuid().ToString("N")));
         Verify(LocalMatch.EffectiveBots(127,false)==63 && LocalMatch.EffectiveBots(64,false)==63 &&
             LocalMatch.EffectiveBots(64,true)==64 && LocalMatch.EffectiveBots(0,false)==0,"seat reservation");
         string[] info={"OK","Offline","59","64","ConquestLarge0","XP0_Metro","0","1","2","1234","1510","0","IN_GAME"};
@@ -85,6 +113,11 @@ internal static class FeatureTests {
         Verify(Marshal.SizeOf(typeof(AutoSprint).GetNestedType("State",BindingFlags.NonPublic))==16,"XInput state");
         string root=AppDomain.CurrentDomain.BaseDirectory;
         string server=Path.Combine(root,"Server");
+        using(var idle=new LocalMatch()){
+            bool blocked=false;
+            try{idle.FinishTrialRound();}catch(InvalidOperationException){blocked=true;}
+            Verify(blocked,"report cannot end a regular match");
+        }
         string original=File.ReadAllText(Path.Combine(server,@"Instance\Admin\Startup.txt"));
         foreach(bool on in new[]{false,true}) {
             BattleMap.All[0].Prepare(server,args[0],"test-only",on);
@@ -133,7 +166,7 @@ internal static class FeatureTests {
             form.ShowInTaskbar=false;
             form.Show();
             form.Refresh();
-            bool found=false, ai=false, sound=false,balance=false,policy=false,limit=false;
+            bool found=false, ai=false, sound=false,balance=false,policy=false,limit=false,medics=false;
             foreach(Control field in form.Controls) {
                 var amount=field as NumericUpDown;
                 if(amount!=null && amount.Maximum==127){
@@ -144,6 +177,7 @@ internal static class FeatureTests {
                 Verify(!field.Text.Contains("复活"),"no respawn control");
                 if(field is CheckBox && field.Text=="屏幕中央圆点准星")found=true;
                 if(field is CheckBox && field.Text=="战术人机（实验）")ai=true;
+                if(field is CheckBox && field.Text=="原包协同救援（实验）")medics=true;
                 var list=field as ComboBox;
                 if(field is CheckBox && field.Text=="动态平衡")balance=true;
                 if(list!=null && list.Items.Contains("仅规则") && list.Items.Contains("GPU (CUDA)")
@@ -153,7 +187,7 @@ internal static class FeatureTests {
             }
             Verify(!found && typeof(Launcher).Assembly.GetType("CenterDot")==null,"no dot UI or overlay");
             Verify(limit && ai && sound,"target limit, tactics and detail controls");
-            Verify(balance && policy,"balance and policy controls");
+            Verify(balance && policy && medics,"balance, policy and medic controls");
             form.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));
             form.Close();
             bmp.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);

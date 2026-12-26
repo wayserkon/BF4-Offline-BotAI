@@ -22,6 +22,10 @@ internal sealed class LocalMatch : IDisposable
     readonly string password=Guid.NewGuid().ToString("N");
     string instance=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Server","OfflinePlay");
     internal bool Trial {get;set;}
+    internal bool NativeMedics {get;set;}
+    internal int TrialMedicLimit {get;set;}
+    internal string RestoreWarning {get;private set;}
+    bool medicProfile;
     internal const int TargetLimit=127, Slots=64;
     internal static int EffectiveBots(int requested,bool trial){
         if(requested<0 || requested>(trial?Slots:TargetLimit))
@@ -33,6 +37,14 @@ internal sealed class LocalMatch : IDisposable
         using(var c=new LocalConsole(25210)){
             c.Send("login.plainText",password);
             return c.Send("admin.listPlayers","all");
+        }
+    }
+    internal void FinishTrialRound(){
+        if(!Trial || !Ready || match==null || match.HasExited || Playing() || Running("BF4OfflinePad"))
+            throw new InvalidOperationException("No unattended trial to finish");
+        using(var c=new LocalConsole(25210)){
+            c.Send("login.plainText",password);
+            c.Send("mapList.runNextRound");
         }
     }
     readonly string advanced=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"OfflineAI\Server");
@@ -95,6 +107,11 @@ internal sealed class LocalMatch : IDisposable
             using(var file=File.OpenRead(Path.Combine(advanced,"bf4_Server_Final.exe")))
                 if(BitConverter.ToString(sha.ComputeHash(file)).Replace("-","")!="160EC988AAD0632946936A21A9AED1C73F5B906161F2D96B2A085EE65CE183BA")
                     throw new IOException("战术人机服务端版本已变化，请切回原版人机。");
+            MedicProfile.Restore(advanced);
+            if(Trial ? TrialMedicLimit>0 : NativeMedics){
+                MedicProfile.Start(advanced,Trial?TrialMedicLimit:Math.Max(1,(bots+3)/4),NativeMedics);
+                medicProfile=true;
+            }
             instance=Path.Combine(advanced,"OfflinePlay");
             SetBots(count);
         }
@@ -185,6 +202,16 @@ internal sealed class LocalMatch : IDisposable
     }
     public void Dispose() {
         if(advisor!=null){advisor.Dispose();advisor=null;}
-        try { Stop(match); } finally {Stop(blaze); match=null; blaze=null;}
+        try { Stop(match); } finally {
+            try{Stop(blaze);}finally{
+                match=null;blaze=null;
+                if(medicProfile){
+                    try{MedicProfile.Restore(advanced);medicProfile=false;}
+                    catch(IOException e){RestoreWarning=e.Message;}
+                    catch(UnauthorizedAccessException e){RestoreWarning=e.Message;}
+                    if(Trial && RestoreWarning!=null)throw new IOException(RestoreWarning);
+                }
+            }
+        }
     }
 }

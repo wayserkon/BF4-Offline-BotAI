@@ -97,6 +97,12 @@ def report(lines):
                       and 5<=int(fields["age"])<=600):
                     counts["near_without_request"]+=1
                     counts["same_without_request"]+=fields["same"]=="1"
+                    # Observed identity, position and health are independent
+                    # of the tactical controller's paddle commands.
+                    if fields["same"]=="1" and fields.get("released") in ("0","1"):
+                        key="with_input" if fields["released"]=="1" else "without_input"
+                        counts["same_"+key]+=1
+                        counts["same_full_hp"]+=float(fields["hp"])>=99.5
         elif entry.startswith("after_defib "):
             counts["redeployed_after_shock"]+=fields["deployed"]=="1"
             counts["same_near_return"]+=fields["same"]=="1" and fields["near"]=="1" and fields["deployed"]=="0"
@@ -140,5 +146,6 @@ if __name__=="__main__":
                   "paddle_lives smoke_lives gap_samples gap_dispatch risk_dispatch",
                   "rescue_jump rescue_smoke rescue_smoke_input smoke_used defib_draw within_6s rescue_exit exit_routes",
                   "bot_returns deploy_returns near_without_request same_without_request",
+                  "same_with_input same_without_input same_full_hp",
                   "dispatch player_dispatch released player_released full_charge_commands same_near_return redeployed_after_shock"):
         print(" ".join(f"{k}={totals[k]}" for k in group.split()))
