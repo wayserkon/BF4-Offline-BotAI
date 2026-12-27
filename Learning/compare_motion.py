@@ -47,6 +47,31 @@ def report(rows, seconds=100):
     return exposure, events
 
 
+def escort_changes(rows, columns, seconds=100):
+    """Compare adjacent 4 Hz observations of automatically moving medics.
+
+    'partner' is the one-based bot slot. Zero covers unpaired medics and
+    player escorts. The goal metric includes other squad orders as well.
+    """
+    mode, enemy, manual, medic, partner, tx, tz = (
+        columns.index(k) for k in ('mode', 'enemy', 'manual', 'medic', 'partner', 'tx', 'tz'))
+    pairs = switches = steps = changes = 0
+    for track in segments(rows[rows[:, 0] >= rows[-1, 0]-seconds]):
+        active = ((track[:, mode] == 3) & (track[:, enemy] == 0) &
+                  (track[:, manual] == 0) & (track[:, medic] > 0))
+        eligible = active[1:] & active[:-1]
+        leader = track[:, partner]
+        paired = eligible & (leader[1:] > 0) & (leader[:-1] > 0)
+        pairs += np.count_nonzero(paired)
+        switches += np.count_nonzero(paired & (leader[1:] != leader[:-1]))
+        goals = track[:, [tx, tz]]
+        shift = np.linalg.norm(np.diff(goals, axis=0), axis=1)
+        valid = eligible & np.isfinite(shift)
+        steps += np.count_nonzero(valid)
+        changes += np.count_nonzero(valid & (shift > 10))
+    return (switches, pairs), (changes, steps)
+
+
 def area_visits(rows, area):
     """First entry per continuous track. Count an exit only after 1 s outside.
 
@@ -81,6 +106,8 @@ def area_visits(rows, area):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tracks', nargs='+')
+    parser.add_argument('--escort', action='store_true',
+                        help='Also read mode, enemy, manual, medic, partner, tx, tz columns')
     parser.add_argument('--area', nargs=5, type=float, metavar=('X','Y','Z','RADIUS','HALF_HEIGHT'),
                         help='Report first visits over the full recording, including interrupted tracks')
     args = parser.parse_args()
@@ -95,3 +122,11 @@ if __name__ == '__main__':
             print(key, len({v[1] for v in values}), round(total, 1), max(values, default=None), share)
         if args.area:
             print('area (slot, seconds, outcome)', list(area_visits(rows, args.area)))
+        if args.escort:
+            with open(path, encoding='utf-8-sig') as stream:
+                columns = stream.readline().strip().split(',')
+            if not set(('mode', 'enemy', 'manual', 'medic', 'partner', 'tx', 'tz')) <= set(columns):
+                parser.error(f'{path} lacks required --escort columns')
+            for label, (count, total) in zip(('partner switch', 'goal shift >10m'),
+                                              escort_changes(rows, columns)):
+                print(label, count, '/', total, f'{100*count/total:.2f}%' if total else 'n/a')

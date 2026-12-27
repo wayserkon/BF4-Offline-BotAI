@@ -118,6 +118,27 @@ static int corner_tests(void){
     REQUIRE(closed.n<BPW_MAX && closed.path[closed.n-1][2]>31);
     for(int k=0;k<closed.n;k++)REQUIRE(bf_floor_link(k?closed.path[k-1]:edge,closed.path[k]));
     fence=0;
+    /* Missing platform. Only a reachable, dry surface at the soldier's
+       actual height may terminate the local search. */
+    BPNCell cells[6*12*12]={0};
+    BPNMap map={12,12,12*12*6,0,0,1,1,cells};
+    int slot=(5*12+4)*6;
+    cells[slot]=(BPNCell){.y=1,.links=1};
+    cells[slot+1]=(BPNCell){.y=0,.links=BPN_WATER|1};
+    REQUIRE(!bpw_mapped(&map,p));
+    cells[slot+2]=(BPNCell){.y=0,.links=1};
+    REQUIRE(bpw_mapped(&map,p));
+    REQUIRE(!bpw_mapped(&map,(float[]){-2,0,5}));
+    cells[(10*12+4)*6+5]=(BPNCell){.y=0,.links=1};
+    bpw_begin(&search,p,1,0,0,1);
+    search.rejoin=&map;search.live=0;closed.n=0;
+    REQUIRE(bpw_search(&search,&closed,BPW_CELLS+1)==1 && closed.n==4);
+    REQUIRE(bpw_mapped(&map,closed.path[closed.n-1]));
+    bpw_begin(&search,p,1,0,0,1);
+    REQUIRE(!search.rejoin);
+    search.rejoin=&map;search.live=0;closed.n=0;floor_missing=1;
+    REQUIRE(bpw_search(&search,&closed,BPW_CELLS+1)==-1 && !closed.n);
+    floor_missing=0;
     return 0;
 }
 static volatile LONG bad,inside;

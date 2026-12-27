@@ -44,6 +44,9 @@ static int bpr_guided(int i,char *so,const float *p){
 static int bpr_trial;
 static void bpr_start(void){
     static unsigned serial;
+#ifdef BP_JOBS
+    if(bpt_enabled && bp_active)bpt_record();
+#endif
     if(!g_nav || g_navBuilding || g_nav->serial==serial)return;
     serial=g_nav->serial;
     bpf_init();

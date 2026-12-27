@@ -6,7 +6,8 @@
     [string]$Lab="$env:LOCALAPPDATA\BF4Offline\tests\engagement-v1",
     [string]$Python="$Lab\training-cu128\Scripts\python.exe",
     [string]$Zig="$Lab\compiler\ziglang\zig.exe",
-    [string]$SourceDir="$Lab\src"
+    [string]$SourceDir="$Lab\src",
+    [switch]$TestCrossings
 )
 $ErrorActionPreference='Stop'
 $env:ZIG_GLOBAL_CACHE_DIR=Join-Path $Lab 'zig-cache'
@@ -18,7 +19,9 @@ if($LASTEXITCODE){throw 'Could not prepare module'}
 Copy-Item -LiteralPath $Policy -Destination "$Folder\frozen.npz"
 & $Python "$PSScriptRoot\spatial.py" $Folder --export "$Folder\frozen.npz"
 if($LASTEXITCODE){throw 'Invalid policy'}
-& $zig cc -DBF_ARENA=1 -DBF_SPATIAL=1 -DBF_SPATIAL_LIVE=1 -std=gnu11 -O2 -shared "$Folder\core.c" "$Folder\chat.c" "$Folder\nav.c" -lws2_32 -o "$Folder\BotModCore.dll"
+$extra = @()
+if($TestCrossings){ $extra += '-DBP_ROUTE_TRIAL=1' }
+& $zig cc @extra -DBF_ARENA=1 -DBF_SPATIAL=1 -DBF_SPATIAL_LIVE=1 -std=gnu11 -O2 -shared "$Folder\core.c" "$Folder\chat.c" "$Folder\nav.c" -lws2_32 -o "$Folder\BotModCore.dll"
 if($LASTEXITCODE){throw 'Could not link module'}
 $strings=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Folder\BotModCore.dll"))
 if($strings.Contains('duel %u') -or $strings.Contains('spX %u') -or $strings.Contains('spD %u')){throw 'Trial telemetry in daily binary'}

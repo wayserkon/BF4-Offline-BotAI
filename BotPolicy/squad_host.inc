@@ -7,8 +7,20 @@ typedef struct {
     float trail[3];
     unsigned at,reported,logAt,mapLog,relief,checked;
     char *body,*reported_enemy;
+    unsigned runningAt,escortAt;
+    char *escortBody;
+    float escortGoal[3];
 } BPTeam;
 static BPTeam bp_team[MAX_BOTS];
+#ifdef BP_JOBS
+#include "pass_trace.h"
+static BPTTrack bpt_tracks[MAX_BOTS];
+static int bpt_enabled;
+#elif defined(BP_TEAM_TEST)
+enum { bpt_enabled=1 };
+#else
+enum { bpt_enabled=0 };
+#endif
 #ifdef BP_ADVISOR
 #include "advisor_host.inc"
 #endif
@@ -44,6 +56,9 @@ static int bp_advancing(const BPWalker *w){
 }
 static void bp_team_update(void){
     unsigned f=H->frame;
+#ifdef BP_JOBS
+    bpt_enabled=g_nav && !g_navBuilding && bpt_map_enabled(g_nav->level);
+#endif
     for(int k=0;k<bp_mark_count;k++)bp_marks[k].assigned=0;
     for(int i=0;i<H->botCount;i++){
         char *pl=H->bots[i],*so=player_soldier(pl);
@@ -83,8 +98,10 @@ static void bp_team_update(void){
         if(!w->who || !w->body || w->team<1 || w->team>2)continue;
         int j=bot_index(w->who);
         if(j>=0){
-            if(w->body==bp_team[j].body && w->speed>=2.5f && w->speed<=9.5f)
+            if(w->body==bp_team[j].body && w->speed>=2.5f && w->speed<=9.5f){
                 running[j]=1;
+                bp_team[j].runningAt=f;
+            }
             continue;
         }
         if(!bp_advancing(w) || player_soldier(w->who)!=w->body ||
@@ -117,6 +134,11 @@ static void bp_team_update(void){
             if(!(d<52))continue;
             float score=bp_escort_cost(d,s->squad>0 && p->squad==s->squad,prev==p->who,
                                        p->moving,p->rush,p->slot<0);
+            /* A short brake at a bend should not make two medics swap
+               runners. Keep the ordinary cost against an advancing player. */
+            if(bpt_enabled && p->slot>=0 && prev==p->who && !p->moving && d<30 &&
+               bp_team[p->slot].runningAt && f-bp_team[p->slot].runningAt<45 &&
+               (!chosen || chosen->slot>=0))score-=12;
             if(score<best){best=score;chosen=p;}
         }
         if(!chosen)continue;
@@ -142,7 +164,10 @@ static int bp_team_move(int i,const float *pos){
     if(!s->mobile || d->enemy || d->manual || g_placeAt[i] || g_reviving[i] ||
        g_rocketVeh[i] || g_nadeAt[i] || g_boardUntil[i] || g_giveOn[i] ||
        bp_since_hit(i)<100 || g_inCover[i] || g_aimPtOn[i]>1)return 0;
-    float goal[3];int have=0;
+    float goal[3];int have=0;char *escort=NULL;
+#ifdef BP_JOBS
+    float approach[3];int following=0;
+#endif
     BPMapOrder order=bp_read_map(i,pos,goal);
     if(order==BP_AVOID)have=1;
     else if(bp_point_order(i,pos,goal))have=1;
@@ -155,6 +180,7 @@ static int bp_team_move(int i,const float *pos){
         BotDrive *leader=DRIVE(j);
         float dist=bp_metres(front->position,pos);
         if(!front->front || leader->mode!=3 || front->team!=s->team)return 0;
+        if(bpt_enabled)escort=front->body;
         float dx=leader->tx-front->position[0],dz=leader->tz-front->position[2];
         if(front->reported && H->frame-front->reported<150){
             dx=front->contact[0]-front->position[0];dz=front->contact[2]-front->position[2];
@@ -166,6 +192,11 @@ static int bp_team_move(int i,const float *pos){
         goal[0]=front->position[0]+(offset*dz-trail*dx)/span;
         goal[2]=front->position[2]-(offset*dx+trail*dz)/span;
         goal[1]=front->position[1];have=1;
+#ifdef BP_JOBS
+        /* Only the ordinary bot escort branch uses the observed path.
+           Player requests, squad orders and emergency actions take priority. */
+        following=bpt_enabled && bpt_follow(bpt_tracks+j,front->body,s->team,H->frame,trail,approach);
+#endif
     } else if(s->front && order==BP_NO_MARK && soldier_health(s->body)>=46 && H->frame>=d->reloadUntil){
         float best=1e6f;
         BPTeam *source=NULL;
@@ -221,8 +252,27 @@ static int bp_team_move(int i,const float *pos){
         }
     }
     if(!have || !g_nav || g_navBuilding)return 0;
-    float p[3];
-    if(!nav_snap(g_nav,goal[0],goal[1],goal[2],p) || bp_metres(goal,p)>4)return 0;
+    float p[3];int snapped=0;
+#ifdef BP_JOBS
+    /* A recorded position may be absent from the grid. Don't snap
+       through the ceiling, fall back to the ordinary offset instead. */
+    snapped=following && nav_snap(g_nav,approach[0],approach[1],approach[2],p) &&
+            fabsf(p[1]-approach[1])<1.1f && bp_metres(approach,p)<2.2f;
+#endif
+    if(!snapped && (!nav_snap(g_nav,goal[0],goal[1],goal[2],p) || bp_metres(goal,p)>4))return 0;
+    if(escort){
+        /* Keep the current leg during a short update burst. Retarget
+           immediately on approach, a floor change or a different order. */
+        if(escort==s->escortBody && H->frame-s->escortAt<60 &&
+           d->mode==3 && d->tx==s->escortGoal[0] && d->tz==s->escortGoal[2] &&
+           fabsf(p[1]-s->escortGoal[1])<.8f && bp_metres(p,s->escortGoal)<8 &&
+           bp_metres(pos,s->escortGoal)>5)
+            memcpy(p,s->escortGoal,12);
+        else{
+            s->escortAt=H->frame;s->escortBody=escort;
+            memcpy(s->escortGoal,p,12);
+        }
+    }else s->escortBody=NULL;
     if(d->mode!=3 || hypotf(p[0]-d->tx,p[2]-d->tz)>4.8f)g_pathN[i]=g_pathAt[i]=0;
     g_hold[i]=0;g_aimPtOn[i]=0;d->aimOn=0;d->on=1;d->mode=3;d->tx=p[0];d->tz=p[2];
     g_driveTy[i]=p[1];g_stopNear[i]=s->medic?2.25f:1.35f;return 1;

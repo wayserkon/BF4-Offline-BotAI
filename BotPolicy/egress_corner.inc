@@ -2,6 +2,8 @@ typedef struct {
     char *life;
     unsigned serial,sample,seen,after,until,advanced,failedAt,published;
     int n,k;
+    int observed,checked;
+    unsigned retryTrack;
     unsigned repairs,probe,hop,look;
     float path[2*(BPL_STEPS+1)][3];
     float failed[3],dest[3],origin[3],point[3],best;

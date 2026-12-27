@@ -9,6 +9,16 @@ typedef struct {
 } BPWWalk;
 static BPWWalk bpw_walk[MAX_BOTS];
 static BPWProgress bpw_progress[MAX_BOTS];
+static int bpw_off_grid(int i,const float *p){
+    BPTTrack *t=bpt_tracks+i;
+    if(!bpn_ready() || t->serial!=g_nav->serial || t->body!=bp_team[i].body ||
+       t->n<9 || H->frame-t->last>=15 || bpw_mapped(&bpn_map,p))return 0;
+    for(int k=t->n-9;k<t->n;k++){
+        const float *q=t->p[k];
+        if(fabsf(q[1]-p[1])>.65f || bpl_range(q,p)>4.5f || bpw_mapped(&bpn_map,q))return 0;
+    }
+    return 1;
+}
 /* The native stuck timer resets on small forward input even when a
    soldier has been pushing sideways for several seconds. Give a short
    verified step precedence over an idle glance, never over an action. */
@@ -18,14 +28,21 @@ static void bpw_release(int i,BotDrive *d){
     if(!bp_active || !g_nav || g_navBuilding || d->mode!=3 || d->manual || d->enemy ||
        d->nact || g_hold[i] || g_reviving[i] || g_giveOn[i] || g_gliding[i] || g_inCover[i] ||
        g_boardUntil[i] || g_repVeh[i] || g_rocketVeh[i] || g_placeAt[i] || g_aimPtOn[i]>1 ||
-       f<d->vaultUntil || f<d->jumpUntil || f<d->sideUntil || f<d->backUntil ||
-       !bp_team[i].mobile || bpw_walk[i].plan.n || bf_exiting(i)){
+       !bp_team[i].mobile){
         s->life=NULL;return;
     }
     char *so=bp_team[i].body;
     const float *p=bp_team[i].position;
     if(!so || !sane_pos(p) || hypotf(d->tx-p[0],d->tz-p[2])<4.5f){s->life=NULL;return;}
-    if(!bpw_stalled(s,so,p,f) && f>=s->until)return;
+    /* A vault or sidestep may achieve no displacement. Keep measuring
+       across those attempts, but never replace their inputs mid-action. */
+    int stalled=bpw_stalled(s,so,p,f);
+    if(f<d->vaultUntil || f<d->jumpUntil || f<d->sideUntil || f<d->backUntil ||
+       bpw_walk[i].plan.n || bf_exiting(i)){
+        if(!bpt_enabled)s->life=NULL;
+        s->until=0;return;
+    }
+    if(!stalled && f>=s->until)return;
     float yaw,actual[3];
     if(player_soldier(H->bots[i])!=so || player_vehicle(H->bots[i]) ||
        !safe_read(so+OFF_SOLDIER_POS,actual,12) || !sane_pos(actual) ||
@@ -104,7 +121,19 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
         memcpy(a->anchor,p,12);a->sample=f;
         return 0;
     }
-    if(bpl_range(a->anchor,p)>.52f || fabsf(p[1]-a->anchor[1])>.5f){
+    static unsigned spent;
+#ifdef BP_ROUTE_TRIAL
+    if(!a->pending && f>=a->retry && f!=spent && (f+i)%15==0 && bpw_off_grid(i,p)){
+        float dx=d->tx-p[0],dz=d->tz-p[2],len=hypotf(dx,dz);
+        if(len>4 && !player_vehicle(H->bots[i])){
+            spent=f;a->retry=f+90;a->pending=f;
+            bpw_begin(&a->search,p,dx/len,dz/len,0,i&1?1:-1);
+            a->search.rejoin=&bpn_map;a->search.live=0;
+        }
+    }
+#endif
+    if(!(a->pending && a->search.rejoin) &&
+       (bpl_range(a->anchor,p)>.52f || fabsf(p[1]-a->anchor[1])>.5f)){
         memcpy(a->anchor,p,12);a->sample=f;return 0;
     }
     if(a->pending){
@@ -112,7 +141,7 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
         static int remaining;
         BPWSearch *s=&a->search;
         if(f-a->pending>55 || bpl_range(p,s->cell[0].p)>.76f || fabsf(p[1]-s->cell[0].p[1])>.65f ||
-           bpr_guided(i,so,p)){
+           (!s->rejoin && bpr_guided(i,so,p))){
             a->pending=0;return 0;
         }
         if(at!=f){at=f;remaining=12;}
@@ -128,7 +157,6 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
         }
         goto commit;
     }
-    static unsigned spent;
     if(f-a->sample<23 || f<a->retry || f==spent)return 0;
     if(bpr_guided(i,so,p)){a->retry=f+25;return 0;}
     float dx=*x-p[0],dz=*z-p[2],len=hypotf(dx,dz);

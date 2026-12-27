@@ -59,6 +59,7 @@ typedef struct {
 } BPWCell;
 typedef struct {
     BPWCell cell[BPW_CELLS];
+    const BPNMap *rejoin;
     unsigned char seen[BPW_CELLS];
     int head,n,first;
     float nx,nz,gap;
@@ -66,6 +67,7 @@ typedef struct {
     int parallel,live;
 } BPWSearch;
 static void bpw_begin(BPWSearch *s,const float *p,float nx,float nz,float gap,int first){
+    s->rejoin=NULL;
     s->head=0;s->n=1;s->first=first;
     s->nx=nx;s->nz=nz;s->gap=gap;
     s->parallel=0;s->live=3;
@@ -73,6 +75,19 @@ static void bpw_begin(BPWSearch *s,const float *p,float nx,float nz,float gap,in
     s->seen[BPW_BACK*BPW_WIDTH+BPW_SIDE]=1;
     s->cell[0]=(BPWCell){.parent=-1};
     memcpy(s->cell[0].p,p,12);
+}
+/* A nearby XZ cell can belong to a platform above us, or the floor below.
+   Check all six layers of the nearest cell before trusting that surface. */
+static int bpw_mapped(const BPNMap *m,const float *p){
+    if(!m->v || !isfinite(p[0]+p[1]+p[2]))return 0;
+    int x=(int)floorf((p[0]-m->x)/m->step+.5f);
+    int z=(int)floorf((p[2]-m->z)/m->step+.5f);
+    if((unsigned)x>=m->w || (unsigned)z>=m->h)return 0;
+    const BPNCell *cell=m->v+6*(x+m->w*z);
+    for(int k=0;k<6;k++)
+        if(cell[k].links && !(cell[k].links&BPN_WATER) &&
+           fabsf(cell[k].y-p[1])<.6f)return 1;
+    return 0;
 }
 /* For a long wall, check a strip set back from protruding posts. Both
    sides advance together so the first viable opening wins. Every step,
@@ -121,7 +136,9 @@ static int bpw_search(BPWSearch *s,BPWPath *out,int budget){
             BPWCell *v=s->cell+k;
             *v=(BPWCell){.x=x,.z=z,.parent=parent,.depth=u->depth+1};
             memcpy(v->p,hit,12);
-            if(a<s->gap+1.25f)continue;
+            if(s->rejoin){
+                if(a*a+b*b<16 || !bpw_mapped(s->rejoin,hit))continue;
+            }else if(a<s->gap+1.25f)continue;
             out->n=v->depth;out->k=0;
             for(int t=out->n-1;t>=0;t--){
                 memcpy(out->path[t],s->cell[k].p,12);

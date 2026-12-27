@@ -8,6 +8,7 @@
 #include "handling.h"
 #include "duel.h"
 #define MAX_BOTS 8
+#define BP_TEAM_TEST 1
 #define OFF_FLAG_OWNER 0
 #define OFF_SOLDIER_POS 0
 #define EXE(n) (n)
@@ -97,6 +98,21 @@ int main(void){
     bp_team_update();
     CHECK(bp_team[5].medic && bp_team[5].partner>0 && bp_team[5].partner<=5);
     CHECK(bp_team_move(5,actors[5]) && drive[5].tx<20);
+    {
+        BPTeam *medic=bp_team+5,*runner=bp_team+medic->partner-1;
+        float old=drive[5].tx;
+        CHECK(medic->escortBody==runner->body);
+        runner->position[0]+=3;
+        host.frame+=15;
+        CHECK(bp_team_move(5,actors[5]) && drive[5].tx==old);
+        host.frame+=45;
+        CHECK(bp_team_move(5,actors[5]) && fabsf(drive[5].tx-old-3)<.01f);
+        runner->position[0]-=3;
+        runner->position[1]+=1.5f;
+        CHECK(bp_team_move(5,actors[5]) && drive[5].tx==old);
+        runner->position[1]-=1.5f;
+        host.frame=1200;
+    }
     CHECK(bp_flags[0].state[1]==BP_OWN && bp_flags[0].close[1]==6);
     bp_walk[6]=(BPWalker){.team=1,.who=(char*)actors[7],.body=(char*)actors[7],.pos={35,0,24}};
     bp_walk_count=7;

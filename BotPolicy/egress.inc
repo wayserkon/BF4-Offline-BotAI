@@ -4,6 +4,33 @@
 #include "egress_corner.inc"
 static BPLState bpl_state[MAX_BOTS];
 #include "wall_pass_host.inc"
+static void bpt_record(void){
+    for(int j=0;j<H->botCount;j++){
+        BPTeam *s=bp_team+j;
+        bpt_sample(bpt_tracks+j,s->mobile && !g_gliding[j]?s->body:NULL,s->team,
+                   g_nav->serial,H->frame,s->position);
+    }
+}
+static int bpt_link(const float *p,const float *q){
+    return bpl_range(p,q)<=3.8f && bf_floor_link(p,q) && nav_segment_clear(nav_ray,p,q);
+}
+static int bpt_try(int i,BPLState *a,const float *p,const float *goal,unsigned f){
+#ifndef BP_ROUTE_TRIAL
+    return 0;
+#else
+    static unsigned spent;
+    if(spent==f || f<a->retryTrack)return 0;
+    spent=f;
+    BPTExit best={0};
+    for(int j=0;j<H->botCount;j++)if(j!=i && bp_team[j].mobile &&
+        bpt_tracks[j].body==bp_team[j].body)
+        bpt_consider(&best,bpt_tracks+j,bp_team[i].team,a->serial,f,p,goal);
+    if(!best.n || !bpt_link(p,best.p[0]))return 0;
+    memcpy(a->path,best.p,best.n*sizeof best.p[0]);
+    a->n=best.n;a->observed=1;a->checked=0;a->retryTrack=f+600;
+    return 1;
+#endif
+}
 typedef struct {unsigned at,serial;int team;float from[3],to[3];} BPLPass;
 static BPLPass bpl_passes[48];
 static unsigned bpl_pass;
@@ -76,9 +103,12 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
         if(task->at!=sent || !bpn_fresh(slot,so,p,12) || task->result<2 ||
            q->n>BPL_STEPS+1 || player_vehicle(H->bots[i])){a->after=f+80;return 0;}
         for(int k=1;k<q->n;k++)if(!bpl_edge(q->path[k-1],q->path[k])){a->after=f+65;return 0;}
+        a->observed=0;
         /* Keep each tread through a floor change. A clear ray across a
            stairwell says nothing about support under the straight line. */
-        if(bpl_layered(&bpn_map,q,p[1])){
+        if(bpt_try(i,a,p,q->goal,f)){
+            if(bpg_trial)bot_log("egress: observed b=%d steps=%d",i,a->n);
+        }else if(bpl_layered(&bpn_map,q,p[1])){
             a->n=q->n;
             for(int k=0;k<q->n;k++)bpn_pos(&bpn_map,q->path[k],a->path[k]);
         }else a->n=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],q->path,q->n,
@@ -86,7 +116,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
         if(a->n<1){a->n=0;a->after=f+65;return 0;}
         a->k=0;a->best=1000;a->repairs=a->probe=a->hop=a->look=0;
         memcpy(a->origin,p,12);memcpy(a->dest,a->path[a->n-1],12);
-        a->advanced=f;a->until=f+fminf(1060,180+24*q->n);
+        a->advanced=f;a->until=f+fminf(1060,180+24*(a->observed?a->n:q->n));
         bf_exit[i].until=0;
         bot_log("egress: start b=%d peers=%d steps=%d rise=%.1f",i,q->peers,a->n,a->dest[1]-p[1]);
     }
@@ -95,6 +125,15 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
             memcpy(a->point,a->path[a->k],12);
             float r=bpl_range(p,a->point),dy=fabsf(a->point[1]-p[1]);
             int last=a->k+1==a->n;
+            if(a->observed && a->checked!=a->k){
+                if(r<.55f && dy<.65f){a->advanced=f;a->best=1000;continue;}
+                if(!bpt_link(p,a->point)){
+                    /* Leave the loop history intact so the next query
+                       can immediately use the regular route search. */
+                    a->n=0;g_pathAt[i]=0;return 0;
+                }
+                a->checked=a->k;
+            }
             if(!last && r<3.2f && dy<1 && f>=a->look){
                 a->look=f+10;
                 float *q=a->path[a->k+1];
@@ -108,7 +147,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
             }
             int bend=!last && r>.54f && r<=1.32f &&
                      !nav_segment_clear(nav_ray,p,a->path[a->k+1]);
-            if(r>(last?2.f:1.32f) || dy>1.15f || bend){
+            if(r>(a->observed?.55f:last?2.f:1.32f) || dy>(a->observed?.65f:1.15f) || bend){
                 if(r+dy+.55f<a->best){a->best=r+dy;a->advanced=f;}
                 if(f>a->until || f-a->advanced>144 || r>55 || dy>8){
                     bpl_finish(i,a,f,p,0);return 0;
@@ -123,7 +162,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
                     if(!a->hop && r>1.3f && dy<.7f && !g_prone[i] &&
                        bp_jump_lane(i,d,p,atan2f(a->point[0]-p[0],a->point[2]-p[2]),1)){
                         a->hop=1;a->probe=f+42;
-                    }else if(a->repairs<2 && bpl_bridge(i,a,p,f)){
+                    }else if(!a->observed && a->repairs<2 && bpl_bridge(i,a,p,f)){
                         a->advanced=f;a->best=1000;a->repairs++;
                         a->k--;continue;
                     }

@@ -2,7 +2,24 @@ import unittest
 
 import numpy as np
 
-from compare_motion import area_visits
+from compare_motion import area_visits, escort_changes
+
+
+class EscortTests(unittest.TestCase):
+    def test_continuous_pairs(self):
+        columns = 'sec count slot life team x y z yaw hp mode enemy manual medic partner tx tz'.split()
+        data = np.zeros((10, len(columns)))
+        data[:, 0] = np.arange(10)*.25
+        data[:, 10] = 3
+        data[:, 13] = 1
+        data[:, 14] = [1, 1, 2, 0, 3, 4, 5, 6, 7, 8]
+        data[:, 15] = [0, 10, 21, 22, 23, 50, 70, 80, 90, 110]
+        data[5, 11] = 1
+        data[7, 12] = 1
+        data[9, 3] = 1
+        self.assertEqual(escort_changes(data, columns), ((1, 2), (1, 4)))
+        data[:, 13] = 0
+        self.assertEqual(escort_changes(data, columns), ((0, 0), (0, 0)))
 
 
 class AreaTests(unittest.TestCase):

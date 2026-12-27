@@ -2,6 +2,7 @@
 #include "path_search.h"
 #include "gap.h"
 #include "egress.h"
+#include "pass_trace.h"
 #include "approach.h"
 #include "placement.h"
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"path failure %d\n",__LINE__);return 1;}}while(0)
@@ -79,7 +80,50 @@ static int trial(const char *path){
     REQUIRE(n==240);
     nav_free(g);free(m.v);return 0;
 }
+static int test_crossings(void){
+    REQUIRE(bpt_map_enabled("MP_Prison_ConquestLarge0"));
+    REQUIRE(!bpt_map_enabled(NULL));
+#ifndef BP_ROUTE_TRIAL
+    REQUIRE(!bpt_map_enabled("XP0_Metro_ConquestLarge0"));
+    REQUIRE(!bpt_map_enabled("MP_Prison_ConquestLarge01"));
+    REQUIRE(!bpt_map_enabled("MP_Prison_RushLarge0"));
+#endif
+    BPTTrack track={0};
+    BPTExit crossing={0};
+    float entry[]={0,0,0},goal[]={20,0,0},mate[3];
+    for(int i=0;i<=40;i++)
+        bpt_sample(&track,&track,1,8,15*i,(float[]){(i-30)*1.5f,0,0});
+    REQUIRE(track.n==BPT_HISTORY);
+    bpt_consider(&crossing,&track,2,8,600,entry,goal);
+    bpt_consider(&crossing,&track,1,9,600,entry,goal);
+    bpt_consider(&crossing,&track,1,8,615,entry,goal);
+    bpt_consider(&crossing,&track,1,8,600,(float[]){0,3,0},goal);
+    bpt_consider(&crossing,&track,1,8,600,entry,(float[]){-20,0,0});
+    REQUIRE(!crossing.n);
+    bpt_consider(&crossing,&track,1,8,600,entry,goal);
+    REQUIRE(crossing.n>1 && crossing.p[crossing.n-1][0]>=9);
+    REQUIRE(bpt_follow(&track,&track,1,600,7.5f,mate) && mate[0]==7.5f);
+    REQUIRE(!bpt_follow(&track,&track,1,615,7.5f,mate));
+    REQUIRE(!bpt_follow(&track,&crossing,1,600,7.5f,mate));
+    bpt_sample(&track,&track,1,8,615,(float[]){15,3,0});
+    REQUIRE(track.n==1);
+    bpt_sample(&track,&track,1,8,630,(float[]){16,3,0});
+    REQUIRE(track.n==2);
+    bpt_sample(&track,&crossing,1,8,645,(float[]){17,3,0});
+    REQUIRE(track.n==1);
+    bpt_sample(&track,NULL,1,8,660,NULL);
+    REQUIRE(!track.n);
+    for(int i=0;i<=8;i++)bpt_sample(&track,&track,1,8,15*i,
+        (float[]){fminf(i,4),.3f*i,fmaxf(0,i-4)});
+    REQUIRE(bpt_follow(&track,&track,1,120,5,mate));
+    REQUIRE(mate[0]==3 && mate[2]==0 && fabsf(mate[1]-.9f)<.01f);
+    for(int i=0;i<=8;i++)bpt_sample(&track,&track,1,8,15*i,
+        (float[]){4-abs(i-4),0,0});
+    REQUIRE(!bpt_follow(&track,&track,1,120,7,mate));
+    return 0;
+}
 int main(int argc,char **argv){
+    REQUIRE(!test_crossings());
     BPNCell road[17*5*6]={0};
     BPNMap lanes={17,5,17*5*6,0,0,2,1,road};
     for(int i=0;i<16;i++){
