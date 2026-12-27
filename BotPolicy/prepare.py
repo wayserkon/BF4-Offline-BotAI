@@ -894,7 +894,7 @@ def main():
     nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
-                 "placement.h","beacon.inc","egress.h","egress.inc",
+                 "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc",
                  "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc",
                  "pursuit.h","pursuit.inc","pursuit_weights.h",
                  "gap.h","gap_scan.h","gap.inc","gap_weights.h","formation_weights.h","field_returns.h"):

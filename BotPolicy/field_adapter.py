@@ -167,7 +167,9 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
 """
     before(809,"static void bp_bend(int,BotDrive *,const float *,float,float,float);")
     before(866,"    if(!fine && !last)bp_bend(i,d,pos,wx,wz,yaw);")
+    lines[869-1]=lines[869-1].replace("d->strafe = r;", "d->strafe = bp_strafe_input(r);")
     before(809,"static int bf_exiting(int);")
+    before(809,"#if defined(BF_SPATIAL_LIVE) && defined(BF_SPATIAL) && defined(BF_ARENA)\nstatic void bpl_motion(int,char *,const float *,BotDrive *,float,float);\n#endif")
     before(809,"static void bpu_goal(int,char *,const float *,float *,float *,float *);\nstatic int bpu_skip(int,const float *);")
     before(826,"    bpu_goal(i,so,pos,&tx,&ty,&tz);")
     before(809,"static BPOrbit bp_orbits[MAX_BOTS];")
@@ -182,7 +184,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
             g_pathAt[i]=0;bot_log("motion: replan b=%d",i);
         }
         if(dx*dx+dz*dz>.04f){
-            d->fwd=cosf(shortArc);d->strafe=sinf(shortArc);
+            d->fwd=cosf(shortArc);d->strafe=bp_strafe_input(sinf(shortArc));
             d->turn=fmaxf(-.55f,fminf(.55f,TURN_SIGN*shortArc*.57f));
             d->sprint=d->fwd>.94f && H->frame>=d->reloadUntil;
             return;
@@ -196,9 +198,13 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
         if(len>.03f){
             float speed=len<.72f?.64f:1.f;
             d->fwd=speed*(dx*sinf(yaw)+dz*cosf(yaw))/len;
-            d->strafe=speed*(dx*cosf(yaw)-dz*sinf(yaw))/len;
+            float tangent=speed*(dx*cosf(yaw)-dz*sinf(yaw))/len;
+            d->strafe=bp_strafe_input(tangent);
             d->turn=fmaxf(-1,fminf(1,TURN_SIGN*err*.58f));
             d->sprint=d->fwd>.95f && len>2.3f && H->frame>=d->reloadUntil;
+#if defined(BF_SPATIAL_LIVE) && defined(BF_SPATIAL) && defined(BF_ARENA)
+            bpl_motion(i,so,pos,d,yaw,tangent);
+#endif
             return;
         }
     }
@@ -208,7 +214,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
         float len=hypotf(dx,dz);
         if(len>.05f){
             float forward=(dx*sinf(yaw)+dz*cosf(yaw))/len;
-            d->fwd=forward;d->strafe=(dx*cosf(yaw)-dz*sinf(yaw))/len;
+            d->fwd=forward;d->strafe=bp_strafe_input((dx*cosf(yaw)-dz*sinf(yaw))/len);
             d->turn=fmaxf(-1,fminf(1,TURN_SIGN*err*.48f));
             d->sprint=forward>.94f && len>2.3f && H->frame>=d->reloadUntil;
             return;

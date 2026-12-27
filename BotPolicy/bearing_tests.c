@@ -3,6 +3,14 @@
 #include <stdio.h>
 #include "bearing.h"
 int main(void){
+    assert(bp_strafe_input(1)==-1 && bp_strafe_input(-1)==1);
+    for(int j=-360;j<=360;j+=5)for(int k=0;k<360;k+=7){
+        float yaw=j*.017453293f,dx=sinf(k*.017453293f),dz=cosf(k*.017453293f);
+        float forward=dx*sinf(yaw)+dz*cosf(yaw);
+        float side=bp_strafe_input(dx*cosf(yaw)-dz*sinf(yaw));
+        assert(fabsf(forward*sinf(yaw)-side*cosf(yaw)-dx)<.00001f);
+        assert(fabsf(forward*cosf(yaw)+side*sinf(yaw)-dz)<.00001f);
+    }
     BPTurn s={0};
     int a=1,b=2;
     float e=bp_arc(&s,&a,10,-6.02f,-.23f,1);

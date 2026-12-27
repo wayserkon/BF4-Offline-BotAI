@@ -126,7 +126,7 @@ static int bp_walk_to_body(int i,BotDrive *d,const float *p,float yaw){
     float speed=dist<1.4f?.70f:1.f;
     float turn=atan2f(side,forward);
     turn=bp_arc(bp_nav_turn+i,player_soldier(H->bots[i]),H->frame,yaw+turn,yaw,1);
-    d->fwd=speed*fmaxf(.18f,forward);d->strafe=speed*side;d->sprint=0;
+    d->fwd=speed*fmaxf(.18f,forward);d->strafe=bp_strafe_input(speed*side);d->sprint=0;
     d->turn=fmaxf(-1,fminf(1,TURN_SIGN*turn*.56f));
     return 1;
 }

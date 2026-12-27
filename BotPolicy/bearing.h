@@ -1,5 +1,11 @@
 #pragma once
 #include <math.h>
+/* World bearing is atan2(dx,dz). The tangent towards increasing yaw
+   points to the soldier's left. The host's positive strafe moves right.
+   Convert only at the input boundary, never for turn or clearance math. */
+static inline float bp_strafe_input(float tangent){
+    return -tangent;
+}
 typedef struct {
     unsigned frame,blocked,until;
     float goal;

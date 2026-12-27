@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "medic.h"
+#include "bearing.h"
 #define MAX_BOTS 3
 #define DOWNED_WINDOW_FRAMES 600u
 #define TURN_SIGN 1
@@ -60,6 +61,12 @@ int main(void){
     smoke=0;count=2;drives[1].act[0]=ACT_FIRE;
     CHECK(bp_rescue_lane(0,me,&e,&run)&BP_EXPOSED);
     drives[0].manual=1;g_reviving[0]=1;g_revTarget[0]=&e;
+    drives[0].mode=1;
+    for(int sign=-1;sign<=1;sign+=2){
+        e.pos[0]=sign*1.5f;
+        CHECK(bp_walk_to_body(0,drives,me,0) && sign*drives[0].strafe<0);
+    }
+    e.pos[0]=0;drives[0]=(BotDrive){.manual=1};
     bp_rescue[0].style=BP_PLAYER;bp_rescue_path[0]=(BPRescueProgress){2.6f,100};
     bp_screening[0]=100;bp_screen_until[0]=265;
     bp_paddles(0,drives,H->bots[0],&e,me);

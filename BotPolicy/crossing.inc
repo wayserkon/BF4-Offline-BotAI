@@ -147,7 +147,7 @@ static void bp_cross_drive(int i,BotDrive *d){
     if(attack){
         d->sprint=0;
         d->fwd=b->attack==BPE_LEAP?.85f:.46f;
-        d->strafe=b->slide*(b->attack==BPE_LOW?.63f:.94f);
+        d->strafe=bp_strafe_input(b->slide*(b->attack==BPE_LOW?.63f:.94f));
         if(fight)g_fightCrouch[i]=b->attack==BPE_LOW;
     }else{
         float side=b->lateral*b->slide;
@@ -155,6 +155,6 @@ static void bp_cross_drive(int i,BotDrive *d){
         float ahead=dx*sinf(yaw)+dz*cosf(yaw),right=dx*cosf(yaw)-dz*sinf(yaw);
         if(remaining<3 || hypotf(d->tx-b->routeX,d->tz-b->routeZ)>.6f ||
            ahead+side*right<.6f*remaining)return;
-        d->fwd=1;d->sprint=1;d->strafe=side;
+        d->fwd=1;d->sprint=1;d->strafe=bp_strafe_input(side);
     }
 }

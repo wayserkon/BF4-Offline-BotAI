@@ -23,7 +23,7 @@ static void bp_bend(int i,BotDrive *d,const float *p,float x,float z,float yaw){
     float across=(dx*cosf(yaw)-dz*sinf(yaw))/r;
     if(along<.96f){
         d->sprint=0;
-        d->fwd=along;d->strafe=across;
+        d->fwd=along;d->strafe=bp_strafe_input(across);
     }
     if(r>3.4f || x!=w[0] || z!=w[2] || fabsf(w[1]-p[1])>1.5f)return;
     float vx=w[3]-x,vz=w[5]-z,h=hypotf(vx,vz);
@@ -36,7 +36,7 @@ static void bp_bend(int i,BotDrive *d,const float *p,float x,float z,float yaw){
     float angle=remainderf(atan2f(across,along)+turn,6.2831853f);
     d->turn=fmaxf(-1,fminf(1,TURN_SIGN*angle*.55f));
     d->sprint=along>.96f && r>2.5f && H->frame>=d->reloadUntil;
-    d->fwd=along;d->strafe=across;
+    d->fwd=along;d->strafe=bp_strafe_input(across);
 }
 static void bp_wall_init(void){
     bp_clearance=bp_nav_seed[2];

@@ -142,6 +142,6 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
     if(!(len>.65f && len<5) || fabsf(o->goal[1]-me[1])>1.f){o->action=0;return 0;}
     d->sprint=0;
     d->fwd=.91f*(a*sinf(yaw)+b*cosf(yaw))/len;
-    d->strafe=.91f*(a*cosf(yaw)-b*sinf(yaw))/len;
+    d->strafe=bp_strafe_input(.91f*(a*cosf(yaw)-b*sinf(yaw))/len);
     return 1;
 }

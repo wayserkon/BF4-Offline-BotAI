@@ -1,22 +1,36 @@
 /* Local recovery owns steering only. Orders, combat and the deployment
    destination stay with the main game. Queue immutable jobs in the same
    pool as the regular path and squad planners. */
-typedef struct {
-    char *life;
-    unsigned serial,sample,seen,after,until,advanced,failedAt,published;
-    int n,k;
-    unsigned dodge,probe;
-    float side[3];
-    float path[2*(BPL_STEPS+1)][3];
-    float failed[3],dest[3],origin[3],point[3],best;
-    BPLTrail trail;
-} BPLState;
+#include "egress_corner.inc"
 static BPLState bpl_state[MAX_BOTS];
 typedef struct {unsigned at,serial;int team;float from[3],to[3];} BPLPass;
 static BPLPass bpl_passes[48];
 static unsigned bpl_pass;
+static int bp_jump_lane(int,BotDrive *,const float *,float,int);
+/* Compare actual displacement with the requested movement axes over
+   short, uninterrupted windows. Only enabled in unattended trials. */
+typedef struct {char *life;unsigned last;int n;float p[3],fx,fz,sx,sz;} BPLProbe;
+static BPLProbe bpl_probes[MAX_BOTS];
+static void bpl_motion(int i,char *so,const float *p,BotDrive *d,float yaw,float tangent){
+    if(!bpg_trial)return;
+    BPLProbe *a=bpl_probes+i;
+    if(a->last+1!=H->frame || a->life!=so)a->n=0;
+    if(a->n==12){
+        float dx=p[0]-a->p[0],dz=p[2]-a->p[2];
+        if(hypotf(dx,dz)<2.5f)
+            bot_log("egress: axes %.3f %.3f %.3f %.3f %.3f %.3f",a->fx/12,a->fz/12,a->sx/12,a->sz/12,dx,dz);
+        a->n=0;
+    }
+    if(!a->n){*a=(BPLProbe){.life=so};memcpy(a->p,p,12);}
+    a->last=H->frame;a->n++;
+    a->fx+=d->fwd*sinf(yaw);a->fz+=d->fwd*cosf(yaw);
+    a->sx+=tangent*cosf(yaw);a->sz-=tangent*sinf(yaw);
+}
 static void bpl_finish(int i,BPLState *a,unsigned f,const float *p,int ok){
     if(!ok){
+        if(bpg_trial)bot_log("egress: stall b=%d k=%d/%d p=%.1f,%.1f,%.1f w=%.1f,%.1f,%.1f clear=%d",
+            i,a->k,a->n,p[0],p[1],p[2],a->point[0],a->point[1],a->point[2],
+            nav_segment_clear(nav_ray,p,a->point));
         /* Penalize the actual obstruction, not a distant waypoint behind it. */
         float t=fminf(1,2.5f/fmaxf(.01f,bpl_range(p,a->point)));
         for(int j=0;j<3;j++)a->failed[j]=p[j]+t*(a->point[j]-p[j]);
@@ -68,7 +82,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
         }else a->n=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],q->path,q->n,
                                  a->path[0],2*(BPL_STEPS+1),~0ULL);
         if(a->n<1){a->n=0;a->after=f+65;return 0;}
-        a->k=0;a->best=1000;a->dodge=0;
+        a->k=0;a->best=1000;a->repairs=a->probe=a->hop=a->look=0;
         memcpy(a->origin,p,12);memcpy(a->dest,a->path[a->n-1],12);
         a->advanced=f;a->until=f+fminf(1060,180+24*q->n);
         bf_exit[i].until=0;
@@ -79,6 +93,16 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
             memcpy(a->point,a->path[a->k],12);
             float r=bpl_range(p,a->point),dy=fabsf(a->point[1]-p[1]);
             int last=a->k+1==a->n;
+            if(!last && r<3.2f && dy<1 && f>=a->look){
+                a->look=f+10;
+                float *q=a->path[a->k+1];
+                /* Rejoin the next leg as soon as both shoulders fit.
+                   Check support so this cannot shortcut across a pit. */
+                if(fabsf(q[1]-p[1])<.8f && bpl_range(p,q)<=4.5f && bf_floor_link(p,q) &&
+                   nav_segment_clear(nav_ray,p,q)){
+                    a->advanced=f;a->best=1000;continue;
+                }
+            }
             int bend=!last && r>.54f && r<=1.32f &&
                      !nav_segment_clear(nav_ray,p,a->path[a->k+1]);
             if(r>(last?2.f:1.32f) || dy>1.15f || bend){
@@ -86,32 +110,19 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
                 if(f>a->until || f-a->advanced>144 || r>55 || dy>8){
                     bpl_finish(i,a,f,p,0);return 0;
                 }
-                /* A 2 m nav cell can put a waypoint just inside a corner.
-                   Try only physics-checked offsets with an onward exit. */
-                if(f-a->advanced>=33 && f>=a->probe && r>.45f && dy<1.45f){
-                    a->probe=f+58;
-                    float dx=(a->point[0]-p[0])/r,dz=(a->point[2]-p[2])/r;
-                    float q[]={p[0]+dx*2.4f,p[1],p[2]+dz*2.4f};
-                    if(r<2.4f && a->k+1<a->n && bpl_range(p,a->path[a->k+1])<4 &&
-                       bf_floor_link(p,a->path[a->k+1])){
-                        a->advanced=f;a->best=1000;continue;
+                if(f-a->advanced>=27 && f>=a->probe){
+                    a->probe=f+15;
+                    if(!a->hop && r>1.3f && dy<.7f && !g_prone[i] &&
+                       bp_jump_lane(i,d,p,atan2f(a->point[0]-p[0],a->point[2]-p[2]),1)){
+                        a->hop=1;a->probe=f+42;
+                    }else if(a->repairs<2 && bpl_bridge(i,a,p,f)){
+                        a->advanced=f;a->best=1000;a->repairs++;
+                        a->k--;continue;
                     }
-                    for(int j=0;j<2;j++){
-                        float offset=(i+j)&1?1.18f:-1.18f;
-                        float u[]={p[0]+.63f*dx+offset*dz,p[1]+.65f,p[2]+.63f*dz-offset*dx};
-                        float v[]={u[0],p[1]-.75f,u[2]},hit[3],normal[3];
-                        if(ray_hit(u,v,hit,normal)<=0 || normal[1]<.72f || !sane_pos(hit) ||
-                           nav_is_water(g_nav,hit[0],hit[1],hit[2]) || !bf_floor_link(p,hit) ||
-                           !bf_floor_link(hit,r>2.4f?q:a->point))continue;
-                        memcpy(a->side,hit,12);a->dodge=f+26;break;
-                    }
-                }
-                if(f<a->dodge && bp_metres(p,a->side)>.45f){
-                    *x=a->side[0];*z=a->side[2];return 1;
                 }
                 *x=a->point[0];*z=a->point[2];return 1;
             }
-            a->advanced=f;a->best=1000;a->dodge=0;
+            a->advanced=f;a->best=1000;
         }
         bpl_finish(i,a,f,p,1);return 0;
     }

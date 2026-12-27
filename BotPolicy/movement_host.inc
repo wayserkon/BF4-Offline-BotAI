@@ -54,7 +54,7 @@ static int bp_footwork(int i,BotDrive *d,char *so,char *foe,const float *me,
         if(plan<0)return 0;
         if(!room && (plan==1 || plan==3))return 0;
         if(plan==2 && (hp<38 || range<6 || (s->medic && (s->partner || s->human))))plan=0;
-        m->plan=plan+1;m->sign=room?sign:0;m->until=f+15;
+        m->plan=plan+1;m->sign=room?(int)bp_strafe_input(sign):0;m->until=f+15;
         bp_box->moves++;
         if(!m->logAt || f-m->logAt>=180){
             bot_log("policy: duel bot=%d rank=%d move=%d support=%d lane=%d",i,

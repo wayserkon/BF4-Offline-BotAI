@@ -27,15 +27,40 @@ static struct {int mobile;float position[3];} bp_team[MAX_BOTS];
 static int bp_active=1,wall_closed,floor_missing,low_ceiling;
 static unsigned bf_mix(unsigned x){return x*31337u;}
 static int sane_pos(const float *p){return isfinite(p[0]+p[1]+p[2]);}
-static int bf_floor_link(const float *a,const float *b){return !wall_closed;}
+static int corner_gate;
+static int bf_floor_link(const float *a,const float *b){
+    if(corner_gate && b[2]>10)return corner_gate==1 && a[2]>7;
+    return !wall_closed;
+}
 static int bf_line_open(const float *a,const float *b){return !low_ceiling;}
 static int ray_hit(const float *a,const float *b,float *hit,float *normal){
     hit[0]=a[0];hit[1]=0;hit[2]=a[2];normal[1]=1;
     return !floor_missing;
 }
 #include "openings.inc"
+#include "egress_corner.inc"
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"pool failure %d\n",__LINE__);return 1;}}while(0)
 static DWORD owner;
+static int corner_tests(void){
+    const float p[]={4,0,5};
+    BPLState initial={.n=2,.point={4,0,11},.path={{4,0,11},{4,0,14}}};
+    BPLState a=initial;
+    floor_missing=1;
+    REQUIRE(!bpl_bridge(0,&a,p,1) && a.n==2);
+    floor_missing=0;
+    corner_gate=2; /* Last stretch blocked beyond the local probes. */
+    REQUIRE(!bpl_bridge(0,&a,p,2) && !memcmp(a.path,initial.path,sizeof a.path));
+    corner_gate=1;
+    REQUIRE(bpl_bridge(0,&a,p,3) && a.n==4);
+    REQUIRE(a.path[0][2]<7 && a.path[1][2]>7);
+    REQUIRE(!memcmp(a.path+2,initial.path,2*sizeof a.path[0]));
+    a=initial;corner_gate=0;
+    REQUIRE(!bpl_bridge(1,&a,p,3)); /* shared frame budget */
+    REQUIRE(bpl_bridge(1,&a,p,4) && a.n==3 && a.path[1][2]==11);
+    a.n=2*(BPL_STEPS+1)-1;
+    REQUIRE(!bpl_bridge(0,&a,p,5));
+    return 0;
+}
 static volatile LONG bad,inside;
 static HANDLE gate;
 static int bpn_assess(const BPNMap *m,BPNScene *s){
@@ -105,6 +130,7 @@ int main(int argc,char **argv){
     REQUIRE(gate);
     g_nav=nav_create("test",-.5f,-.5f,29.5f,29.5f,1);
     REQUIRE(g_nav);
+    REQUIRE(!corner_tests());
     for(int x=0;x<24;x++){
         int u=x*6;
         g_nav->height[u]=0;g_nav->flags[u]=NAV_WALKABLE;

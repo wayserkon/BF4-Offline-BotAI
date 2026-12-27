@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import numpy as np
 from train_field_returns import predict
+from train_navigation import corner_weights
 
 
 def parameters(folder):
@@ -14,8 +15,7 @@ def parameters(folder):
         raw=re.search(r'bpf_corner_'+name+r'\[\d+\]=\{([^}]+)\}',data)
         weights.append(np.fromstring(raw[1].replace('f',''),sep=',').reshape(shape))
     old=(folder/'navigation_weights.h').read_text(encoding='ascii')
-    linear=np.fromstring(re.findall(r'\.weights=\{([^}]+)\}',old)[2],sep=',')
-    return linear,weights
+    return corner_weights(old),weights
 
 
 def gap_counts(text):
@@ -51,6 +51,24 @@ def repeat_turns(text):
     return count
 
 
+def steering_counts(text):
+    """Compare the planned world-space lateral component with actual travel."""
+    same=opposite=short=0
+    for raw in re.findall(r'egress: axes ([^\r\n]+)',text):
+        try:
+            fx,fz,sx,sz,dx,dz=map(float,raw.split())
+        except ValueError:
+            continue
+        if not np.isfinite(fx+fz+sx+sz+dx+dz) or dx*dx+dz*dz>6.25:continue
+        norm=sx*sx+sz*sz
+        if norm<.65**2:continue
+        projection=(sx*dx+sz*dz)/norm**.5
+        if projection>.1:same+=1
+        elif projection<-.1:opposite+=1
+        else:short+=1
+    return dict(side_aligned=same,side_opposed=opposite,side_unclear=short)
+
+
 def activity(text):
     """Keep attempts, independent object sightings and later outcomes distinct."""
     ends=re.findall(r'egress: end b=\d+ reached=([01]) advance=([\d.]+) dy=(-?[\d.]+)',text)
@@ -71,6 +89,8 @@ def activity(text):
                 lane_empty=len(re.findall(r'lanes: choice=2 [^\n]*empty=1 ',text)),
                 lane_push=text.count('lanes: choice=3 '),
                 openings=text.count('opening: active=1 '),
+                two_turns=len(re.findall(r'egress: bend b=\d+ turns=2',text)),
+                **steering_counts(text),
                 exit_starts=text.count('egress: start '),exit_ends=len(ends),
                 exit_arrivals=sum(ok=='1' for ok,dist,dy in ends),
                 exit_climbs=sum(float(dy)>=2.6 for ok,dist,dy in ends),

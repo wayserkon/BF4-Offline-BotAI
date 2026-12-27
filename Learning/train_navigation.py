@@ -1,5 +1,6 @@
 """Fit bounded priors from chronological, local formation and steering trials."""
 import argparse
+import re
 from pathlib import Path
 import numpy as np
 
@@ -64,12 +65,41 @@ def render(groups):
     return '\n'.join(lines+['};',''])
 
 
+def corner_weights(header):
+    weights=re.findall(r'\.weights=\{([^}]+)\}',header)
+    if len(weights)!=3:
+        raise ValueError('Expected three navigation priors')
+    w=np.array([float(v) for v in weights[2].split(',')])
+    if w.shape!=(9,) or not np.isfinite(w).all():
+        raise ValueError('Invalid corner weights')
+    return w
+
+
+def corner_mse(header, rows):
+    """Score the frozen initial predictor before any online updates."""
+    if not len(rows):
+        raise ValueError('Missing held-out corner samples')
+    return float(np.mean((rows[:,1:]@corner_weights(header)-rows[:,0])**2))
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('files',type=Path,nargs='+')
     p.add_argument('--output',type=Path)
+    p.add_argument('--holdout',type=Path,help='Independent match log for corner validation')
+    p.add_argument('--baseline',type=Path,help='Compare to a previous navigation_weights.h')
     args=p.parse_args()
+    if args.baseline and not args.holdout:
+        p.error('--baseline requires --holdout')
+    if args.holdout and any(f.samefile(args.holdout) for f in args.files):
+        p.error('Training and held-out logs must be separate')
     groups=records(args.files)
     header=render(groups)
+    if args.holdout:
+        rows=records([args.holdout])[2]
+        print(f'corner holdout n={len(rows)} candidate MSE={corner_mse(header,rows):.6f}')
+        if args.baseline:
+            previous=args.baseline.read_text(encoding='ascii')
+            print(f'previous MSE={corner_mse(previous,rows):.6f}')
     if args.output:
         args.output.write_text(header,encoding='ascii')

@@ -7,6 +7,12 @@ from pathlib import Path
 
 
 class Feedback(unittest.TestCase):
+    def test_lateral_observations(self):
+        d=activity('egress: axes 0 0 -1 0 -.55 0\negress: axes 0 0 .75 0 -.45 .12\n'
+                   'egress: axes 0 0 .2 .1 .7 .6\negress: axes 0 0 .1 -.8 .04 .02\n'
+                   'egress: axes nan 0 1 0 -.33 0\negress: axes broken\n')
+        self.assertEqual((d['side_aligned'],d['side_opposed'],d['side_unclear']),(1,1,1))
+
     def test_repeat_replans(self):
         d=activity('23:59:55 motion: replan b=3\n23:59:56 motion: replan b=7\n'
                    '00:00:07 motion: replan b=3\n00:00:20 motion: replan b=3\n')

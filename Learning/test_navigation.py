@@ -3,10 +3,20 @@ import unittest
 from pathlib import Path
 import numpy as np
 from route_field import solve, stalls, corridor
-from train_navigation import records,fit,evaluate
+from train_navigation import records,fit,evaluate,corner_mse
 
 
 class Navigation(unittest.TestCase):
+    def test_corner_validation_uses_only_third_predictor(self):
+        header='.weights={0,0,0,0,0,0,0,0,0}\n'*2+'.weights={.5,0,0,0,0,0,0,0,0}'
+        samples=np.array([[.5,1,0,0,0,0,0,0,0,0],[1,1,0,0,0,0,0,0,0,0]])
+        self.assertAlmostEqual(corner_mse(header,samples),.125)
+        for broken in ('',header.replace('.5','nan'),header.replace('.5,','')):
+            with self.assertRaises(ValueError):
+                corner_mse(broken,samples)
+        with self.assertRaises(ValueError):
+            corner_mse(header,samples[:0])
+
     def test_observed_blockage(self):
         repeated='path: bot 3 stuck at (2.1, -2.1)\n'
         self.assertEqual(stalls(repeated*20),[])

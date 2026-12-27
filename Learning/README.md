@@ -41,6 +41,10 @@ python -m unittest discover -s Learning
 
 运行 `path_tests.c` 编译出的测试程序时，可以把本机 `BotMod_nav5_MP_Prison_ConquestLarge0.bin` 路径作为参数。监狱地下区域测试逐段核对楼层连接。测试只反映缓存地图的连通性。实服的 `exit_starts` 表示开始执行，`exit_arrivals` 表示到达临时目标，`exit_climbs` 表示结束时净爬升至少 2.6 米，后两者可能重叠。遇敌等中断可能没有结束记录。
 
+临时路线遇阻时，先检查能否直接接回下一段，必要时尝试插入一到两个转折点。检查包括脚下地面、肩宽、头部和最后一个转折点到实际路点之间的通行空间。每帧最多一名人机探测这种绕行，每条临时路线最多修正两次。`two_turns` 统计插入两个转折点的次数，是否到达仍看 `exit_arrivals`。
+
+无人测试会在精细寻路期间记录连续 12 帧的期望前进、侧移向量与实际位移。世界方位角按 `atan2(dx,dz)` 计算，正切向对应游戏负侧移输入。运行 `field_audit.py` 时只统计平均侧移向量长度至少 0.65、实际水平位移不超过 2.5 米的窗口。沿预期侧向的位移超过 0.1 米记为 `side_aligned`，反向超过 0.1 米记为 `side_opposed`，其余记为 `side_unclear`。这些窗口只覆盖部分移动，不能直接换算成整局寻路成功率。
+
 ### 追击、放弃与延迟反馈
 
 步兵从本方步兵标记、脚步估计、近期射击线索、直接目击四类信息中选择调查对象。声音只生成带误差的位置。枪声线索来自能观测到的 Bot 射击动作，无法覆盖游戏的每一种声源。只有经过视线检查的敌人会留下血量记录。追击沿用普通寻路，保留原任务，不直接赋予射击目标。遇敌时交还交火模块，手动命令、救援、脱困等优先。
@@ -88,10 +92,12 @@ python Learning/train_terrain.py $server "$env:TEMP/terrain.exe" BotPolicy/terra
 ```powershell
 zig cc -std=gnu11 -O2 -I $src Learning/route_graph.c "$src/nav.c" -o "$env:TEMP/route_graph.exe"
 python Learning/route_field.py $survey "$env:TEMP/route_graph.exe" BotMod_routes_XP3_MarketPl_ConquestLarge0.bin --goal -111 74 -113 --street 64
-python Learning/train_navigation.py $trialLog --output BotPolicy/navigation_weights.h
+python Learning/train_navigation.py $trialLog --holdout $validationLog --baseline BotPolicy/navigation_weights.h --output "$env:TEMP/navigation_weights.h"
 ```
 
 将生成的路线表放进对应的离线服务端工作目录。它仅描述采样区域内可连接的地面路线，不含跨楼跳跃。路线表和原始日志保留在本机。`$trialLog` 是含有 `formation: sample` 和 `corner: sample` 的试验日志，最后一条命令独立训练分队与墙角脱困的初始参数。样本不足或时间留出集收益不够时会从空模型开始在线学习。
+
+`$validationLog` 应是一场未参与训练的独立对局。每个文件只保留相应场次的记录，避免混入侧移方向修复前的样本。可在 `--holdout` 前依次列出多个训练文件。命令比较新旧转角初始参数预测短时前进收益的均方误差，候选头文件写入临时目录。还需实测绕圈、到达率、首次交火时间和服务端耗时，再决定是否替换项目内的参数。
 
 地铁行动公园入口使用同一工具。单独运行一次 `XP0_Metro` 大型征服试验，设置 `$env:BF4_ROUTE_SURVEY = '-161 -217 96 .68'`，试验结束后清除该变量。将 `$metroSurvey` 设为此次采样文件，使用上方编译的工具生成路线表。
 
