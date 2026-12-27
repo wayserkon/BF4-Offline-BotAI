@@ -20,7 +20,13 @@ $folder = Join-Path $env:LOCALAPPDATA ('BF4Offline\tests\trials\' + (Get-Date -F
 New-Item -ItemType Directory -Path $folder | Out-Null
 & $compiler /nologo /codepage:65001 /platform:x64 /optimize+ /target:exe /main:MatchEval "/out:$driver" "$PSScriptRoot\MatchEval.cs" $files
 if ($LASTEXITCODE) { throw 'Trial build failed.' }
+$previousStop = $env:BF4_TRIAL_STOP
 try {
+    # At full capacity the server reserves one player slot unless this
+    # unattended trial provides the same stop signal as Series.ps1.
+    if ($Bots -eq 64 -and !$previousStop) {
+        $env:BF4_TRIAL_STOP = Join-Path $folder 'stop'
+    }
     $sequence = 0
     foreach ($mode in $Modes) {
         $sequence++
@@ -30,5 +36,6 @@ try {
     }
     Write-Host "Trials saved in $folder"
 } finally {
+    $env:BF4_TRIAL_STOP = $previousStop
     Remove-Item -LiteralPath $driver
 }

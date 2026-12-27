@@ -74,7 +74,7 @@ python .\Learning\research\browser.py $ref
 
 ### 大型征服据点字母
 
-2026-12-27 · [N01、N02](../开发目标.md) · [导航实验室](../navigation/README.md#据点字母)。从公开 EBX 176744 取 `CQ_CapturePointPrefab_BF4_*` 名称中的字母和 `BlueprintTransform.trans`，排除双方 HQ。按三维距离与离线大型征服的 10 份回放逐点对照。下表的 F 号仅用于复查这批记录。
+2026-12-27 · [N01、N02](../开发目标.md) · [AI导航训练可视化](../navigation/README.md#据点字母)。从公开 EBX 176744 取 `CQ_CapturePointPrefab_BF4_*` 名称中的字母和 `BlueprintTransform.trans`，排除双方 HQ。按三维距离与离线大型征服的 10 份回放逐点对照。下表的 F 号仅用于复查这批记录。
 
 | 蓝图来源 | 回放数 | 采到的内部编号与字母 | 本批未采到 |
 |---|---:|---|---|
