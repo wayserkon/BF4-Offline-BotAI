@@ -7,6 +7,10 @@
 #define CHECK(test) do { if(!(test)){fprintf(stderr,"failed line %d\n",__LINE__);return 1;} }while(0)
 
 int main(int argc,char **argv){
+    float here[]={0,0,0},via[]={0,0,80};
+    CHECK(bpr_aligned(here,via,15,110));
+    CHECK(!bpr_aligned(here,via,0,30));
+    CHECK(!bpr_aligned(here,via,0,-90));
     BPRGrid g={0};
     BPRHeader h={"BFR1","fixture",0,0,.5f,{1,4,1},3,3,1,3};
     CHECK(argc==2);
@@ -24,6 +28,19 @@ int main(int argc,char **argv){
     pos[1]=4;
     CHECK(bpr_near(&g,pos)==0 && bpr_aim(&g,0,0,aim));
     CHECK(aim[0]==.5f && aim[1]==4);
+    g.nodes[0].way[1]=(1u<<16)|18;
+    g.nodes[6].way[1]=6;
+    CHECK(bpr_shared_exit(&g,0,0,1));
+    g.nodes[0].way[1]=(13u<<16)|18;
+    g.nodes[18]=(BPRNode){4,{0,6}};
+    CHECK(!bpr_shared_exit(&g,0,0,1));
+    g.h.cell=1;
+    CHECK(!bpr_beyond(&g,0,0,pos,aim));
+    g.nodes[6].way[0]=(1u<<16)|5;
+    g.nodes[12]=(BPRNode){4,{1}};
+    CHECK(bpr_beyond(&g,0,0,pos,aim) && aim[0]==2 && aim[1]==4);
+    g.nodes[12].y=4.95f;
+    CHECK(!bpr_beyond(&g,0,0,pos,aim));
     g.nodes[6].way[0]=11;
     CHECK(!bpr_aim(&g,0,0,aim));
     g.nodes[0].way[0]=(25u<<16)|10;

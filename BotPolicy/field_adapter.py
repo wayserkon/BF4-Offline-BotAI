@@ -173,7 +173,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
     # Face and move independently through an escape, including a real backstep
     # when the exit lies behind us. Otherwise the turn itself pushes into the wall.
     before(859,"""
-    if(fine && !bf_exiting(i)){
+    if(fine==1 && !bf_exiting(i)){
         float len=hypotf(dx,dz);
         if(len>.03f){
             float speed=len<.72f?.64f:1.f;

@@ -63,7 +63,9 @@ Ordinary squad deployments are counted separately. Respawn timers are unchanged.
 
 Tactical bots in Conquest Large use [one to four native worker threads](BotPolicy/path_pool.inc) by default, depending on the number of logical processors. The server thread reads match state and copies available observations. Workers search infantry routes on a read-only navigation graph, analyze nearby allies, contact reports and crowding, and score positions on different floors. The server continues ticking. It checks the bot, map and assignment before applying results, performing physics checks and issuing actions. Vehicles, special routes and timeouts retain the host planner. Daily play requires no Python process.
 
-Squadmates can take separate approaches across floors or move together. The policy samples choices using health, combat, spacing and detour costs. Later observations of the same pair and their combat outcomes inform subsequent choices. Short gap jumps require a suitable run-up, clearance and landing surface. Missing map connections can still leave buildings or objectives inaccessible.
+Squadmates can take separate approaches across floors or move together. The policy samples choices using health, combat, spacing and detour costs. Later observations of the same pair and their combat outcomes inform subsequent choices. Bots can preview three directions before a short gap jump. They check head, foot and shoulder clearance again at takeoff and require extra room to run out after landing across a deep gap.
+
+[Optional local route tables](Learning/README.md#局部多层路径) cover a multilevel approach on Pearl Market and a park passage on Operation Metro. The passage guides infantry already heading that way and yields to combat or urgent assignments. Regular navigation works without these locally generated files. The surveyed areas cover only part of each map, so some buildings or objectives may remain inaccessible.
 
 No launcher changes are needed. For comparisons, set `BF4_AI_WORKERS` before starting the launcher. Use `0` to disable this pool or `1` through `4` to set its size. See the [training and profiling notes](Learning/README.md).
 

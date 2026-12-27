@@ -6,6 +6,7 @@ static int bp_gap_floor(const float *p,float x,float z,float dist,float side,flo
     float normal[3];
     return ray_hit(a,b,out,normal)>0 && normal[1]>.78f && sane_pos(out);
 }
+#include "gap_scan.h"
 /* Count a crossing only after seeing the same soldier past the lip on a
    supporting surface. Lost observations remain censored, never successes. */
 typedef struct {
@@ -35,10 +36,12 @@ static void bp_gap_review(int i,unsigned f){
 }
 static void bp_gap_jump(int i,BotDrive *d){
     static unsigned after[MAX_BOTS];
+    static struct {char *body;unsigned until;float yaw,tx,tz;} approach[MAX_BOTS];
     unsigned f=H->frame;
     bp_gap_review(i,f);
     BPReact *b=bp_react+i;
-    if(!bp_active || (i+f)%6 || f<after[i] || d->mode!=3 || !d->sprint || d->fwd<.95f ||
+    int guided=approach[i].body && f<approach[i].until;
+    if(!bp_active || (!guided && (i+f)%6) || f<after[i] || d->mode!=3 || !d->sprint || d->fwd<.95f ||
        !bp_can_rotate(i) || !g_nav || g_navBuilding || g_hold[i] || g_prone[i] || d->aimOn ||
        d->nact || g_inject[i].n || g_repVeh[i] || g_hideVeh[i] || bf_exiting(i) ||
        f<d->jumpUntil || f<d->sideUntil || f<d->backUntil || f<d->vaultUntil ||
@@ -50,41 +53,37 @@ static void bp_gap_jump(int i,BotDrive *d){
        !safe_read(so+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return;
     float err=bp_angle(atan2f(d->tx-p[0],d->tz-p[2])-yaw);
     if(fabsf(err)>.3f || hypotf(d->tx-p[0],d->tz-p[2])<6)return;
-    float x=sinf(yaw),z=cosf(yaw),hit[3],q[3];
-    if(bp_gap_floor(p,x,z,1.32f,0,hit))return;
-    if(!bp_gap_floor(p,x,z,.42f,0,hit) || fabsf(hit[1]-p[1])>.2f ||
-       nav_is_water(g_nav,p[0],p[1],p[2]))return;
-    float edge=bp_gap_floor(p,x,z,.84f,0,hit)?.84f:.42f,lip=0;
-    for(int j=0;j<=5;j++){
-        float t=1.65f+j*.28f;
-        if(bp_gap_floor(p,x,z,t,0,q)){lip=t;break;}
+    float x=sinf(yaw),z=cosf(yaw),ground[3];
+    BPGapLine line;
+    if(guided && (approach[i].body!=so || hypotf(d->tx-approach[i].tx,d->tz-approach[i].tz)>3)){
+        approach[i].until=0;return;
     }
-    if(lip==0 || nav_is_water(g_nav,q[0],q[1],q[2]))return;
-    float width=0;
-    for(int j=1;j<=8;j++){
-        float t=lip+j*.42f;
-        if(!bp_gap_floor(p,x,z,t,0,hit) || fabsf(hit[1]-q[1])>.2f)break;
-        width=j*.42f;
-    }
-    float chance=bp_gap_chance(b->speed,edge,lip,width,q[1]-p[1],err);
-    if(chance<.87f)return;
-    float land=lip+width*.5f;
-    for(int sign=-1;sign<=1;sign+=2){
-        if(!bp_gap_floor(p,x,z,land,sign*.37f,hit) || fabsf(hit[1]-q[1])>.2f)return;
-        for(int k=0;k<2;k++){
-            float a[]={p[0]+sign*.28f*z,p[1]+(k?1.75f:.25f),p[2]-sign*.28f*x};
-            float end[]={a[0]+land*x,a[1]+q[1]-p[1],a[2]+land*z};
-            float mid[]={a[0]+land*.5f*x,a[1]+(k?.73f:.34f),a[2]+land*.5f*z};
-            if(!bf_line_open(a,mid) || !bf_line_open(mid,end))return;
+    if(!bp_gap_scan(p,yaw,err,b->speed,d->tx,d->tz,&line)){
+        if(!guided){
+            /* Preview the next stride only when there is a break ahead. */
+            if(bp_gap_floor(p,x,z,2.10f,0,ground) ||
+               !bp_gap_floor(p,x,z,.78f,0,ground) || fabsf(ground[1]-p[1])>.15f)return;
+            float best=0,chosen=0;
+            for(int j=-1;j<=1;j++){
+                float a=yaw+.14f*j;
+                BPGapLine option;
+                if(!bp_gap_scan(ground,a,err-.14f*j,b->speed,d->tx,d->tz,&option))continue;
+                float score=option.chance-.09f*fabsf(err-.14f*j);
+                if(score>best){best=score;chosen=a;}
+            }
+            if(!best)return;
+            approach[i].body=so;approach[i].until=f+11;
+            approach[i].yaw=chosen;approach[i].tx=d->tx;approach[i].tz=d->tz;
         }
+        float angle=bp_angle(approach[i].yaw-yaw);
+        if(fabsf(angle)<.24f)d->turn=TURN_SIGN*angle*1.8f;
+        return;
     }
-    float center[]={p[0]+land*x,q[1],p[2]+land*z};
-    if(!nav_snap(g_nav,center[0],center[1],center[2],hit) || bp_metres(center,hit)>1.35f ||
-       !bpz_progress(p,hit,d->tx,d->tz))return;
+    approach[i].until=0;
     d->jumpStart=f;d->jumpUntil=f+5;b->lastJump=f;b->stepUntil=0;
     bp_hand[i].jumped=1;bp_hand[i].jump_at=GetTickCount();
     after[i]=f+330;
     if(bpg_trial)bp_gap_attempt[i]=(BPGapAttempt){so,f,g_nav->serial,
-        {p[0],p[1],p[2]},x,z,lip,width,q[1]};
-    if(bpg_trial)bot_log("routes: gap b=%d width=%.2f score=%.3f",i,lip-edge,chance);
+        {p[0],p[1],p[2]},x,z,line.lip,line.width,line.height};
+    if(bpg_trial)bot_log("routes: gap b=%d width=%.2f score=%.3f deep=%d preview=%d",i,line.lip-line.edge,line.chance,line.deep,guided);
 }

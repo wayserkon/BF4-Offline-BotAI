@@ -27,6 +27,7 @@ def pairs(lines):
         if slot not in pending:continue
         then,(gun,role,mode,rng,area,speed,ads,mods,perk,period)=pending.pop(slot)
         if mode!=m[5] or (t-then)%86400>2 or m[9]!='1' or gun not in GUNS:continue
+        if ads not in '0123' or mods not in '01' or perk not in '01':continue
         rounds,damage,loss=int(m[6]),float(m[7]),float(m[8])
         if not 1<=rounds<=18 or (m[10]=='1' and damage<=0):continue
         change=damage if damage>0 else loss
@@ -36,9 +37,12 @@ def pairs(lines):
 
 def design(rows):
     mode,role,gun,rng,area,speed,period=rows[:,:7].T
+    # The sight field is an observed phase. Zero is unknown, not hip fire.
+    # mods and perk report availability only, not the modifiers themselves.
+    sights=np.eye(4)[rows[:,7].astype(int),1:]
     x=np.column_stack((np.ones(len(rows)),np.minimum(rng/60,1),area,np.minimum(speed/6.4,1),
                       np.where(period>0,(period-90)/50,0),period>0,
-                      np.eye(4)[role.astype(int)]*.5,np.eye(len(GUNS))[gun.astype(int)]*.35))
+                      sights,np.eye(4)[role.astype(int)]*.5,np.eye(len(GUNS))[gun.astype(int)]*.35))
     by_mode=(np.eye(3)[mode.astype(int),:,None]*x[:,None,:]).reshape(len(x),-1)
     return x,np.column_stack((x,by_mode))
 
@@ -60,8 +64,11 @@ def evaluate(rows):
     print('holdout',len(y)-cut,'mean/context/with schedule MSE',*errors)
     # Observational association is insufficient for turning on a policy.
     # Reject weak candidates before any subsequent controlled trial.
-    if counts.min()<20 or not rows[:,10].any():
-        print('insufficient action coverage or no direct damage labels')
+    direct=[np.bincount(part[part[:,10]>0,0].astype(int),minlength=3)
+            for part in (rows[:cut],rows[cut:])]
+    print('direct damage by schedule, train/test',*direct)
+    if counts.min()<20 or min(a.min() for a in direct)==0:
+        print('insufficient action coverage or missing direct damage for a schedule')
         return False
     return errors[-1]<.98*min(errors[:2])
 

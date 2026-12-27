@@ -2,23 +2,39 @@ import unittest
 import numpy as np
 from train_burst_outcome import pairs, design
 from train_field_returns import network, predict, validate
-from field_audit import audit, parameters
+from field_audit import audit, parameters, gap_counts
 from pathlib import Path
 
 
 class Feedback(unittest.TestCase):
+    def test_gap_observations_are_per_attempt(self):
+        counts=gap_counts('routes: landing b=5 supported=1\n'
+                          'routes: gap b=1 deep=1 preview=1\n'
+                          'routes: gap b=2 deep=1 preview=0\n'
+                          'routes: gap b=1 deep=0 preview=0\n'
+                          'routes: landing b=1 supported=1\n'
+                          'routes: landing b=2 supported=0\n'
+                          'routes: landing b=2 supported=1\n')
+        self.assertEqual(counts,dict(gap_attempts=3,observed=2,supported=1,previews=1,
+                                     deep_attempts=2,deep_observed=1,deep_supported=0))
+
     def test_abort_and_incomplete_jump(self):
         inputs=parameters(Path(__file__).resolve().parents[1]/'BotPolicy')
         rows=audit('corner: sample nan 1 0 0 0 0 0 0 0 0\n'
                    'corner: sample 0.5 1 0 0 0 0 0 0 0 0\n'
                    'routes: gap b=1\nroutes: gap b=2\n'
                    'routes: landing b=1 supported=1\n'
+                   'routes: clearance b=2 side=-1.04\nroutes: clearance b=2 side=0.00\n'
+                   'routes: enter b=2 cost=240\nroutes: enter b=2 cost=330\n'
+                   'routes: passage b=2 from=330 lane=-1\n'
                    'formation: pair b=1 peer=2 join=1 priorSplit=1 from=14.0 to=17.0 move=8.0\n'
                    'planner: limit=1 exhausted=3\nplanner: limit=2 exhausted=5\n',inputs)
         self.assertEqual(rows['samples'],1)
         self.assertTrue(np.isfinite(rows['network_mse']))
         self.assertEqual(rows['gap_attempts'],2)
         self.assertEqual(rows['observed'],1)
+        self.assertEqual((rows['clearance_moves'],rows['side_moves']),(2,1))
+        self.assertEqual((rows['entrants'],rows['passed']),(1,1))
         self.assertEqual(rows['closer_at_move'],1)
         self.assertEqual(rows['closer_later'],0)
         self.assertEqual(rows['exhausted'],5)
@@ -37,6 +53,10 @@ class Feedback(unittest.TestCase):
         self.assertEqual(len(rows),2)
         self.assertEqual(rows[:,10].tolist(),[0,1])
         self.assertTrue(np.isfinite(design(rows)[1]).all())
+        self.assertFalse(list(pairs([start.replace('ads=0','ads=9'),end])))
+        inputs=np.repeat(rows[:1],4,axis=0)
+        inputs[:,7]=np.arange(4)
+        np.testing.assert_equal(design(inputs)[0][:,6:9],np.eye(4)[:,1:])
 
     def test_nonlinear_field_feedback(self):
         rng=np.random.default_rng(247)
