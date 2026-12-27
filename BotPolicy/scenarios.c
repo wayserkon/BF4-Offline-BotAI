@@ -112,6 +112,20 @@ int main(void) {
     start(20); clear_path=0; TEST(trigger(90)<0);
     start(20); role=BP_SUPPORT; TEST(trigger(55)>=0);
     drive.reloadUntil=world.frame+150; TEST(!step() && drive.act[0]==ACT_RELOAD);
+    /* An unopposed top-up must release the input before another task
+       inspects nact, including on a frame reserved for placement. */
+    start(20);clear_path=0;drive.mode=3;drive.reloadUntil=world.frame+2;
+    TEST(!step() && drive.nact==1 && drive.act[0]==ACT_RELOAD);
+    TEST(!step() && drive.nact==1);
+    g_placeAt[0]=1;
+    TEST(!step() && drive.nact==0);
+    drive.nact=1;drive.act[0]=ACT_RELOAD;drive.manual=1;
+    TEST(!step() && drive.nact==1);
+    drive.manual=0;drive.nact=2;drive.act[1]=IN_PRIMARY;
+    TEST(!step() && drive.nact==2 && drive.act[1]==IN_PRIMARY);
+    drive.nact=1;drive.act[0]=IN_PRIMARY;
+    TEST(!step() && drive.nact==1);
+    g_placeAt[0]=0;
     start(35);test_gun=bp_lookup("U_SPAS12"); TEST(trigger(90)<0);
     test_gun=bp_lookup("U_M200"); TEST(trigger(90)>=0);
     test_gun=bp_lookup("U_P90"); other[2]=60; TEST(!step());

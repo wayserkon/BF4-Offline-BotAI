@@ -1,5 +1,5 @@
 """Compare anonymous 4 Hz infantry tracks. A loop is not a collision sensor."""
-import sys
+import argparse
 from collections import defaultdict
 from pathlib import Path
 import numpy as np
@@ -47,10 +47,51 @@ def report(rows, seconds=100):
     return exposure, events
 
 
+def area_visits(rows, area):
+    """First entry per continuous track. Count an exit only after 1 s outside.
+
+    An empty result means no recorded visit. Leaving the area can include
+    retreating through the same entrance. Never count a respawn as an exit.
+    """
+    x, y, z, radius, height = area
+    if not np.isfinite(area).all() or min(radius, height) <= 0:
+        raise ValueError('Expected X Y Z, positive radius and positive half-height')
+    for track in segments(rows):
+        dist = np.hypot(track[:, 5]-x, track[:, 7]-z)
+        dy = track[:, 6]-y
+        hits = np.flatnonzero((dist <= radius) & (abs(dy) <= height))
+        if not len(hits):
+            continue
+        entry = hits[0]
+        outside = (dist > radius+1) | (abs(dy) > height+.5)
+        start = None
+        for i in range(entry+1, len(track)):
+            if not outside[i]:
+                start = None
+                continue
+            if start is None:
+                start = i
+            if track[i, 0]-track[start, 0] >= 1:
+                yield int(track[0, 2]), round(track[start, 0]-track[entry, 0], 2), 'exit'
+                break
+        else:
+            yield int(track[0, 2]), round(track[-1, 0]-track[entry, 0], 2), 'incomplete'
+
+
 if __name__ == '__main__':
-    for path in sys.argv[1:]:
-        exposure, events = report(np.loadtxt(path, delimiter=',', skiprows=1, ndmin=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tracks', nargs='+')
+    parser.add_argument('--area', nargs=5, type=float, metavar=('X','Y','Z','RADIUS','HALF_HEIGHT'),
+                        help='Report first visits over the full recording, including interrupted tracks')
+    args = parser.parse_args()
+    for path in args.tracks:
+        rows = np.loadtxt(path, delimiter=',', skiprows=1, ndmin=2)
+        exposure, events = report(rows)
         print(Path(path).stem, round(exposure))
         for key in ('idle', 'loop', 'turn'):
             values = events[key]
-            print(key, len({v[1] for v in values}), round(sum(v[0] for v in values), 1), max(values, default=None))
+            total = sum(v[0] for v in values)
+            share = f'{total*100/exposure:.2f}%' if exposure else 'n/a'
+            print(key, len({v[1] for v in values}), round(total, 1), max(values, default=None), share)
+        if args.area:
+            print('area (slot, seconds, outcome)', list(area_visits(rows, args.area)))

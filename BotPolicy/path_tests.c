@@ -105,6 +105,33 @@ int main(int argc,char **argv){
     front.fires=2;front.fire[0][0]=front.fire[1][0]=16;
     REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_PUSH);
     BPLTrail circle={0},run={0},stairs={0},guard={0};
+    BPNWatch watch={0},climb={0};
+    float low[]={0,0,0},high[]={2,1.7f,0};
+    for(int f=15;f<=105;f+=15){
+        REQUIRE(bpn_watch(&watch,&watch,f,low,high)==(f==105));
+        float progress[]={0,f*.01f,0};
+        REQUIRE(!bpn_watch(&climb,&climb,f,progress,high));
+    }
+    BPNTransition missed=bpn_recent(&watch,&watch,120);
+    REQUIRE(missed.sign==1 && !bpn_recent(&watch,&climb,120).sign);
+    REQUIRE(!bpn_recent(&watch,&watch,1005).sign);
+    REQUIRE(bpn_transition_cost(&missed,0,high)>0);
+    REQUIRE(!bpn_transition_cost(&missed,1.7f,low));
+    REQUIRE(!bpn_transition_cost(&missed,0,low));
+    REQUIRE(!bpn_transition_cost(&missed,4,(float[]){2,5,0}));
+    /* Prefer the second approach, but take the original if it is alone. */
+    /* The detour adds eight narrow edges at three cost units each.
+       Two metres of climb + 21 for the missed approach outweigh it. */
+    road[6].y=2.f;
+    BPNPath climbRoute={.start=0,.end=96};
+    REQUIRE(bpn_route(&lanes,&climbRoute,&scratch)==17);
+    climbRoute.failed=missed;
+    REQUIRE(bpn_route(&lanes,&climbRoute,&scratch)==25 && climbRoute.nodes[1]==102);
+    road[102].links=0;
+    REQUIRE(bpn_route(&lanes,&climbRoute,&scratch)==17);
+    REQUIRE(!bpn_watch(&watch,&climb,121,high,low));
+    REQUIRE(!bpn_recent(&watch,&climb,121).sign);
+    BPLTrail landing={0},warp={0};
     for(int k=0;k<BPL_SAMPLES;k++){
         float a=k*6.2831853f/(BPL_SAMPLES-1),p[]={3*cosf(a),0,3*sinf(a)};
         REQUIRE(bpl_loop(&circle,p,0)==(k==BPL_SAMPLES-1));
@@ -112,7 +139,13 @@ int main(int argc,char **argv){
         REQUIRE(!bpl_loop(&guard,(float[]){.05f*(k%2),0,0},1));
         p[1]=k*.25f;
         REQUIRE(!bpl_loop(&stairs,p,1));
+        /* Returning to entry height after climbing a landing is progress. */
+        p[1]=2.2f*sinf(.5f*a);
+        REQUIRE(!bpl_loop(&landing,p,1));
+        p[1]=k==BPL_SAMPLES/2?3.f:0;
+        REQUIRE(!bpl_loop(&warp,p,1));
     }
+    REQUIRE(warp.n==0);
     REQUIRE(bps_due(260,0,0,1) && !bps_due(260,0,0,0) && bps_due(1100,0,0,0));
     REQUIRE(bps_interval(1,1,0,15)<bps_interval(1,0,0,15));
     REQUIRE(bps_score(21,0,1,0,0,0,0,.4f)<0 && bps_score(21,0,1,1,1,0,1,.4f)<0);

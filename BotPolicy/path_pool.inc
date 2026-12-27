@@ -42,6 +42,7 @@ static BPNMap bpn_map;
    A single blocked entrance is still usable when no alternative exists. */
 typedef struct {float p[3];unsigned at;int slot,hits;} BPNJam;
 static BPNJam bpn_jams[32];
+static BPNWatch bpn_watchers[MAX_BOTS];
 static void bpn_note_jam(int i,const float *p){
     int k=0;unsigned f=H->frame;
     for(int j=0;j<32;j++){
@@ -149,6 +150,7 @@ static void bpn_pump(void){
         memset(bpn_paths,0,sizeof bpn_paths);memset(bpn_tactics,0,sizeof bpn_tactics);
         memset(bpn_exits,0,sizeof bpn_exits);
         memset(bpn_jams,0,sizeof bpn_jams);
+        memset(bpn_watchers,0,sizeof bpn_watchers);
         bpn_cursor=bpn_changed=bpn_sweep=0;
         if(!bpn_init(&bpn_map,g_nav)){bpn_stop();return;}
     }
@@ -245,6 +247,7 @@ static int bpn_plan(int i,const float *p,float x,float y,float z){
     if(a->start<0 || a->end<0 || a->start==a->end || !bpn_map.v[a->start].links || !bpn_map.v[a->end].links)return 0;
     a->count=nav_get_blockers(&a->blocks[0][0],BPN_BLOCKS);
     bpn_costs(a,p);
+    a->failed=bpn_recent(bpn_watchers+i,so,H->frame);
 #ifdef BF_SPATIAL_LIVE
     bpa_capture(i,p,&t->front);
 #endif

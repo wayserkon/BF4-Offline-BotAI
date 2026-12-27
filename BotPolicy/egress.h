@@ -1,6 +1,6 @@
 #pragma once
 #include "path_search.h"
-enum {BPL_SAMPLES=25,BPL_STEPS=40,BPL_PEERS=18};
+enum {BPL_SAMPLES=17,BPL_STEPS=40,BPL_PEERS=18};
 typedef struct {
     float p[BPL_SAMPLES][3];
     int n;
@@ -16,17 +16,18 @@ static int bpl_loop(BPLTrail *t,const float *p,int crowded){
     }
     memcpy(t->p[t->n++],p,sizeof t->p[0]);
     if(t->n<BPL_SAMPLES)return 0;
-    float walk=0,radius=0;int visits=0;
+    float walk=0,radius=0,lo=p[1],hi=p[1];int visits=0;
     for(int k=0;k<t->n-1;k++){
         float step=bpl_range(t->p[k],t->p[k+1]);
-        if(step>4){t->n=0;return 0;}
+        if(step>4 || fabsf(t->p[k][1]-t->p[k+1][1])>2.5f){t->n=0;return 0;}
+        lo=fminf(lo,t->p[k][1]);hi=fmaxf(hi,t->p[k][1]);
         walk+=step;
         float dist=bpl_range(p,t->p[k]);
         radius=fmaxf(radius,dist);
         if(k<t->n-7 && dist<3.5f && fabsf(p[1]-t->p[k][1])<1.3f)visits++;
     }
-    return walk>=(crowded?4.5f:7.f) && radius<14 && visits>=2 &&
-           fabsf(p[1]-t->p[0][1])<1.8f && bpl_range(p,t->p[0])<fminf(8,.45f*walk);
+    return walk>=(crowded?4.5f:7.f) && radius<10 && visits>=2 &&
+           hi-lo<1.8f && bpl_range(p,t->p[0])<fminf(5,.45f*walk);
 }
 typedef struct {
     int root,n,peers,seed,avoid;
@@ -34,6 +35,7 @@ typedef struct {
     int successes;
     float proven[4][3];
     BPLTrail trail;
+    BPNTransition transition;
     int path[BPL_STEPS+1];
 } BPLQuery;
 /* Equal endpoint heights can hide a flight of stairs in between. */
@@ -91,6 +93,7 @@ static int bpl_find(const BPNMap *m,BPLQuery *s,BPNWork *w){
                     penalty+=fmaxf(0,3.8f-fabsf(q[0]-r[0])-fabsf(q[2]-r[2]));
             }
             penalty=fminf(penalty,9);
+            penalty+=bpn_transition_cost(&s->transition,p[1],q);
             if(s->avoid && bpl_range(q,s->failed)<2.5f && fabsf(q[1]-s->failed[1])<1.6f)penalty+=22;
             bpn_push(w,v,k,w->v[k].cost+m->step*(d&1?1.414214f:1)+penalty,0);
         }

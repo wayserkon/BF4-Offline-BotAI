@@ -657,7 +657,11 @@ static int bp_falling_clear(const float *p){
     before(5505,'                if(there && high && g_perchK[i]>=0 && (H->frame/15+i)%40==0)bot_log("lanes: high b=%d flag=%d rise=%.1f",i,t,g_driveTy[i]-fp[1]);')
     before(5509,"                    bp_guard_lane(i,so,d,pos);")
     before(851,"    if(d->mode==3 && isfinite(g_driveTy[i]) && fabsf(g_driveTy[i]-pos[1])>1.8f)stop=0;")
-    before(5643,"        if(g_inCover[i] || g_nadeAt[i] || g_placeAt[i] || g_rocketVeh[i])continue;")
+    # The no-target branch holds RELOAD until its deadline, but never
+    # releases it. An expired input blocks steering and support indefinitely.
+    before(5643,"""        if(!d->manual && d->nact==1 && d->act[0]==ACT_RELOAD &&
+           H->frame>=d->reloadUntil)d->nact=0;
+        if(g_inCover[i] || g_nadeAt[i] || g_placeAt[i] || g_rocketVeh[i])continue;""")
     lines[5649-1]="        if ((H->frame + i) % (d->enemy ? 15 : 10) == 0) {\n"
     before(5649,"        int bp_priority=0;")
     before(5649,"""        if(!d->enemy && (H->frame+i)%3==0){

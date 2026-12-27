@@ -10,6 +10,39 @@ typedef struct {
     BPNEntry v[BPN_LIMIT];
     int seen[BPN_BUCKETS],heap[BPN_LIMIT],used,n;
 } BPNWork;
+/* Walking under a waypoint is not evidence that the whole floor is
+   blocked. Remember only the failed direction of travel, per soldier. */
+typedef struct {float p[3];int sign;} BPNTransition;
+typedef struct {
+    BPNTransition pending,failed;
+    unsigned since,last,at;
+    const void *life;
+} BPNWatch;
+static inline int bpn_watch(BPNWatch *s,const void *life,unsigned f,const float *p,const float *w){
+    if(s->life!=life)*s=(BPNWatch){.life=life};
+    if(s->failed.sign && f-s->at<900)return 0;
+    int sign=w && w[1]>p[1]?1:-1;
+    if(!w || fabsf(w[1]-p[1])<1.25f || hypotf(w[0]-p[0],w[2]-p[2])>2.6f){
+        s->pending.sign=0;return 0;
+    }
+    float *base=s->pending.p;
+    if(s->pending.sign!=sign || f-s->last>32 || fabsf(p[1]-base[1])>.55f ||
+       hypotf(p[0]-base[0],p[2]-base[2])>3.5f){
+        s->pending.sign=sign;memcpy(base,p,3*sizeof(float));s->since=f;
+    }
+    s->last=f;
+    if(f-s->since<90)return 0;
+    s->failed=s->pending;s->pending.sign=0;s->at=f;
+    return 1;
+}
+static inline BPNTransition bpn_recent(const BPNWatch *s,const void *life,unsigned f){
+    return s->life==life && f-s->at<900?s->failed:(BPNTransition){0};
+}
+static inline float bpn_transition_cost(const BPNTransition *bad,float y,const float *p){
+    if(!bad->sign || (p[1]-y)*bad->sign<.16f || fabsf(y-bad->p[1])>1.2f)return 0;
+    float dx=p[0]-bad->p[0],dz=p[2]-bad->p[2];
+    return fmaxf(0,25-dx*dx-dz*dz);
+}
 typedef struct {
     int start,end,count;
     float blocks[BPN_BLOCKS][4];
@@ -18,6 +51,7 @@ typedef struct {
     int expanded,allowLeg,leg,swam;
     int jams;
     float jam[8][4];
+    BPNTransition failed;
 } BPNPath;
 static inline float bpn_jam_cost(const BPNPath *a,const float *p){
     float extra=0;
@@ -147,7 +181,8 @@ static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
             if(m->v[j].links&BPN_WATER)weight=4;
             else if(bpn_degree(m->v[j].links)<8)weight*=1.5f;
             float cost=w->v[k].cost+m->step*(d&1?1.414214f:1)*weight+
-                       2*fmaxf(0,p[1]-m->v[id].y)+bpn_jam_cost(job,p);
+                       2*fmaxf(0,p[1]-m->v[id].y)+bpn_jam_cost(job,p)+
+                       bpn_transition_cost(&job->failed,m->v[id].y,p);
             float h=1.13f*hypotf(p[0]-goal[0],p[2]-goal[2])+.50f*fabsf(p[1]-goal[1]);
             bpn_push(w,j,k,cost,h);
         }

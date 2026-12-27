@@ -137,8 +137,15 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
     if(f-a->sample<15)return 0;
     if(f-a->sample>45)a->trail.n=0;
     a->sample=f;
-    if(!sane_pos(p) || player_vehicle(H->bots[i]) ||
-       (hypotf(d->tx-p[0],d->tz-p[2])<4 && (!isfinite(g_driveTy[i]) || fabsf(g_driveTy[i]-p[1])<1.8f))){
+    if(!sane_pos(p) || player_vehicle(H->bots[i])){
+        a->trail.n=0;return 0;
+    }
+    const float *target=g_pathK[i]>=0 && g_pathK[i]<g_pathN[i]?g_path[i]+3*g_pathK[i]:NULL;
+    if(bpn_watch(bpn_watchers+i,so,f,p,target)){
+        g_pathAt[i]=0;
+        if(bpg_trial)bot_log("egress: retry floor b=%d",i);
+    }
+    if(hypotf(d->tx-p[0],d->tz-p[2])<4 && (!isfinite(g_driveTy[i]) || fabsf(g_driveTy[i]-p[1])<1.8f)){
         a->trail.n=0;return 0;
     }
     int count=0;
@@ -150,6 +157,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
     bpn_note_jam(i,p);
     BPLQuery *q=&slot->task.exit;
     *q=(BPLQuery){.root=root,.seed=i%8,.trail=a->trail,.goal={d->tx,p[1],d->tz}};
+    q->transition=bpn_recent(bpn_watchers+i,so,f);
     int flag=bp_strategy_goal(bp_team[i].team,bp_team[i].squad);
     if(flag>=0)q->goal[1]=bp_flags[flag].pos[1];
     else if(isfinite(g_driveTy[i]))q->goal[1]=g_driveTy[i];
