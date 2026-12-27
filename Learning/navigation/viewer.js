@@ -117,6 +117,30 @@ function tag(x,y,label,color) {
     ctx.fillStyle=color;ctx.fillText(label,x,y+1);
 }
 const project=p=>terrain.project(p);
+// Observed ConquestLarge0 positions verified against the capture point
+// prefabs (see Learning/research). Runtime flag slots are not letters.
+const flagCenters=new Map([
+    ['MP_Prison',[
+        ['A',-477.427,999.680,-270.992],['B',-587.520,999.681,-276.599],
+        ['D',-745.357,1001.627,-331.529],['E',-849.914,1000.960,-352.011]
+    ]],
+    ['XP0_Metro',[
+        ['A',-197.793,64.693,-528.641],['B',-196.304,64.621,-400.929],
+        ['C',-184.620,59.258,-283.316]
+    ]],
+    ['XP3_MarketPl',[
+        ['B',-183.852,64.001,-59.582],['C',-168.023,64.179,-184.457],
+        ['D',-36.967,70.992,-183.808],['E',-111.009,73.396,-113.292]
+    ]]
+]);
+function flagLabel(key,id,p){
+    let best=5, label='F'+id;
+    for(const [letter,x,y,z] of flagCenters.get(key)||[]){
+        const distance=Math.hypot(p[0]-x,p[1]-y,p[2]-z);
+        if(distance<best){best=distance;label=letter;}
+    }
+    return label;
+}
 function draw(){
     ctx.clearRect(0,0,terrain.w,terrain.h);
     dots=[];
@@ -144,7 +168,7 @@ function draw(){
         if($('flags').checked)for(const [id,team,...p] of frame[2]){
             if(!terrain.visible(p[1]))continue;
             const [x,y]=project(p),col=palette[team]||palette[0];
-            line([[x,y],[x,y-16]],col,2);tag(x,y-25,'F'+id,col);
+            line([[x,y],[x,y-16]],col,2);tag(x,y-25,flagLabel(mapInfo.key,id,p),col);
         }
         const bots=frame[1].filter(b=>terrain.visible(b[4]));
         if($('trails').checked)for(const b of bots){
@@ -292,6 +316,21 @@ function seek(t,force=false){
     }else draw();
 }
 function marks(){
+    const rear=run?.rear;
+    $('rearPanel').hidden=!rear;
+    $('rearSummary').replaceChildren();
+    $('rearClips').replaceChildren();
+    if(rear){
+        option('rearClips','定位 10 秒低进展片段','');
+        for(const [side,r] of Object.entries(rear)){
+            $('rearSummary').insertAdjacentHTML('beforeend',
+                htmlRow(side+' 侧到达 B',r.visits+' / '+r.slots)+
+                htmlRow('后方低进展占比',r.rear?pct(r.low/r.rear):'样本不足'));
+            r.examples.forEach((e,j)=>option('rearClips',
+                side+' 侧 #'+e.slot+' · '+fmt(e.t)+' · '+e.gain.toFixed(1)+' m',side+j));
+        }
+        $('rearClips').disabled=$('rearClips').options.length===1;
+    }
     $('incident').hidden=true;
     $('events').replaceChildren(); $('ticks').replaceChildren();
     const valid=!!run?.exposure;
@@ -326,6 +365,15 @@ function marks(){
         $('events').appendChild(el);$('ticks').appendChild(tick);
     }
 }
+$('rearClips').onchange=()=>{
+    const [side,j]=$('rearClips').value;
+    const e=run?.rear?.[side]?.examples[j];
+    if(!e)return;
+    setPlay(false);setFollow(false);seek(e.t,true);choose(e.slot);
+    if(active)focus(pos(active),68);
+    $('rearClips').value='';
+    note('接下来 10 秒沿进攻方向净推进 '+e.gain.toFixed(1)+' 米',2800);
+};
 function bindRun(data){
     setPlay(false);setFollow(false);
     run=data;frame=active=slot=undefined;

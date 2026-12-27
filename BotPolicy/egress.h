@@ -29,6 +29,17 @@ static int bpl_loop(BPLTrail *t,const float *p,int crowded){
     return walk>=(crowded?4.5f:7.f) && radius<10 && visits>=2 &&
            hi-lo<1.8f && bpl_range(p,t->p[0])<fminf(5,.45f*walk);
 }
+/* A soldier pressed against a raised first step can be completely still.
+   Only consider a distant order and a full, flat four-second history. */
+static inline int bpl_pinned(const BPLTrail *t,const float *p,const float *step,
+                             float gx,float gz){
+    if(t->n!=BPL_SAMPLES || !step || !(hypotf(gx-p[0],gz-p[2])>45))return 0;
+    float rise=step[1]-p[1];
+    if(!(rise>.55f && rise<1.2f && bpl_range(p,step)<1.45f))return 0;
+    for(int j=0;j<t->n;j++)
+        if(bpl_range(t->p[j],p)>.85f || fabsf(t->p[j][1]-p[1])>.28f)return 0;
+    return 1;
+}
 typedef struct {
     int root,n,peers,seed,avoid;
     float goal[3],crowd[BPL_PEERS][3],failed[3];

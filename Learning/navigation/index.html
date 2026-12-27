@@ -61,6 +61,11 @@
       <div class="section">
         <div class="row"><h2>异常片段</h2><label><input type="checkbox" id="heat" checked>显示热点</label></div>
         <div class="row metrics"><div>折返占比<strong id="loopRate">—</strong></div><div>长停步占比<strong id="idleRate">—</strong></div></div>
+        <details hidden id="rearPanel"><summary>后方推进 · 地铁行动</summary>
+          <div id="rearSummary"></div>
+          <select id="rearClips" aria-label="定位后方低进展片段"></select>
+          <p class="note">到达 B 按同队槽位去重，水平 30 米、高差 2.5 米内计入。低进展指后方连续 10 秒沿进攻方向推进不足 5 米，可能包括绕行或支援。仅统计第 80 秒起、连续观察至少 50 秒的士兵。</p>
+        </details>
         <p class="note" id="markHint"></p><div id="incident" class="note" hidden></div><div id="events"></div>
       </div>
     </div>
@@ -78,7 +83,7 @@
     </div>
     <details class="section"><summary>图例与判读</summary>
       <p>地形为 NAV5 可走面示意，侧边和厚度仅用于区分楼层。缓存可能缺层，不能显示完整墙体或实时破坏状态。</p>
-      <p>箭头朝向来自实际视角。实线是历史轨迹，白色折线是导航路点，黄色虚线指向目的地，缺少高度的路点不画线。高度以 1.5 倍显示，标记可以透过上层显示。F 编号为引擎内部据点号。</p>
+      <p>箭头朝向来自实际视角。实线是历史轨迹，白色折线是导航路点，黄色虚线指向目的地，缺少高度的路点不画线。高度以 1.5 倍显示，标记可以透过上层显示。已核对的据点用字母显示，其他位置保留引擎内部 F 编号。</p>
       <p>射线沿当时的移动意图从胸口发出，最长 4 米。红叉表示命中，绿色表示这条射线未命中，仅显示本次测量。折返和停步不直接代表碰撞。异常片段统计同队 3 米内且高差不超过 1.2 米的人数峰值。相邻有效帧的目的地相差超过 4 米视为目标跳变。</p>
       <p>当前目标按三维距离投影到水平 2 米内、高差 0.8 米内最近的可走节点。模型估计未来三秒低进展的概率。颜色按本图风险分位数拉伸。模型仅用于离线分析，未控制游戏。</p>
     </details>

@@ -1,6 +1,27 @@
 /* Shared information is a dated position. Never put a teammate's target
    into the listener's fire controls. */
+/* Two seconds of net travel. A runner can sprint while going in circles. */
 typedef struct {
+    float point[8][2];
+    unsigned at,n;
+    float dx,dz;
+} BPMarch;
+static void bp_march_sample(BPMarch *m,const float *p,unsigned f){
+    if(f-m->at!=15)m->n=0;
+    float *old=m->point[m->n%8];
+    m->dx=m->n>=8?p[0]-old[0]:0;
+    m->dz=m->n>=8?p[2]-old[1]:0;
+    old[0]=p[0];old[1]=p[2];m->at=f;m->n++;
+}
+static int bp_march_leader(const BPMarch *m,const float *leader,const float *medic,
+                           const float *goal,int paired){
+    float dx=goal[0]-leader[0],dz=goal[2]-leader[2],len=hypotf(dx,dz);
+    float gap=hypotf(goal[0]-medic[0],goal[2]-medic[2])-len;
+    if(m->n<9 || len<1 || hypotf(m->dx,m->dz)>19)return 0;
+    return gap>=(paired?5:10) && m->dx*dx+m->dz*dz>=(paired?2:4)*len;
+}
+typedef struct {
+    BPMarch march;
     float position[3],contact[3];
     int team,squad,mobile,medic,front,partner;
     char *human;
@@ -56,8 +77,10 @@ static int bp_advancing(const BPWalker *w){
 }
 static void bp_team_update(void){
     unsigned f=H->frame;
+    int metro=0;
 #ifdef BP_JOBS
     bpt_enabled=g_nav && !g_navBuilding && bpt_map_enabled(g_nav->level);
+    metro=g_nav && !g_navBuilding && !strcmp(g_nav->level,"XP0_Metro_ConquestLarge0");
 #endif
     for(int k=0;k<bp_mark_count;k++)bp_marks[k].assigned=0;
     for(int i=0;i<H->botCount;i++){
@@ -70,6 +93,7 @@ static void bp_team_update(void){
         if(!so || team<1 || team>2 || player_vehicle(pl) || g_gliding[i] ||
            !safe_read(so+OFF_SOLDIER_POS,s->position,12))continue;
         s->mobile=1;
+        if(metro)bp_march_sample(&s->march,s->position,f);
         if(!s->checked || f-s->checked>=180){
             s->medic=kit_gadget_action(pl,"defib")!=0;
             s->checked=f;
@@ -127,11 +151,30 @@ static void bp_team_update(void){
         if(!s->mobile || !s->medic || g_reviving[i] || DRIVE(i)->manual || DRIVE(i)->enemy ||
            g_giveOn[i] || g_inCover[i] || soldier_health(s->body)<40)continue;
         Leader *chosen=NULL;float best=1e6f;
+        /* Far from the fight, stay on the objective route unless an
+           actual advancing teammate is ahead. Human escorts and active
+           contacts retain normal priority, as do rescues and alerts. */
+        const float *march=NULL;
+        if(metro){
+            float nearest=1e6f;
+            for(int j=0;j<g_flagN && j<32;j++){
+                BPFlag *a=bp_flags+j;
+                if(!a->valid || (a->state[s->team]==BP_OWN && !a->alert[s->team].directed))continue;
+                float range=bp_metres(s->position,a->pos);
+                if(range<nearest){nearest=range;march=a->pos;}
+            }
+            if(nearest<65 || (s->reported && f-s->reported<180))march=NULL;
+        }
         for(int k=0;k<count;k++){
             Leader *p=leaders+k;
             if(p->taken || p->team!=s->team || fabsf(p->pos[1]-s->position[1])>5)continue;
             float d=bp_metres(s->position,p->pos);
             if(!(d<52))continue;
+            if(march && p->slot>=0){
+                BPTeam *runner=bp_team+p->slot;
+                if(!(runner->reported && f-runner->reported<180) &&
+                   (d>26 || !bp_march_leader(&runner->march,p->pos,s->position,march,prev==p->who)))continue;
+            }
             float score=bp_escort_cost(d,s->squad>0 && p->squad==s->squad,prev==p->who,
                                        p->moving,p->rush,p->slot<0);
             /* A short brake at a bend should not make two medics swap

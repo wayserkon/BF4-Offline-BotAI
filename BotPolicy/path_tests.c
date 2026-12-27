@@ -217,6 +217,15 @@ int main(int argc,char **argv){
         REQUIRE(!bpl_loop(&warp,p,1));
     }
     REQUIRE(warp.n==0);
+    float ledge[]={.4f,1.f,.6f},base[]={0,0,0};
+    REQUIRE(bpl_pinned(&guard,base,ledge,0,-170));
+    REQUIRE(!bpl_pinned(&guard,base,ledge,0,-4));
+    REQUIRE(!bpl_pinned(&guard,base,NULL,0,-170));
+    REQUIRE(!bpl_pinned(&guard,base,base,0,-170));
+    REQUIRE(!bpl_pinned(&guard,base,(float[]){2,1,0},0,-170));
+    REQUIRE(!bpl_pinned(&run,base,ledge,0,-170));
+    REQUIRE(!bpl_pinned(&landing,base,ledge,0,-170));
+    REQUIRE(!bpl_pinned(&warp,base,ledge,0,-170));
     REQUIRE(bps_due(260,0,0,1) && !bps_due(260,0,0,0) && bps_due(1100,0,0,0));
     REQUIRE(bps_interval(1,1,0,15)<bps_interval(1,0,0,15));
     REQUIRE(bps_score(21,0,1,0,0,0,0,.4f)<0 && bps_score(21,0,1,1,1,0,1,.4f)<0);

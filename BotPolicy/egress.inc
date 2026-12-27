@@ -190,7 +190,12 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
     int count=0;
     for(int j=0;j<H->botCount;j++)if(i!=j && bp_team[j].mobile &&
         bp_team[j].team==bp_team[i].team && bp_metres(p,bp_team[j].position)<6)count++;
-    if(!bpl_loop(&a->trail,p,count>=2) || InterlockedCompareExchange(&slot->task.state,0,0)==1)return 0;
+    int loop=bpl_loop(&a->trail,p,count>=2);
+    int pinned=!loop && target && !g_prone[i] && f>=d->jumpUntil &&
+        (!g_hitAt[i] || f-g_hitAt[i]>=180) &&
+        bpl_pinned(&a->trail,p,target,d->tx,d->tz) &&
+        !strcmp(g_nav->level,"XP0_Metro_ConquestLarge0");
+    if((!loop && !pinned) || InterlockedCompareExchange(&slot->task.state,0,0)==1)return 0;
     int root=nav_nearest_node(g_nav,p[0],p[1],p[2]);
     if(root<0 || fabsf(bpn_map.v[root].y-p[1])>1.6f)return 0;
     bpn_note_jam(i,p);
@@ -207,7 +212,12 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
             if(dist<nearest){nearest=dist;q->goal[1]=bp_flags[k].pos[1];}
         }
     }
-    if(a->failedAt && f-a->failedAt<960){q->avoid=1;memcpy(q->failed,a->failed,12);}
+    if(pinned){
+        q->avoid=1;memcpy(q->failed,target,12);
+#ifdef BP_NAV_RECORD
+        bot_log("navigation: pinned b=%d tick=%u",i,f);
+#endif
+    }else if(a->failedAt && f-a->failedAt<960){q->avoid=1;memcpy(q->failed,a->failed,12);}
     for(unsigned k=0;k<48 && q->successes<4;k++){
         BPLPass *r=bpl_passes+(bpl_pass+47-k)%48;
         if(r->serial!=a->serial || r->team!=bp_team[i].team || f-r->at>1350 ||

@@ -6,6 +6,7 @@ static int bp_lip_try(int i,char *so,BotDrive *d,const float *p,float *x,float *
     unsigned f=H->frame;
     BPLip *s=bp_lips+i;
     if((f+7u*i)%10)return 0;
+    int missing=!g_pathN[i] && g_pathAt[i] && hypotf(d->tx-p[0],d->tz-p[2])>45;
     if(!bp_active || !g_nav || g_navBuilding ||
        strcmp(g_nav->level,"XP0_Metro_ConquestLarge0") ||
        d->mode!=3 || d->manual || d->enemy || d->nact || !so ||
@@ -13,14 +14,18 @@ static int bp_lip_try(int i,char *so,BotDrive *d,const float *p,float *x,float *
        g_boardUntil[i] || g_repVeh[i] || g_rocketVeh[i] || g_gliding[i] ||
        g_inCover[i] || g_aimPtOn[i] || g_prone[i] || !bp_team[i].mobile ||
        bp_team[i].body!=so || !sane_pos(p) || f<d->vaultUntil ||
-       (g_hitAt[i] && f-g_hitAt[i]<70) || g_pathK[i]<0 ||
-       g_pathK[i]>=g_pathN[i] || g_pathN[i]>BOT_PATH_MAX){
+       (g_hitAt[i] && f-g_hitAt[i]<70) || (!missing && (g_pathK[i]<0 ||
+       g_pathK[i]>=g_pathN[i] || g_pathN[i]>BOT_PATH_MAX))){
         s->count=0;return 0;
     }
-    const float *w=g_path[i]+3*g_pathK[i];
+    /* A small disconnected platform may have no first waypoint at all.
+       Use the distant order as a probe direction only. All height,
+       landing and shoulder checks still run before a vault can start. */
+    const float goal[]={d->tx,p[1],d->tz};
+    const float *w=missing?goal:g_path[i]+3*g_pathK[i];
     /* Match the direction of the next real leg when on the raised lip.
        Do not query it by steering towards a temporary lateral detour. */
-    if(g_pathK[i]+1<g_pathN[i] && bpl_range(p,w)<1.45f &&
+    if(!missing && g_pathK[i]+1<g_pathN[i] && bpl_range(p,w)<1.45f &&
        w[1]-p[1]>.55f && w[1]-p[1]<1.2f)w+=3;
     if(!bp_lip_sample(s,so,g_nav->serial,f,p,w,d->tx,d->tz))return 0;
     static unsigned spent;

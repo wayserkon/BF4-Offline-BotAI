@@ -13,9 +13,11 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
+    from .metro_rear import analyze as metro_rear
     from .grid import load_grid
     from .live import PHASES
 else:
+    from metro_rear import analyze as metro_rear
     from grid import load_grid
     from live import PHASES
 
@@ -175,7 +177,12 @@ def read_run(path, key):
             marks.append(dict(kind=kind,slot=slot,t=t0,duration=duration,walk=travel,net=net,pos=list(pos),
                               **evidence(frames,slot,t0,duration)))
     marks.sort(key=lambda a:-a['duration'])
-    return dict(frames=frames, marks=marks, vaults=early_vaults(frames), exposure=round(exposure,1), rays='hit' in fields)
+    rear = None
+    if (key=='XP0_Metro' and 'tz' in fields and tag.exists() and
+            tag.read_text().strip()=='XP0_Metro_ConquestLarge0'):
+        rear = metro_rear(path)
+    return dict(frames=frames, marks=marks, vaults=early_vaults(frames),
+                exposure=round(exposure,1), rays='hit' in fields, rear=rear)
 
 
 def dump(folder, name, obj):

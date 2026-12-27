@@ -88,6 +88,28 @@ static int can_see(const float *a,const float *b,float d){return visible;}
 #include "gear_host.inc"
 
 int main(void){
+    {
+        BPMarch m={0};
+        float runner[]={0,0,0},medic[]={0,0,0},flag[]={0,0,-150};
+        for(unsigned k=0;k<=8;k++){
+            runner[2]=-5.f-k;
+            bp_march_sample(&m,runner,15*(k+1));
+        }
+        CHECK(bp_march_leader(&m,runner,medic,flag,0));
+        medic[2]=-7;
+        CHECK(!bp_march_leader(&m,runner,medic,flag,0));
+        CHECK(bp_march_leader(&m,runner,medic,flag,1));
+        medic[2]=-21;
+        CHECK(!bp_march_leader(&m,runner,medic,flag,1));
+        medic[2]=0;
+        for(unsigned k=9;k<=17;k++){
+            runner[0]=(k&1)?1:-1;
+            bp_march_sample(&m,runner,15*(k+1));
+        }
+        CHECK(!bp_march_leader(&m,runner,medic,flag,1));
+        bp_march_sample(&m,runner,345);
+        CHECK(m.n==1 && !bp_march_leader(&m,runner,medic,flag,1));
+    }
     host.frame=1200;host.botCount=6;bp_walk_count=6;
     for(int i=0;i<7;i++){
         actors[i][0]=i==6?39:19+i;actors[i][2]=20;host.bots[i]=(char*)actors[i];

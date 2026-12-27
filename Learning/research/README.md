@@ -72,6 +72,18 @@ python .\Learning\research\browser.py $ref
 
 [Maps.cs](../../OfflineLauncher/Maps.cs) 列出 17 项，本机版本过滤 2 项，实际入口为 11 项战术可选的大型征服及 4 项原版空域优势。另有 305 项未列入。启动器限定战术服轮换为大型征服，[MatchEval.cs](../MatchEval.cs) 也固定使用该模式。扩展时要同步处理目录、启动、轮换、训练、目标语义和回合结算。清单未列出独立的 Breakthrough。分区攻防可借鉴 Rush 的阶段与征服的占领，仍需自行定义战线推进、出生区、撤退与结算。验收应覆盖玩家加入、双方部署、目标推进、终局和换图。
 
+### 大型征服据点字母
+
+2026-12-27 · [N01、N02](../开发目标.md) · [导航实验室](../navigation/README.md#据点字母)。从公开 EBX 176744 取 `CQ_CapturePointPrefab_BF4_*` 名称中的字母和 `BlueprintTransform.trans`，排除双方 HQ。按三维距离与离线大型征服的 10 份回放逐点对照。下表的 F 号仅用于复查这批记录。
+
+| 蓝图来源 | 回放数 | 采到的内部编号与字母 | 本批未采到 |
+|---|---:|---|---|
+| [极地监狱](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/Levels/MP/MP_Prison/ConquestLarge0_Logic_offset_.txt) | 1 | F3 → A、F5 → B、F4 → D、F1 → E | C |
+| [地铁行动](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/XP0/Levels/MP_Subway/Conquest_Common_offset_.txt) | 7 | F1 → A、F3 → B、F4 → C | 无 |
+| [红桥市场](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/XP3/Levels/XP3_Marketplace/CQ_L_Logic_offset_.txt) | 2 | F3 → B、F4 → C、F6 → D、F5 → E | A |
+
+11 个采样位置各自唯一匹配一个蓝图。最近的蓝图与实测位置相差最多 20.77 米（地铁 B），次近的至少相距 79 米。两类坐标有偏差，因此[查看器](../navigation/viewer.js)以实测坐标为基准，仅在同图最近实测点距离小于 5 米时显示字母。显示位置和归属仍取当前帧。其他模式、补丁版本和未采到的据点需要另行验证，这份对照没有改变服务器的目标选择。
+
 ## 机制与模型
 
 | 领域 | 可核对的资料与当前限制 | 对后续设计的意义 |
