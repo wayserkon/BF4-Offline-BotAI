@@ -54,6 +54,7 @@ static int bp_break_march(int i,const float *p){
     int k=raid>=0?raid:bp_strategy_goal(t,q);
     if(k<0 || (raid<0 && bp_metres(p,bp_flags[k].pos)<32))return 0;
     float pGo=(role==BP_RAID?.74f:role==BP_FRONT?.48f:.35f)+.58f*push;
+    if(role>=BP_SPLIT && b->wing[q])pGo=fmaxf(pGo,.76f+.23f*push);
     if(raid<0 && (bf_mix(b->wave+373u*i)%1000)>=1000*pGo)return 0;
     if(g_secFlag[i]>=0 && g_secFlag[i]<32 && bp_flags[g_secFlag[i]].valid &&
         bp_flags[g_secFlag[i]].state[t]==BP_TAKING &&

@@ -177,6 +177,56 @@ static int drain(void){
     }
     return 1;
 }
+static int metro_paths(void){
+    if(!bpn_metro_grid(g_nav))return 0;
+    static BPNWork work;
+    NavGrid other=*g_nav;
+    other.level[0]='A';
+    REQUIRE(!bpn_metro_grid(&other));
+    other=*g_nav;other.x0+=2;
+    REQUIRE(!bpn_metro_grid(&other));
+    const float home[]={-197.79f,64.69f,-528.64f},goal[]={-196.3f,64.62f,-400.93f};
+    const float from[][3]={{-165,64.45f,-514.90f},{-157,64.45f,-515.10f},
+        {-168,64.45f,-515.40f},{-161,64.45f,-519.50f},{-140,64.4f,-524.4f},
+        {-161,64.4f,-531.6f},{-161,64.4f,-540.4f},{-169.1f,64.4f,-515.4f},{-154.6f,64.4f,-515.2f}};
+    float p[]={-165,64.45f,-516},q[]={-165,64.45f,-505};
+    REQUIRE(bpn_metro_face(p,q,0) && !bpn_metro_face(q,p,0));
+    REQUIRE(!nav_segment_clear(bpn_path_ray(),p,q) && nav_segment_clear(bpn_path_ray(),q,p));
+    for(int sign=-1;sign<=1;sign+=2){
+        float side[]={p[0]+14*sign,p[1],p[2]};
+        REQUIRE(!nav_segment_clear(bpn_path_ray(),p,side) && nav_segment_clear(bpn_path_ray(),side,p));
+        side[2]=-540;
+        REQUIRE(nav_segment_clear(bpn_path_ray(),p,side));
+    }
+    p[1]=q[1]=59;
+    REQUIRE(nav_segment_clear(bpn_path_ray(),p,q));
+    for(int i=0;i<(int)(sizeof from/sizeof from[0]);i++){
+        const float *a=from[i];
+        BPNPath path={.start=nav_nearest_node(g_nav,a[0],a[1],a[2]),
+                      .end=nav_nearest_node(g_nav,goal[0],goal[1],goal[2])};
+        BPAFront front={.enabled=1,.role=BP_SPLIT,.siege=1,.wing=bpn_wing(home,goal,1)};
+        int n=bpa_plan(&bpn_map,&path,&front,&work);
+        REQUIRE(n>4 && path.nodes[n-1]==path.end);
+        if(i==4 || i==6)REQUIRE(front.wingUsed==1);
+        float route[3*BOT_PATH_MAX];
+        int count=bp_nav_smooth(g_nav,bpn_path_ray(),a[0],a[1],a[2],path.nodes,n,route,BOT_PATH_MAX,path.first);
+        REQUIRE(count>0);
+        int passed=0;
+        for(int j=0;j<count;j++){
+            float *b=route+3*j;
+            REQUIRE(!bpn_metro_face(a,b,0));
+            if(a[2]<-514.64f && b[2]>=-514.64f){
+                passed=1;
+                float x=a[0]+(b[0]-a[0])*(-514.64f-a[2])/(b[2]-a[2]);
+                if(front.wingUsed)REQUIRE(x>-150 && x<-145);
+                printf("Metro approach %d wing %d crosses X %.2f\n",i,front.wingUsed,x);
+            }
+            a=b;
+        }
+        REQUIRE(passed);
+    }
+    return 0;
+}
 static int bench(const char *grid){
     /* Same source/target pairs in each run. Exclude disk I/O, graph setup,
        main-thread physics, and a warmup wave from the timed section. */
@@ -186,6 +236,7 @@ static int bench(const char *grid){
     REQUIRE(g_nav);
     bpn_post_serial=g_nav->serial;
     do{bpn_pump();}while(!bpn_ready());
+    REQUIRE(!metro_paths());
     unsigned seed=715,checksum=0;
     int n=0;
     for(int attempt=0;attempt<200000 && n<64;attempt++){

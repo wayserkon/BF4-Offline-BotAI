@@ -56,7 +56,7 @@ static inline void bp_assign(const int *teams,int n,unsigned seed,int hist[2][5]
         }
     }
 }
-static inline int bp_select(const BPBalance *b,const int *teams,int n){
+static inline int bp_select_pressure(const BPBalance *b,const int *teams,int n,float pressure){
     unsigned rank[64];int slots[64],count=0;
     for(int i=0;i<64;i++){
         bp_boost[i]=0;
@@ -68,7 +68,14 @@ static inline int bp_select(const BPBalance *b,const int *teams,int n){
         rank[j]=key;slots[j]=i;
     }
     int chosen=count>=2?(count+2)/4:0;
+    /* A sustained lock spreads the ordinary boost to a few additional
+       soldiers. It does not change their reaction time or stack bonuses. */
+    if(pressure>.5f && count>=8)
+        chosen+=(int)(count*.125f*fminf(1,2*pressure-1)+.5f);
     for(int j=0;j<chosen;j++)bp_boost[slots[j]]=b->level;
     return chosen;
+}
+static inline int bp_select(const BPBalance *b,const int *teams,int n){
+    return bp_select_pressure(b,teams,n,0);
 }
 #endif

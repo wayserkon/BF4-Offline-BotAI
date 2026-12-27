@@ -293,6 +293,13 @@ static void bf_new_life(int i,char *so){
     }
 }
 static void orders_tick(void)""")
+    # Native Q needs are fanned out by the game, one message per listener.
+    # Collapse these before the eight-event queue fills. Explicit @ chat
+    # commands enter elsewhere and preserve the requested target.
+    before(208,"static void bf_native_order(char *,char *,unsigned);")
+    lines[382-1]="""        if(s1)bf_native_order((char *)(s1-0x13d0),
+            s2?(char *)(s2-0x13d0):NULL,rd32(m+0x60));
+"""
     before(2592,"    bf_priority();")
     # Pickup steering is independent of the carrier’s route.
     before(809,"static int g_giveOn[MAX_BOTS];")
@@ -336,7 +343,8 @@ static unsigned bf_smoke_kit_at[MAX_BOTS];""")
             }else
             if(kitVariant==2 && tries<48){
                 int slot=gear_entry(pl,kClassGear[2][0]),aps=kit_gadget_action(pl,"/u_mp_aps");
-                if(slot && aps && slot!=aps && (tries>=seekSmoke || bf_kit_grenade(pl)==BF_SMOKE)){
+                if(slot && aps && slot!=aps && (tries>=30 || kit_gadget_action(pl,"ammobag")==slot) &&
+                   (tries>=seekSmoke || bf_kit_grenade(pl)==BF_SMOKE)){
                     ok=1;break;
                 }
             }else if((ok=class_gear_ok(pl,gearRow))){
@@ -345,6 +353,7 @@ static unsigned bf_smoke_kit_at[MAX_BOTS];""")
                     if(gearRow!=0 && gearRow!=2)break;
                     int box=kit_gadget_action(pl,gearRow==2?"ammobag":"/u_medkit");
                     int quick=gear_entry(pl,kClassGear[gearRow][0])==13;
+                    if(gearRow==2 && box && tries>=45)break;
                     if(bf_accept_kit(gearRow,box==13,quick,grenade,tries))break;
                 }
                 ok=0;
@@ -448,7 +457,9 @@ static void br_ride_arrived(int,char *);""")
     lines[4681-1]="            if(done || !bf_handoff(me,pp))continue;\n"
     before(4682,"            chosen=g_packKind[k];")
     before(4685,"        bf_pick_kind[i]=chosen;bf_observe(i,chosen);g_pathN[i]=g_pathAt[i]=0;")
-    before(5461,"        if(bf_rendezvous(i,pos))continue;")
+    before(5461,"""        if(!g_rocketVeh[i] && !g_nadeAt[i] && !g_pickPack[i] &&
+           br_moves[i].rank<8 && bf_supply_route(i,so,d,pos))continue;
+        if(bf_rendezvous(i,pos))continue;""")
     before(5446,"""#ifdef BF_ARENA
 static void v2_tick(void);
 static int v2_order(int,const float *);

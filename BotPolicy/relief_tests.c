@@ -12,7 +12,7 @@ static struct {int n;unsigned hash[1];float val[1];}g_inject[8];
 static unsigned g_hitAt[8];
 static int bf_capacity[8]={0,90};
 static float g_driveTy[8];
-#define bot_index(pl) 1
+#define bot_index(pl) ((pl)==host.bots[0]?-1:1)
 static char *bf_patient[8],*client;
 static int obstacle,stock=8,radio;
 static int ray_hit(float *a,float *b,float *p,float *n){return obstacle;}
@@ -28,13 +28,11 @@ static int bf_stock(char *body,int k,int *m,int *r){
 #include "stores.h"
 static char *find_player_by_name(const char *name){return client;}
 #include "relief.inc"
-#undef bot_index
-#define bot_index(pl) ((pl)==host.bots[0]?-1:1)
 #define ORD_NEED_MEDIC 1
 #define player_name(p,b,n) snprintf(b,n,"fixture")
 #define bf_signal(t,k,p) ((void)0)
 static int g_ordN;
-static struct{char *from; int type;char *to;} g_ord[8];
+static struct{char *from; unsigned type;char *to;} g_ord[8];
 #include "priority.inc"
 int main(void){
     host.frame=1600;host.botCount=6;
@@ -82,11 +80,25 @@ int main(void){
     host.frame=3000;
     actors[0][2]=2.f;actors[1][2]=5.f;actors[2][2]=7.f;
     g_reviving[3]=1;drive[4].enemy=client;g_giveOn[5]=1;
-    g_ordN=5;for(int j=0;j<5;j++){g_ord[j].from=host.bots[0];g_ord[j].type=3;}
-    bf_priority();CHECK(bf_ticket[1].tries==1 && g_giveOn[1] && !g_giveOn[2]);
+    /* The first native Q listener is busy and cannot supply. Do not
+       reserve the ticket for that listener or exhaust the event queue. */
+    for(int j=0;j<28;j++)bf_native_order(host.bots[0],host.bots[1+(j+2)%5],ORD_NEED_AMMO);
+    CHECK(g_ordN==1 && !g_ord[0].to && g_ord[0].type==ORD_NEED_AMMO);
+    bf_native_order(host.bots[0],host.bots[3],ORD_NEED_MEDIC);
+    CHECK(g_ordN==2 && !g_ord[1].to && g_ord[1].type==ORD_NEED_MEDIC);
+    bf_native_order(host.bots[0],host.bots[4],8);
+    CHECK(g_ordN==3 && g_ord[2].to==host.bots[4]);
+    bf_native_order(host.bots[2],host.bots[1],ORD_NEED_AMMO);
+    CHECK(g_ordN==4 && g_ord[3].from==host.bots[2]);
+    g_ordN=1;
+    bf_priority();CHECK(!bf_ticket[1].only && bf_ticket[1].tries==1 && g_giveOn[1] && !g_giveOn[2]);
     g_ordN=0;g_giveOn[1]=0;host.frame+=31;
     bf_priority();CHECK(bf_ticket[1].tries==2 && g_giveOn[2]);
     bf_priority_done(2);CHECK(!bf_ticket[1].since);
+    BFTicket hint=bf_ticket[1];hint.watch=0;
+    CHECK(bf_wants_location(&hint,host.frame+1320));
+    CHECK(!bf_wants_location(&hint,host.frame+1500));
+    hint.located=1;CHECK(!bf_wants_location(&hint,host.frame+1320));
     g_giveOn[2]=0;g_ordN=1;host.frame+=15;
     bf_priority();CHECK(!bf_ticket[1].since && !g_giveOn[1]);
     g_giveOn[1]=g_give[1].walking=1;actors[3][2]=18.f;
@@ -100,7 +112,8 @@ int main(void){
     host.frame=3525;bf_priority();
     CHECK(bf_ticket[1].retried && g_giveOn[2] && !g_giveOn[1]);
     bf_priority_done(2);g_giveOn[2]=0;stock+=30;
-    host.frame+=30;bf_priority();CHECK(!bf_ticket[1].watch && !bf_ticket[1].since);
+    host.frame+=30;bf_priority();CHECK(!bf_ticket[1].watch && !bf_ticket[1].since &&
+                                      !bf_wants_location(&bf_ticket[1],host.frame));
     host.frame+=270;bf_priority();CHECK(!g_giveOn[1] && !g_giveOn[2]);
     host.frame=4500;client=host.bots[0];
     actors[1][0]=5;actors[1][2]=7;actors[1][1]=1.25f;
@@ -131,6 +144,28 @@ int main(void){
     bf_delivery_tick();CHECK(g_inject[1].n && g_inject[1].hash[0]==777);
     bf_press(1,IN_THROW_GADGET2);host.bots[1]=host.bots[4];bf_delivery_tick();
     CHECK(!g_inject[1].n && !bf_pulse[1].key);
+    /* Remote teammate on a different floor. The long approach must
+       keep normal combat control. Never drop through the ceiling. */
+    host.bots[1]=(char*)actors[1];host.frame=7000;g_ordN=1;
+    bf_ticket[1]=(BFTicket){0};g_ord[0].to=host.bots[1];
+    actors[1][1]=8;actors[1][2]=82;actors[1][0]=0;
+    bf_priority();g_ordN=0;
+    CHECK(bf_ticket[1].only==host.bots[1] && bf_ticket[1].since && !g_giveOn[1] && bf_ammo_run[1].until>host.frame);
+    CHECK(bf_supply_route(1,host.bots[1],&drive[1],actors[1]));
+    CHECK(drive[1].mode==3 && drive[1].tz==actors[0][2] && g_driveTy[1]==actors[0][1]);
+    drive[1].enemy=client;
+    CHECK(!bf_supply_route(1,host.bots[1],&drive[1],actors[1]));
+    drive[1].enemy=NULL;host.frame+=78;
+    CHECK(!bf_supply_route(1,host.bots[1],&drive[1],actors[1]));
+    host.frame+=700;actors[1][2]=19;bf_priority();
+    CHECK(g_giveOn[1] && bf_ammo_run[1].until==0);
+    actors[1][2]=4;bf_delivery_tick();
+    CHECK(g_giveOn[1] && !g_inject[1].n);
+    actors[1][1]=0;obstacle=1;bf_delivery_tick();
+    CHECK(g_giveOn[1] && !g_inject[1].n);
+    obstacle=0;bf_delivery_tick();
+    CHECK(!g_giveOn[1] && g_inject[1].n && bf_ticket[1].watch);
+    CHECK(!bf_wants_location(&bf_ticket[1],host.frame));
     printf("Supply simulation: %d passed\n",tests);
     return 0;
 }

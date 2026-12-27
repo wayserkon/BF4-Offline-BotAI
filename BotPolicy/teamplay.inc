@@ -203,6 +203,86 @@ static int bps_scan(const float *p,int kind,int team){
             H->frame-bps_cache[found].at,best);
     bps_cache[found].at=0;return side;
 }
+/* A nearby human may have no supply order open. Let one available
+   support take a short detour and release him after a drop, a threat
+   or stalled progress. Never bind a squad to a stationary player. */
+static unsigned bf_covered_until;
+static void bf_cover_ammo(void){
+    static unsigned next,at;
+    static char *client,*life;
+    static int previous=-1;
+    static float closest;
+    unsigned f=H->frame;
+    if(!bp_active || bf_ticket[1].since || bf_ticket[1].watch ||
+       (next>f && next-f<=60))return;
+    next=f+60;
+    for(int k=0;k<bp_walk_count;k++){
+        BPWalker *w=bp_walk+k;
+        if(!w->who || bot_index(w->who)>=0 || !w->body || w->team<1 || w->team>2 ||
+           !bf_member(w->who) || player_soldier(w->who)!=w->body || player_vehicle(w->who))continue;
+        if(client!=w->who || life!=w->body || at>f){
+            client=w->who;life=w->body;bf_covered_until=at=0;previous=-1;
+        }
+        if(f<bf_covered_until || bf_claimed(client,1) || bf_box_near(w->pos,w->team,1))return;
+        int sq=player_squad(client),pick=-1;float best=1e6f,dist=0;
+        for(int j=0;j<H->botCount;j++){
+            BPTeam *m=bp_team+j;char *pl=H->bots[j];
+            if(m->team!=w->team || !m->mobile || (BOT_CLASS(j)&3)!=2 || g_hold[j] ||
+               g_rocketVeh[j] || g_nadeAt[j] || g_pickPack[j] || DRIVE(j)->mode!=3 ||
+               !bf_giver(j) || m->body!=player_soldier(pl))continue;
+            float r=bp_metres(m->position,w->pos),dy=fabsf(m->position[1]-w->pos[1]);
+            int same=sq>0 && m->squad==sq;
+            if(!(r<=(same?65:38) && dy<=6))continue;
+            int a=bf_carrier(pl,2);
+            if(!a)continue;
+            float cost=r+3*dy-(same?5:0)-(previous==j?9:0)-
+                       (kit_gadget_action(pl,"ammobag")==a?4:0);
+            if(cost<best){best=cost;pick=j;dist=r;}
+        }
+        if(pick<0)return;
+        BFApproach *r=bf_ammo_run+pick;
+        if(pick!=previous || !at || dist<closest-1){
+            at=f;closest=dist;
+        }else if(f-at>=300){
+            previous=-1;bf_covered_until=f+180;r->until=0;return;
+        }
+        if(previous!=pick)bot_log("supply: approach b=%d range=%.1f",pick,dist);
+        previous=pick;r->body=bp_team[pick].body;r->until=f+75;
+        memcpy(r->goal,w->pos,12);return;
+    }
+}
+/* A press alone cannot tell the requester where to look. Check a
+   currently live, team-associated object with a clear handoff path.
+   Existing squad chat is the only fallback-free visible reply path. */
+static void bf_ammo_tip(void){
+    BFTicket *t=bf_ticket+1;
+    if(H->frame%15 || !bf_wants_location(t,H->frame))return;
+    if(!t->client || !t->life || !bf_member(t->client) || bot_index(t->client)>=0 ||
+       player_soldier(t->client)!=t->life || player_vehicle(t->client)){
+        t->locateUntil=0;return;
+    }
+    int team=player_team(t->client),sq=player_squad(t->client);
+    if(team<1 || team>2 || sq<1 || sq>32 ||
+       H->frame-br_squads[team][sq].spoken<65)return;
+    float p[3],yaw,chosen[3],best=16.f;
+    if(!safe_read(t->life+OFF_SOLDIER_POS,p,12) || !sane_pos(p) ||
+       !safe_read(t->life+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return;
+    for(int k=0;k<g_packN;k++){
+        float q[3];
+        if(g_packKind[k]!=PACK_AMMO || g_packTeam[k]!=team || !pack_valid(g_pack[k]) ||
+           !safe_read(g_pack[k]+0x140,q,12) || !sane_pos(q) || !bf_handoff(p,q))continue;
+        float dist=bp_metres(p,q);
+        if(dist<best){best=dist;memcpy(chosen,q,12);}
+    }
+    if(best>=16.f)return;
+    char msg[96];
+    int bearing=bf_clock(chosen[0]-p[0],chosen[2]-p[2],yaw);
+    if(bearing<0)snprintf(msg,sizeof msg,"求弹队友脚边有弹药补给。");
+    else snprintf(msg,sizeof msg,"求弹队友 %d 点方向约 %.0f 米有弹药补给。",bearing?bearing:12,best);
+    br_message(team,sq,BR_LOCAL,-1,msg,1);
+    t->located=1;t->locateUntil=0;
+    bot_log("assist: located kind=1 range=%.1f bearing=%d",best,bearing);
+}
 static void bf_offer(void){
 #ifdef BP_JOBS
     bpo_tick();
@@ -212,6 +292,8 @@ static void bf_offer(void){
     static int side[MAX_BOTS],resource[MAX_BOTS];
     static float where[MAX_BOTS][3];
     unsigned f=H->frame;
+    bf_ammo_tip();
+    bf_cover_ammo();
     for(int i=0;i<H->botCount;i++){
         BPTeam *s=bp_team+i;char *pl=H->bots[i];
         if((f+i)%32 || !s->mobile || s->body!=player_soldier(pl) ||
@@ -222,6 +304,9 @@ static void bf_offer(void){
         if(action!=13 && action!=14)continue;
         if(bf_gadget_count(pl,action)==0)continue;
         int kind=slot==2?1:2,patient=-1;
+        BFApproach *r=bf_ammo_run+i;
+        int cover=kind==1 && r->body==s->body && f<r->until;
+        if(cover && (!bf_in_zone(s->position,r->goal) || !bf_handoff(s->position,r->goal)))continue;
         float score=0;
         for(int j=0;j<H->botCount;j++){
             BPTeam *m=bp_team+j;
@@ -239,7 +324,8 @@ static void bf_offer(void){
             if(i!=j && !bf_handoff(s->position,m->position))continue;
             score=need;patient=j;
         }
-        if(patient<0){
+        if(cover && !bf_site(i,s->position))continue;
+        if(patient<0 && !cover){
             if(s->team<1 || s->team>2 || f<station[i] || f-g_fightSoldierAt[i]<210 ||
                !bp_active || g_nadeAt[i] || g_rocketVeh[i])continue;
             int crowd=0,duplicate=0,human=0;
@@ -272,6 +358,11 @@ static void bf_offer(void){
         BPSCache *c=bps_cache+(bps_cursor++%256);
         *c=(BPSCache){.at=f,.team=s->team,.kind=kind};memcpy(c->p,s->position,12);
         bf_press(i,action==13?IN_QUICK_GADGET1:IN_THROW_GADGET2);
+        if(cover){
+            r->until=0;bf_covered_until=f+600;
+            bot_log("supply: player_offer b=%d range=%.1f box=%d",i,bp_metres(s->position,r->goal),
+                    kit_gadget_action(pl,"ammobag")==action);
+        }
         next[i]=bf_drop[i]=f+360;
         bot_log("field: offer b=%d recipient=%d kind=%d",i,patient,kind);
     }

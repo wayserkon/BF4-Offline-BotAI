@@ -26,7 +26,7 @@ static void bpt_review(int i,char *so,char *foe,const float *p,float distance,un
         bot_log("tracking: check model=%.4f old=%.4f",bp_metres(p,eval[i].estimate),bp_metres(p,eval[i].old));
     eval[i].due=0;
     BPHandling *h=bp_hand+i;
-    if(h->track.count<4 || h->sample_at!=now || hypotf(h->vx,h->vz)<.4f)return;
+    if(h->track.count<4 || h->sample_at!=now || hypotf(hypotf(h->vx,h->vz),h->vy)<.4f)return;
     eval[i].self=so;eval[i].enemy=foe;
     eval[i].due=f+(unsigned)roundf(60*fminf(.29f,distance/600.f+.045f));
     float t=fminf(.42f,distance/600.f+.095f-.045f*h->swing);

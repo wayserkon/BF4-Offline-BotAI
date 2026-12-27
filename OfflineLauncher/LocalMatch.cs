@@ -15,6 +15,13 @@ internal sealed class LocalMatch : IDisposable
     readonly Stopwatch clock=new Stopwatch();
     Process blaze,match;
     Advisor advisor;
+    internal readonly TeamChoice Side=new TeamChoice();
+    internal void SelectSide(string player,int side){
+        if(Trial || Changing)throw new InvalidOperationException("切图时请稍候。");
+        if(advisor!=null)advisor.ReserveSeat(0);
+        Side.Select(player,side,Ready && Side.Current!=0);
+        nextCheck=DateTime.MinValue;
+    }
     int inference;
     bool balance;
     public string AdvisorStatus {get{return advisor!=null?advisor.Status:Adaptive?"规则 · 平衡关闭":"";}}
@@ -142,7 +149,7 @@ internal sealed class LocalMatch : IDisposable
                 Notice="切图超时，请检查当前地图后重试。"; pending=null;
             }
             if(DateTime.UtcNow<nextCheck)return;
-            nextCheck=DateTime.UtcNow.AddSeconds(Changing?1:6);
+            nextCheck=DateTime.UtcNow.AddSeconds(Changing || Side.Pending?1:6);
             try {
                 var reply=ServerInfo();
                 if(reply.Length<7 || !reply.Contains("IN_GAME")){stableSince=-1;return;}
@@ -193,23 +200,37 @@ internal sealed class LocalMatch : IDisposable
     public void Switch(BattleMap target) {
         if(!Ready || match.HasExited || Changing)throw new IOException("请等待服务器就绪。");
         using(var c=new LocalConsole(25210)) c.Switch(target,password);
-        if(advisor!=null)advisor.Observe(null);
+        if(advisor!=null){advisor.Observe(null);advisor.ReserveSeat(0);}
+        Side.Reset();
         pending=target;clock.Restart();stableSince=-1;nextCheck=DateTime.MinValue; Notice=null;
     }
     public string TakeNotice(){var s=Notice; Notice=null;return s;}
+    void CheckSide(LocalConsole c,string[] info){
+        int max;
+        if(!int.TryParse(info[3],out max) || max<2 || max>128)return;
+        Side.Observe(info[5]+"/"+info[6],max,c.Send("admin.listPlayers","all"),DateTime.UtcNow,
+            advisor==null?null:(Action<int>)advisor.ReserveSeat,
+            (who,team,squad,force)=>c.Send("admin.movePlayer",who,team.ToString(),squad.ToString(),force?"true":"false"));
+        var msg=Side.TakeNotice();
+        if(msg!=null)Notice=msg;
+    }
     string[] ServerInfo() {
         using(var c=new LocalConsole(25210)){
             var info=c.Send("serverInfo");
-            if(advisor!=null){
-                // Read from the same local server as the score. No writes to game rules.
+            bool sides=Ready && !Trial && !Changing && info.Length>8 && info[8]=="2";
+            if(advisor!=null || sides){
                 string[] fire=null;
                 if(info.Contains("IN_GAME")){
                     try{
                         c.Send("login.plainText",password);
-                        fire=c.Send("vars.friendlyFire");
-                    }catch(IOException){}catch(SocketException){}
+                        if(advisor!=null){
+                            try{fire=c.Send("vars.friendlyFire");}catch(ConsoleRejection){}
+                        }
+                        if(sides)CheckSide(c,info);
+                    }catch(IOException){if(sides && Side.Pending)Notice="暂时无法核对队伍，等待本机服务恢复…";}
+                     catch(SocketException){}
                 }
-                advisor.Observe(info,fire);
+                if(advisor!=null)advisor.Observe(info,fire);
             }
             return info;
         }

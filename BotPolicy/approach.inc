@@ -3,7 +3,7 @@
 typedef struct {
     char *body;unsigned until,serial;
     float p[3],blocked[3];
-    int choice,side,squad,goal,role;
+    int choice,side,squad,goal,role,wing;
 } BPAMove;
 static BPAMove bpa_move[MAX_BOTS];
 static int bpa_objective(int i,const BPTeam *m){
@@ -33,8 +33,12 @@ static void bpa_capture(int i,const float *p,BPAFront *s){
         /* Do not redirect a nearby emergency action or a retreat. */
         if(hypotf(d->tx-goal[0],d->tz-goal[2])+5<hypotf(p[0]-goal[0],p[2]-goal[2]))
             s->role=bp_siege_role(self->team,sq);
+        BPBreakout *b=bp_breakout+self->team;
+        if(s->role>=BP_SPLIT && b->wing[sq] && (unsigned)b->front<32 &&
+           bp_flags[b->front].valid && hypotf(d->tx-goal[0],d->tz-goal[2])<24)
+            s->wing=bpn_wing(b->origin,bp_flags[b->front].pos,b->wing[sq]);
         BPAMove *r=bpa_move+i;
-        if(s->role>=BP_SPLIT && r->role==s->role && r->choice==BPA_DIVERT && bpa_current(r,self)){
+        if(s->role>=BP_SPLIT && !r->wing && r->role==s->role && r->choice==BPA_DIVERT && bpa_current(r,self)){
             s->keepUntil=r->until;
             memcpy(s->blocked,r->blocked,12);memcpy(s->point,r->p,12);
         }
@@ -75,15 +79,20 @@ static void bpa_commit(int i,const BPAFront *s){
     int divert=s->role && s->choice==BPA_DIVERT;
     *r=(BPAMove){.body=m->body,.side=m->team,.squad=m->squad,.choice=s->choice,
                   .until=divert?(s->keepUntil?s->keepUntil:H->frame+330):H->frame+188,
-                  .serial=bpn_map.serial,.goal=s->goal,.role=s->role};
+                  .serial=bpn_map.serial,.goal=s->goal,.role=s->role,.wing=s->wingUsed};
     memcpy(r->p,s->point,12);memcpy(r->blocked,s->blocked,12);
     if(bpg_trial || (s->role && !s->keepUntil))
-        bot_log("lanes: choice=%d b=%d team=%d squad=%d flag=%d empty=%d risk=%.2f role=%d kept=%d gate=%.1f,%.1f,%.1f",
+        bot_log("lanes: choice=%d b=%d team=%d squad=%d flag=%d empty=%d risk=%.2f role=%d kept=%d gate=%.1f,%.1f,%.1f assigned=%d wing=%d",
                 r->choice,i,r->side,r->squad,r->goal,s->unused,s->risk,r->role,
-                !!s->keepUntil,r->p[0],r->p[1],r->p[2]);
+                !!s->keepUntil,r->p[0],r->p[1],r->p[2],s->wing.sign,s->wingUsed);
 }
 static int bpa_pushing(int i){
     BPAMove *r=bpa_move+i;BPTeam *s=bp_team+i;
-    return (r->choice==BPA_PUSH || r->choice==BPA_KEEP) && bpa_current(r,s) &&
-           !g_hold[i] && !DRIVE(i)->manual;
+    if(!bpa_current(r,s) || g_hold[i] || DRIVE(i)->manual)return 0;
+    if(r->choice==BPA_PUSH || r->choice==BPA_KEEP)return 1;
+    /* A committed wing is an attack too. Do not screen a stale diversion
+       after a new wave has changed this squad's assignment. */
+    return r->choice==BPA_DIVERT && r->wing && (unsigned)(s->team-1)<2 &&
+           (unsigned)(s->squad-1)<32 && bp_siege_role(s->team,s->squad)>=BP_SPLIT &&
+           bp_breakout[s->team].wing[s->squad]==r->wing;
 }

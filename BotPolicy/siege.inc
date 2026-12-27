@@ -5,6 +5,7 @@ typedef struct {
     int front,deep;
     float origin[3];
     unsigned char role[33];
+    signed char wing[33];
 } BPBreakout;
 static BPBreakout bp_breakout[3];
 typedef struct {
@@ -43,7 +44,7 @@ static int bp_raid_goal(int i){
     int k=r->goal;
     if(!r->flag || r->until<=H->frame || r->until-H->frame>4800 || !s->mobile ||
        (s->medic && s->human) ||
-       r->body!=s->body || r->side!=s->team || r->sq!=s->squad || k<0 || k>=g_flagN ||
+       r->body!=s->body || r->side!=s->team || r->sq!=s->squad || (unsigned)k>=32 || k>=g_flagN ||
        !bp_flags[k].valid || g_flag[k]!=r->flag || bp_flags[k].identity!=r->flag ||
        DRIVE(i)->manual || flag_ours(k,r->side) || bp_guarded(k,r->side))return -1;
     return k;
@@ -192,7 +193,7 @@ static void bp_break_plan(int t,int total,int held,int enemy,BPFront *z,float cx
     float level=bp_siege_sample(&b->pressure,f,total,held,enemy,alive,home,busy,advanced,contest);
     if(level<.18f || !targets){
         if(b->wave)bot_log("siege: end team=%d held=%d advanced=%d",t,held,advanced);
-        b->wave=0;memset(b->role,0,sizeof b->role);
+        b->wave=0;memset(b->role,0,sizeof b->role);memset(b->wing,0,sizeof b->wing);
         return;
     }
     BPWave squads[33]={0};
@@ -235,9 +236,11 @@ static void bp_break_plan(int t,int total,int held,int enemy,BPFront *z,float cx
     int fresh=!b->wave || f-b->wave>=1080 || old<.18f || (old<.55f && level>=.55f) ||
         !(valid&(1u<<b->front)) ||
         (b->deep>=0?!(valid&(1u<<b->deep)):deep>=0);
-    int anchor=0;
-    for(int q=1;q<=32;q++)anchor+=b->role[q]==BP_FRONT && squads[q].n;
-    if(fresh || !anchor){
+    int anchor=0,port=0,star=0,groups=0;
+    for(int q=1;q<=32;q++)if(squads[q].n){
+        anchor+=b->role[q]==BP_FRONT;port+=b->wing[q]<0;star+=b->wing[q]>0;groups++;
+    }
+    if(fresh || !anchor || (groups>=3 && (!port || !star))){
         if(!b->wave){
             b->origin[0]=cx;b->origin[1]=bp_flags[front].pos[1];b->origin[2]=cz;
             int most=0;
@@ -248,10 +251,19 @@ static void bp_break_plan(int t,int total,int held,int enemy,BPFront *z,float cx
         }
         b->wave=f;b->front=front;b->deep=deep;
         bp_wave_roles(squads,b->role,level,targets,f+t*379u);
+        float lateral[33]={0};
+        const float *goal=bp_flags[front].pos;
+        float dx=goal[0]-b->origin[0],dz=goal[2]-b->origin[2],len=fmaxf(1,hypotf(dx,dz));
+        for(int i=0;i<H->botCount;i++)if(next[i]>=0){
+            BPTeam *s=bp_team+i;
+            if(s->squad>0 && s->squad<=32)
+                lateral[s->squad]+=((s->position[0]-b->origin[0])*dz-(s->position[2]-b->origin[2])*dx)/len;
+        }
+        bp_wave_wings(squads,b->role,lateral,b->wing,f+t*283u);
     }
     int roles[4]={0},ready=0;
     for(int q=1;q<=32;q++)if(squads[q].n){
-        if(!b->role[q])b->role[q]=BP_SPLIT;
+        if(!b->role[q]){b->role[q]=BP_SPLIT;b->wing[q]=(q&1)?1:-1;}
         roles[b->role[q]]++;
     }
     for(int i=0;i<H->botCount;i++)if(next[i]>=0){

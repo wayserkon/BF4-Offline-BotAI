@@ -9,6 +9,10 @@
 static int n;
 #define CHECK(expr) do{n++;if(!(expr)){fprintf(stderr,"field %d %s\n",__LINE__,#expr);return 1;}}while(0)
 int main(void){
+    CHECK(bf_clock(0,4,0)==0 && bf_clock(0,-4,0)==6);
+    CHECK(bf_clock(-4,0,0)==3 && bf_clock(4,0,0)==9);
+    CHECK(bf_clock(4,0,1.5707963f)==0 && bf_clock(0,4,1.5707963f)==3);
+    CHECK(bf_clock(0,0,0)<0 && bf_clock(1,0,NAN)<0);
     float hidden=bps_raid_chance(.80f,35,0,-.4f,1,2,0,0,0,0);
     float relay=bps_raid_chance(.80f,95,0,-.4f,1,2,0,0,0,0);
     CHECK(hidden>.55f && hidden<1 && relay>0 && relay<hidden);
@@ -40,6 +44,8 @@ int main(void){
     CHECK(bf_accept_kit(0,0,0,BF_SMOKE,120));
     CHECK(bf_accept_kit(0,0,0,BF_UNKNOWN,300));
     CHECK(bf_accept_kit(2,1,1,BF_FRAG,1));
+    CHECK(!bf_accept_kit(2,0,1,BF_FRAG,100));
+    CHECK(bf_accept_kit(2,0,1,BF_FRAG,150) && bf_accept_kit(2,0,0,BF_FRAG,210));
     CHECK(bf_screen_time(12,20) && !bf_screen_time(12,135));
     CHECK(!bf_screen_time(7,0) && !bf_screen_time(22,0));
     CHECK(bf_item("Gameplay/Gadgets/M18/U_M18")==BF_SMOKE);

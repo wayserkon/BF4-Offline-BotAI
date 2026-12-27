@@ -16,6 +16,18 @@ int main(void){
     for(int j=0;j<4;j++)bp_siege_sample(&a,f+=180,3,1,2,28,18,6,0,1);
     CHECK(a.level>.9f && a.level<=1);
     float peak=a.level;
+    BPSiege tied=a;
+    CHECK(bp_siege_sample(&tied,f+180,3,1,1,25,16,5,2,0)>.8f);
+    CHECK(bp_siege_sample(&tied,f+360,3,2,1,25,16,5,2,0)==0);
+    tied=a;
+    for(int j=1;j<=9;j++)bp_siege_sample(&tied,f+180*j,3,1,1,25,20,1,1,0);
+    CHECK(tied.level>.32f && tied.level<peak);
+    for(int j=10;j<=20;j++)bp_siege_sample(&tied,f+180*j,3,1,1,25,20,1,1,0);
+    CHECK(!tied.level);
+    BPSiege empty={0};
+    for(unsigned x=180;x<=1800;x+=180)CHECK(!bp_siege_sample(&empty,x,3,1,1,25,20,8,0,1));
+    for(unsigned x=1980;x<=2700;x+=180)bp_siege_sample(&empty,x,3,1,2,25,10,1,0,0);
+    CHECK(empty.level>=.5f);
     CHECK(bp_siege_sample(&a,f+=180,3,1,2,28,4,3,10,0)<peak && a.level>0);
     CHECK(!bp_siege_sample(&a,f+=180,3,2,1,28,20,14,0,1));
     for(int j=0;j<7;j++)bp_siege_sample(&a,f+=180,3,0,3,10,0,0,0,0);
@@ -26,6 +38,9 @@ int main(void){
     CHECK(effective.side==2 && effective.level==.85f && !base.side);
     int teams[64];for(int i=0;i<64;i++)teams[i]=1+i%2;
     CHECK(bp_select(&effective,teams,64)==8);
+    CHECK(bp_select_pressure(&effective,teams,64,.5f)==8);
+    CHECK(bp_select_pressure(&effective,teams,64,1)==12);
+    CHECK(bp_select_pressure(&(BPBalance){0},teams,64,1)==0);
     for(int i=0;i<64;i+=2)CHECK(!bp_bonus(i+1));
     CHECK(!bp_siege_balance(base,0,0,1,0).level);
     CHECK(!bp_siege_balance(base,900,1300,0,1).level);
@@ -43,6 +58,13 @@ int main(void){
         bp_wave_roles(wave,roles,.96f,2,seed);
         int counts[4]={0};for(int q=1;q<=7;q++)counts[roles[q]]++;
         CHECK(roles[2]==BP_FRONT && counts[BP_FRONT]==1 && counts[BP_RAID]<=2 && counts[BP_SPLIT]>=4);
+        signed char wing[33]={0};float lat[33]={0};
+        lat[1]=84;lat[4]=-80;
+        bp_wave_wings(wave,roles,lat,wing,seed);
+        CHECK(!wing[2] && wing[1]==1 && wing[4]==-1);
+        int sum=0;
+        for(int q=1;q<=7;q++)sum+=wing[q];
+        CHECK(sum==0);
     }
     bp_wave_roles(wave,roles,1,1,7);
     for(int q=1;q<=7;q++)CHECK(roles[q] && roles[q]!=BP_RAID);

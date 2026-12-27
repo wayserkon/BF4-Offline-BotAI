@@ -13,7 +13,7 @@ typedef struct {
     unsigned aim_chance, kick_chance;
     int footwork;
     BPTMotion track;
-    float lead_y;
+    float lead_y,my,vy,pitch;
 } BPHandling;
 
 static inline float bp_unit(float a){return fminf(1.f,fmaxf(0,a));}
@@ -24,12 +24,13 @@ static inline float bp_angle(float a){return atan2f(sinf(a),cosf(a));}
 typedef struct {float yaw,pitch;unsigned frame;uintptr_t enemy;} BPAim;
 static inline BPAim bp_sight(const BPHandling *h,float dx,float dy,float dz,int pose,
                              float speed,float gravity,unsigned frame,uintptr_t enemy){
-    float t=hypotf(dx,dz)/speed;
     float rise=pose==2?.35f:pose==1?.85f:1.2f;
     dx+=h->lead_x;dz+=h->lead_z;
     float span=hypotf(dx,dz),offset=h->lateral+h->flick+h->lag*span;
+    float altitude=dy+rise-1.6f+h->lead_y;
+    float t=hypotf(span,altitude)/speed;
     float az=atan2f(dx,dz)+atan2f(offset,fmaxf(.01f,span));
-    float el=atan2f(dy+rise-1.6f+.5f*gravity*t*t+h->vertical+h->lead_y,hypotf(span,offset));
+    float el=atan2f(altitude+.5f*gravity*t*t+h->vertical,hypotf(span,offset));
     return (BPAim){az,el,frame,enemy};
 }
 static inline float bp_turn_gain(float range){
@@ -43,35 +44,43 @@ static inline int bp_settled(float yaw_error,float pitch_error,float range){
 /* Motion samples are timestamped, not tied to a particular server tick rate.
    Follow the enemy in world space. Include our lateral movement only in
    tracking difficulty, never in the enemy's ballistic lead. */
-static inline void bp_follow3(BPHandling *h,const BPView *v, float mx,float mz,
-                             float tx,float ty,float tz,float yaw,float yaw_error) {
+static inline void bp_follow3(BPHandling *h,const BPView *v,float mx,float my,float mz,
+                             float tx,float ty,float tz,float yaw,float yaw_error,
+                             float pitch,float pitch_error) {
     uint32_t ms=v->now-h->sample_at;
     float dx=tx-mx,dz=tz-mz,span=fmaxf(.1f,hypotf(dx,dz));
-    if(h->observed!=v->target || ms>300 || hypotf(tx-h->tx,tz-h->tz)>12) {
-        h->observed=v->target; h->move=h->vx=h->vz=h->cross=0;
-        h->swing=bp_unit(fabsf(yaw_error)/1.15f);
+    float arc=bp_unit(hypotf(yaw_error,pitch_error)/1.15f);
+    if(h->observed!=v->target || ms>300 || hypotf(tx-h->tx,tz-h->tz)>12 ||
+       fabsf(ty-h->track.y)>4 || fabsf(my-h->my)>4) {
+        h->observed=v->target; h->move=h->vx=h->vy=h->vz=h->cross=0;
+        h->swing=arc;
         h->lag=fminf(.48f,fmaxf(-.48f,-yaw_error*.33f));
         h->track=(BPTMotion){.y=ty};
         h->lead_x=h->lead_y=h->lead_z=0;h->roll_at=v->now-2000;
     } else if(ms>=25) {
         float dt=ms*.001f, alpha=1.f-expf(-dt/.105f);
-        float ux=(mx-h->mx)/dt,uz=(mz-h->mz)/dt;
-        float vx=(tx-h->tx)/dt,vz=(tz-h->tz)/dt;
-        float dYaw=bp_angle(yaw-h->yaw);
-        h->swing=fmaxf(h->swing*expf(-dt/.38f),fmaxf(bp_unit(fabsf(yaw_error)/1.15f),
-                           bp_unit(fabsf(dYaw)/(dt*5.f))));
-        h->move+=alpha*(bp_unit(hypotf(ux,uz)/5.5f)-h->move);
+        float ux=(mx-h->mx)/dt,uy=(my-h->my)/dt,uz=(mz-h->mz)/dt;
+        float vx=(tx-h->tx)/dt,vy=(ty-h->track.y)/dt,vz=(tz-h->tz)/dt;
+        float sweep=hypotf(bp_angle(yaw-h->yaw),pitch-h->pitch);
+        h->swing=fmaxf(h->swing*expf(-dt/.38f),fmaxf(arc,bp_unit(sweep/(dt*5.f))));
+        h->move+=alpha*(bp_unit(sqrtf(ux*ux+uy*uy+uz*uz)/5.5f)-h->move);
         if(hypotf(vx,vz)<24) {
             h->vx+=alpha*(vx-h->vx);h->vz+=alpha*(vz-h->vz);
         }
-        float lateral=((h->vx-ux)*dz-(h->vz-uz)*dx)/span;
-        h->cross+=alpha*(bp_unit(fabsf(lateral)/5.f)-h->cross);
+        if(fabsf(vy)<=12)h->vy+=alpha*(vy-h->vy);
+        else h->vy=0;
+        /* Resolve relative motion across and up the sight picture. Closing
+           straight along an inclined sightline is not transverse movement. */
+        float rx=h->vx-ux,rz=h->vz-uz,lateral=(rx*dz-rz*dx)/span;
+        float radial=(rx*dx+rz*dz)/span,range=hypotf(span,ty-my);
+        float up=((h->vy-uy)*span-radial*(ty-my))/range;
+        h->cross+=alpha*(bp_unit(hypotf(lateral,up)/5.f)-h->cross);
         h->lag*=expf(-dt/(.105f+.065f*h->swing));
         float lead[3];
-        bpt_update(&h->track,dt,vx,ty,vz,span,lead);
+        bpt_update(&h->track,dt,vx,ty,vz,range,lead);
         h->lead_x=lead[0];h->lead_y=lead[1];h->lead_z=lead[2];
     } else return;
-    h->sample_at=v->now;h->mx=mx;h->mz=mz;h->tx=tx;h->tz=tz;h->yaw=yaw;
+    h->sample_at=v->now;h->mx=mx;h->my=my;h->mz=mz;h->tx=tx;h->tz=tz;h->yaw=yaw;h->pitch=pitch;
     unsigned skill=bp_difficulty(v->personality);
     h->aim_chance=(unsigned)fminf(80.f,6+skill+31*h->swing+17*h->move+13*h->cross+
                                      (h->charging?18:0)+8*bp_unit(v->distance/100.f));
@@ -86,7 +95,7 @@ static inline void bp_follow3(BPHandling *h,const BPView *v, float mx,float mz,
 
 static inline void bp_follow(BPHandling *h,const BPView *v,float mx,float mz,
                              float tx,float tz,float yaw,float yaw_error){
-    bp_follow3(h,v,mx,mz,tx,0,tz,yaw,yaw_error);
+    bp_follow3(h,v,mx,0,mz,tx,0,tz,yaw,yaw_error,0,0);
 }
 /* A rushed first pull can overshoot or undershoot. Keep the same sign and
    draw through the first shot, then let tracking correct the aim point. */
@@ -163,10 +172,20 @@ static inline void bp_turret(BPTurret *g,unsigned id,uintptr_t seat,uintptr_t wh
         *g=(BPTurret){0}; g->seat=seat;g->kind=kind;g->changed=now-1000;elapsed=30;
     }
     g->last=now;
-    bp_follow(&g->motion,&v,pos[0],pos[2],enemy[0],enemy[2],yaw,*az);
+    float altitude=enemy[1]-pos[1];
+    if(!isfinite(altitude+*el))return;
+    bp_follow3(&g->motion,&v,pos[0],pos[1],pos[2],enemy[0],enemy[1],enemy[2],
+               yaw,*az,atan2f(altitude,range)-*el,*el);
     BPHandling *h=&g->motion;
     float lateral=(h->vx*(enemy[2]-pos[2])-h->vz*(enemy[0]-pos[0]))/range;
-    if(kind==2)*az+=atan2f(lateral*fminf(range/600.f+.07f,.50f),range);
+    if(kind==2){
+        /* The main and coaxial weapons already lead vertically upstream.
+           Passenger guns only have gravity compensation in the host. */
+        float t=fminf(hypotf(range,altitude)/600.f+.07f,.50f);
+        float radial=(h->vx*(enemy[0]-pos[0])+h->vz*(enemy[2]-pos[2]))/range;
+        *az+=atan2f(lateral*t,range);
+        *el+=atan2f(altitude+h->vy*t,fmaxf(.1f,range+radial*t))-atan2f(altitude,range);
+    }
     if(now-g->changed>=(kind==0?890u:390u)){
         g->changed=now;
         g->chance=(unsigned)fminf(76.f,(8+20*h->move+26*h->swing+14*h->cross+(id%7))*(1-.13f*bp_tier(id)));

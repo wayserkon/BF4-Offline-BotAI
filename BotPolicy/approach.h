@@ -12,6 +12,8 @@ typedef struct {
     float siege,blocked[3];
     int role,side,squad,goal;
     unsigned keepUntil;
+    BPNWing wing;
+    int wingUsed;
 } BPAFront;
 typedef struct {
     float p[3],risk,terrain,cost;
@@ -84,6 +86,41 @@ static int bpa_turnback(const BPNMap *m,const BPNPath *path,int count){
     }
     return 0;
 }
+/* Try the squad's side before the short local detour. A point six metres
+   from a crowded gate may lead right back into the same line of fire.
+   Require several connected steps on the intended side before accepting. */
+static int bpa_wing_path(const BPNMap *m,BPNPath *a,int n,BPAFront *s,BPNWork *w){
+    const BPNWing *axis=&s->wing;
+    if(!axis->sign || s->role<BP_SPLIT || n<8)return 0;
+    float start[3],end[3];
+    bpn_pos(m,a->start,start);bpn_pos(m,a->end,end);
+    float here=bpn_forward(axis,start);
+    if(here>axis->length-12 || bpn_forward(axis,end)<here+9 ||
+       (here>8 && bpn_lateral(axis,start)<-.48f*axis->width))return 0;
+    BPNPath path=*a;
+    int count=bpn_search(m,&path,w,axis);
+    if(count<5 || path.swam || path.leg || count>n+34 || count>n*1.65f+4 ||
+       bpa_turnback(m,&path,count))return 0;
+    int run=0,gate=0;
+    float best=INFINITY;
+    for(int k=1;k<count-1;k++){
+        float p[3];bpn_pos(m,path.nodes[k],p);
+        float along=bpn_forward(axis,p),side=bpn_lateral(axis,p);
+        if(side<axis->width*.38f || along<0 || along>axis->length-4){run=0;continue;}
+        if(++run<3)continue;
+        float score=fabsf(along-fmaxf(.38f*axis->length,here+9))+.18f*fabsf(side-axis->width);
+        if(score<best){best=score;gate=k;}
+    }
+    if(!gate)return 0;
+    BPAGate chosen=bpa_sample(m,path.nodes[gate],gate,s,end[1]);
+    if(chosen.risk>=2.7f && s->risk<.5f && chosen.allies>=3)return 0;
+    *a=path;
+    if(gate<63)a->first&=(UINT64_C(1)<<(gate+1))-1;
+    s->wingUsed=axis->sign;s->choice=BPA_DIVERT;s->unused=!chosen.allies;
+    memcpy(s->point,chosen.p,12);
+    s->risk=chosen.risk;s->terrain=chosen.terrain;
+    return count;
+}
 /* Keep the connected front route if a flank is unavailable, excessively
    long or exposed. A cheap first search may also compare a third lane. */
 static int bpa_breakout(const BPNMap *m,BPNPath *a,int n,BPAFront *s,BPNWork *w,BPAGate front){
@@ -138,11 +175,15 @@ static int bpa_breakout(const BPNMap *m,BPNPath *a,int n,BPAFront *s,BPNWork *w,
 }
 static int bpa_plan(const BPNMap *m,BPNPath *a,BPAFront *s,BPNWork *w){
     int n=bpn_route(m,a,w);
-    s->choice=BPA_NORMAL;s->unused=0;
+    s->choice=BPA_NORMAL;s->unused=s->wingUsed=0;
     if(!s->enabled || n<5 || a->swam || a->leg || a->expanded>5500)return n;
     BPAGate front=bpa_gate(m,a,n,s);
     if(!front.at)return n;
     s->risk=front.risk;s->terrain=front.terrain;
+    if(s->wing.sign){
+        int count=bpa_wing_path(m,a,n,s,w);
+        if(count){memcpy(s->blocked,front.p,12);return count;}
+    }
     if(s->role)return bpa_breakout(m,a,n,s,w,front);
     memcpy(s->point,front.p,12);
     if(front.pressure && s->anchor){s->choice=BPA_KEEP;return n;}

@@ -111,7 +111,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
         }else if(bpl_layered(&bpn_map,q,p[1])){
             a->n=q->n;
             for(int k=0;k<q->n;k++)bpn_pos(&bpn_map,q->path[k],a->path[k]);
-        }else a->n=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],q->path,q->n,
+        }else a->n=bp_nav_smooth(g_nav,bpn_path_ray(),p[0],p[1],p[2],q->path,q->n,
                                  a->path[0],2*(BPL_STEPS+1),~0ULL);
         if(a->n<1){a->n=0;a->after=f+65;return 0;}
         a->k=0;a->best=1000;a->repairs=a->probe=a->hop=a->look=0;
@@ -141,12 +141,12 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
                    Check support so this cannot shortcut across a pit. */
                 if(fabsf(q[1]-p[1])<.8f && fabsf(q[1]-a->point[1])<.8f &&
                    bpl_range(p,q)<=4.5f && bf_floor_link(p,q) &&
-                   nav_segment_clear(nav_ray,p,q)){
+                   nav_segment_clear(bpn_path_ray(),p,q)){
                     a->advanced=f;a->best=1000;continue;
                 }
             }
             int bend=!last && r>.54f && r<=1.32f &&
-                     !nav_segment_clear(nav_ray,p,a->path[a->k+1]);
+                     !nav_segment_clear(bpn_path_ray(),p,a->path[a->k+1]);
             if(r>(a->observed?.55f:last?2.f:1.32f) || dy>(a->observed?.65f:1.15f) || bend){
                 if(r+dy+.55f<a->best){a->best=r+dy;a->advanced=f;}
                 if(f>a->until || f-a->advanced>144 || r>55 || dy>8){

@@ -139,6 +139,16 @@ static void bpn_refresh(int i){
 #ifdef BF_SPATIAL_LIVE
     if(bpn_cursor==bpn_map.n)bpo_links(i);
 #endif
+    bpn_filter_face(&bpn_map,g_nav,i);
+}
+/* The host pulls later segments against its original graph. Guard both
+   infantry rays (knee and chest) in addition to the worker's first mask. */
+static int bpn_metro_ray(const float *p,const float *q,float *hit,float *normal){
+    if(!hit && !normal && (bpn_metro_face(p,q,.6f) || bpn_metro_face(p,q,1.4f)))return 1;
+    return nav_ray(p,q,hit,normal);
+}
+static inline NavRayFn bpn_path_ray(void){
+    return bpn_metro_grid(g_nav)?bpn_metro_ray:nav_ray;
 }
 static void bpn_pump(void){
     if(!g_nav || g_navBuilding || !g_brain || g_nav->serial!=bpn_post_serial)return;
@@ -228,7 +238,7 @@ static int bpn_plan(int i,const float *p,float x,float y,float z){
                 }
             }
             if(ok){
-                int count=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],a->nodes,n,g_path[i],BOT_PATH_MAX,a->first);
+                int count=bp_nav_smooth(g_nav,bpn_path_ray(),p[0],p[1],p[2],a->nodes,n,g_path[i],BOT_PATH_MAX,a->first);
                 if(count>0){
 #ifdef BF_SPATIAL_LIVE
                     bpa_commit(i,&t->front);

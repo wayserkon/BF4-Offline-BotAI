@@ -15,7 +15,24 @@ static void link_pair(BPNMap *m,int a,int b,int d){
 static int trial(const char *path){
     NavGrid *g=nav_load(path);BPNMap m={0};
     REQUIRE(bpn_init(&m,g));
-    for(int i=0;i<m.n;i++)bpn_copy(&m,g,i);
+    for(int i=0;i<m.n;i++){
+        bpn_copy(&m,g,i);
+        bpn_filter_face(&m,g,i);
+    }
+    if(!strcmp(g->level,"XP0_Metro_ConquestLarge0")){
+        const float flags[][3]={{-197.79f,64.69f,-528.64f},{-196.30f,64.62f,-400.93f},{-184.62f,59.26f,-283.32f}};
+        for(int i=0;i<=2;i+=2)for(int sign=-1;sign<=1;sign+=2){
+            const float *from=flags[i],*to=flags[1];
+            BPNPath route={.start=nav_nearest_node(g,from[0],from[1],from[2]),
+                           .end=nav_nearest_node(g,to[0],to[1],to[2])};
+            BPAFront assault={.enabled=1,.role=BP_SPLIT,.siege=1,.wing=bpn_wing(from,to,sign)};
+            int count=bpa_plan(&m,&route,&assault,&scratch);
+            printf("Metro from %d wing %d used %d steps %d gate %.1f %.1f %.1f\n",i,sign,assault.wingUsed,count,
+                   assault.point[0],assault.point[1],assault.point[2]);
+            REQUIRE(count>5 && route.nodes[count-1]==route.end && !route.leg && !route.swam);
+            REQUIRE(assault.wingUsed==sign && bpn_lateral(&assault.wing,assault.point)>9);
+        }
+    }
     int lower=0,up=0,escape=0;
     for(int i=0;i<m.n && lower<160;i++){
         if(!m.v[i].links || m.v[i].links&BPN_WATER)continue;
@@ -223,6 +240,14 @@ int main(int argc,char **argv){
     memcpy(third.ally[third.allies++],third.point,12);
     REQUIRE(bpa_plan(&hub,&ar,&third,&scratch)==25 && third.choice==BPA_DIVERT &&
             third.unused && fabsf(firstSide-third.point[2])==16 && !ar.jams);
+    for(int sign=-1;sign<=1;sign+=2){
+        BPAFront split={.enabled=1,.siege=1,.role=BP_SPLIT,
+            .wing=bpn_wing((float[]){0,0,8},(float[]){32,0,8},sign)};
+        REQUIRE(bpa_plan(&hub,&ar,&split,&scratch)==25 && split.wingUsed==sign);
+        REQUIRE(split.point[2]==8-8*sign);
+        split.role=BP_FRONT;
+        REQUIRE(bpa_plan(&hub,&ar,&split,&scratch)==17 && !split.wingUsed);
+    }
     BPLTrail circle={0},run={0},stairs={0},guard={0};
     BPNWatch watch={0},climb={0};
     float low[]={0,0,0},high[]={2,1.7f,0};

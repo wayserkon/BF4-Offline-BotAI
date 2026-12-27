@@ -11,6 +11,64 @@ internal static class FeatureTests {
         if(!result)throw new Exception(label);
         checks++;
     }
+    static void TestSide(){
+        string[] flags=TeamChoice.Labels("#vars.teamFactionOverride 1 2\r\nvars.teamFactionOverride 1 0\r\nvars.teamFactionOverride 2 2\r\n");
+        Verify(flags[0]=="自动分配" && flags[1]=="1 队 · 美军" && flags[2]=="2 队 · 中方","read actual faction overrides");
+        Verify(TeamChoice.Labels("")[1]=="1 队" && TeamChoice.Saved(new[]{"Player"})==0 &&
+            TeamChoice.Saved(new[]{"Player","side=2","ime=0"})==2,"old preferences and unknown factions");
+        string[] before={"OK","4","squadId","teamId","name","type","3",
+            "6","2","Medic RU","0","1","1","玩家甲","0","6","2","Support RU","0"};
+        string[] after=(string[])before.Clone();after[12]="2";
+        var absent=(string[])before.Clone();absent[13]="玩家乙";
+        var observer=(string[])before.Clone();observer[14]="1";
+        int t,n,q;
+        Verify(TeamChoice.Read(before,"玩家甲",2,out t,out n,out q) && t==1 && n==2 && q==6,"roster columns and squad");
+        Verify(!TeamChoice.Read(new[]{"OK","3","name","teamId","type","64"},"玩家甲",1,out t,out n,out q),"short roster");
+        var repeated=(string[])before.Clone();repeated[9]="玩家甲";
+        Verify(!TeamChoice.Read(repeated,"玩家甲",2,out t,out n,out q),"ambiguous nickname");
+        var s=new TeamChoice();
+        var now=DateTime.UtcNow;
+        int req=0,lease=0;
+        bool force=false;
+        Action<int> seat=a=>lease=a;
+        Action<string,int,int,bool> move=(who,which,squad,kill)=>{
+            Verify(who=="玩家甲" && which==2 && squad==6,"only move the player to an open squad");
+            req++;force=kill;
+        };
+        s.Select("玩家甲",0,false);
+        s.Observe("a",4,before,now,seat,move);
+        Verify(!s.Pending && req==0 && lease==0 && s.Current==1,"auto leaves roster alone");
+        s.Select("玩家甲",2,false);
+        s.Observe("a",4,absent,now,seat,move);
+        s.Observe("a",4,observer,now,seat,move);
+        Verify(s.Pending && !s.Moving && lease==0 && req==0,"no move for spectating or absent player");
+        s.Observe("a",4,before,now.AddMinutes(1),seat,move);
+        Verify(lease==2 && req==0 && s.Moving,"hold a seat only after join");
+        s.Observe("a",64,before,now.AddMinutes(1),seat,move);
+        s.Observe("a",64,before,now.AddMinutes(1),seat,move);
+        Verify(lease==0 && req==1 && !force && s.Current==1 && s.Pending,"no repeated or forced auto move");
+        s.Observe("a",64,after,now.AddMinutes(1),seat,move);
+        Verify(req==1 && !s.Pending && s.Current==2,"readback confirms move");
+        s.Observe("a",64,before,now,seat,move);
+        Verify(req==1 && s.Current==1,"respect manual in-game changes");
+        s.Select("玩家甲",2,true);
+        s.Observe("a",64,before,now,seat,move);
+        Verify(req==2 && force,"explicit in-round redeployment");
+        s.Observe("a",64,before,now.AddSeconds(31),seat,move);
+        Verify(!s.Pending && req==2 && s.Current==1 && lease==0,"unconfirmed transfer expires");
+        s.Observe("b",64,before,now,seat,(who,id,sq,kill)=>{
+            Verify(!kill,"map rotation never forces a kill");
+            throw new ConsoleRejection("PlayerNotDead");
+        });
+        Verify(!s.Pending && lease==0 && s.Notice.Contains("部署"),"no auto kill or repeated seat removal");
+        s.Select("玩家甲",2,true);
+        s.Observe("b",4,before,now,null,move);
+        Verify(!s.Pending && req==2 && s.Notice.Contains("满"),"stock full team");
+        s.Select("玩家甲",2,true);
+        s.Observe("b",4,before,now,seat,move);
+        s.Observe("b",4,before,now.AddSeconds(31),seat,move);
+        Verify(!s.Pending && req==2 && lease==0,"release expired reservation");
+    }
     static void TestMedics(string root){
         string dir=Path.Combine(root,@"OfflineAI\Server");
         Directory.CreateDirectory(dir);
@@ -39,6 +97,7 @@ internal static class FeatureTests {
         Verify(refused,"missing profile settings");
     }
     [STAThread] static void Main(string[] args) {
+        TestSide();
         TestMedics(Path.Combine(Path.GetTempPath(),"BF4-medic-test-"+Guid.NewGuid().ToString("N")));
         Verify(LocalMatch.EffectiveBots(127,false)==63 && LocalMatch.EffectiveBots(64,false)==63 &&
             LocalMatch.EffectiveBots(64,true)==64 && LocalMatch.EffectiveBots(0,false)==0,"seat reservation");
@@ -61,6 +120,10 @@ internal static class FeatureTests {
         using(var advisor=new Advisor(pid,1,true))
         using(var shared=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(@"Local\BF4Coach1_"+pid))
         using(var box=shared.CreateViewAccessor()){
+            advisor.ReserveSeat(2);
+            Verify((box.ReadInt32(60)&3)==2,"seat request");
+            advisor.ReserveSeat(0);
+            Verify(box.ReadInt32(60)==0,"cancel seat");
             advisor.Observe(info,new[]{"OK","false"});
             Verify(box.ReadInt32(56)==2,"server verified no friendly fire");
             Verify(box.ReadInt32(8)==1 && box.ReadInt32(12)==1234 && box.ReadInt32(16)==1510,"score publisher");
@@ -172,6 +235,7 @@ internal static class FeatureTests {
             form.Show();
             form.Refresh();
             bool found=false, ai=false, sound=false,balance=false,policy=false,limit=false,medics=false;
+            bool side=false;
             foreach(Control field in form.Controls) {
                 var amount=field as NumericUpDown;
                 if(amount!=null && amount.Maximum==127){
@@ -184,6 +248,7 @@ internal static class FeatureTests {
                 if(field is CheckBox && field.Text=="战术人机（实验）")ai=true;
                 if(field is CheckBox && field.Text=="原包协同救援（实验）")medics=true;
                 var list=field as ComboBox;
+                if(list!=null && list.Items.Count==3 && list.Items.Contains("自动分配") && list.SelectedIndex>=0)side=true;
                 if(field is CheckBox && field.Text=="动态平衡")balance=true;
                 if(list!=null && list.Items.Contains("仅规则") && list.Items.Contains("GPU (CUDA)")
                     && list.Items.Contains("自动") && list.Items.Contains("CPU"))policy=true;
@@ -191,6 +256,7 @@ internal static class FeatureTests {
                    && list.Items.Contains("关闭") && list.Items.Contains("较强"))sound=true;
             }
             Verify(!found && typeof(Launcher).Assembly.GetType("CenterDot")==null,"no dot UI or overlay");
+            Verify(side,"side selection");
             Verify(limit && ai && sound,"target limit, tactics and detail controls");
             Verify(balance && policy && medics,"balance, policy and medic controls");
             form.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));

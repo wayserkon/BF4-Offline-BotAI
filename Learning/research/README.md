@@ -2,7 +2,7 @@
 
 2026-12-27 · 本机客户端 179857 · 公开 EBX 176744 · 仅针对本机离线测试环境
 
-[按功能查 72 个入口](topics.tsv) · [索引生成器](catalog.py) · [三维轨迹核验](layers.py) · [离线浏览器生成器](browser.py)
+[按功能查 75 个入口](topics.tsv) · [索引生成器](catalog.py) · [三维轨迹核验](layers.py) · [离线浏览器生成器](browser.py)
 
 ## 范围与使用
 
@@ -144,3 +144,18 @@ python .\Learning\research\test_research.py
 公开 EBX 176744 中核对了 [MP-APS](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/MP_APS/U_MP_APS_offset_.txt)、[M15](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/M15/U_M15_offset_.txt)、[T-UGS](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/T-UGS/U_UGS_offset_.txt)、[绊雷](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/Claymore/U_Claymore_offset_.txt)的配装名称。对照 [Motionsensor](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/Motionsensor/U_Motionsensor_offset_.txt)，投掷式探测器与地面传感器分开处理。名称只供匹配，放置、探测、爆炸及拦截各需独立验证。
 
 本地服务器的启动配置与实际 `vars.friendlyFire` 查询均为 `false`。只有同一服务器有效对局的成功响应能放宽检查。开启、缺失、异常或过期时使用严格检查。没有改动游戏设置，也未据此推断其他服务器的配置。
+
+## 观众身份、镜头和录像
+
+2026-12-28 · P06、P04、T04、T05 · [本机观战录制核验与试拍方案](../观战录制.md)。[EA 繁中 PC 手册第 46 页](https://eaassets-a.akamaihd.net/eahelp/manuals/battlefield-4-manuals--traditional-chinese_PC.pdf#page=46)说明观众身份在进服时选择。公开 EBX 176744 的 [SpectatorMode](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/GameModes/CommonComponents/SpectatorMode_offset_.txt) 含 `AllowSpectatorCameraInput` 与追踪相机数据，[SpectatorOptionsScreen](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/UI/CppScreens/Spectator/SpectatorOptionsScreen_offset_.txt) 是观众选项资源。固定上游 [Battl4Bots 09e4418](https://github.com/SanDiegoLAN/BF4_BotMod/blob/09e44188bec9c7078d594266778b03a9c60f40d5/BF4-BotMod-beta/files/BotMod/src/core.c) 的 `all_players` 与 `cmd_players` 有观众枚举和标识。服务端能识别观众，不足以证明本机 179857 客户端、离线会话和人机跟随镜头均可用。
+
+战术服普通玩家实例本次日志执行 `vars.alwaysAllowSpectators true` 和 `vars.maxSpectators 4`。真人加入后玩家数由 63 变为 64，观众数仍为 0。后续应区分房间观战入口、实际观众连接、能否选中人机、隐藏界面和实机录制五项。保留日常玩家局人数限制，不把配置值换算成额外可用人机槽位。
+
+## 本机选边
+
+2026-12-28 · P01、C03、T03、T05。[EA R55 176744 文档包](https://eaassets-a.akamaihd.net/dice-games/BF4/ServerDocumentation/BF4_PC_Server_R55_176744_Docs_ServerAdministrator.zip) 中的《BF4 PC Server Remote Administration Protocol》页 4–7、15、28–29 涵盖队伍、名单、换队和阵营覆盖。用 `admin.listPlayers all` 返回的字段名定位玩家和队伍。换边只用 `admin.movePlayer`，不改回合、地图或服务器全局分队规则。只有玩家已在名单中并点「换边并重部署」时才允许结束当前生命。预选如遇 `PlayerNotDead` 会停下。命令返回后重新读取名单确认。
+
+[地铁默认阵营](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/XP0/Levels/MP_Subway/XP0_Metro_offset_.txt#L4781-L4782)为 0、1，本机两个离线实例的 `vars.teamFactionOverride` 返回 0、2、2、0。地铁战术服一二队实际兵种资源前缀分别为 US、CH。启动器按房间模板展示覆盖值，缺失时只显示队号，不从人机昵称猜测。核对的是队伍编号，换图时两边阵营可能变化。
+
+- 本机原版服地铁 20 人。普通请求移动存活的测试人机被拒，允许重部署时名单从 10/10 变成 9/11。第二次直接使用 [TeamChoice](../../OfflineLauncher/TeamChoice.cs) 和原版测试人机，服务端名单确认 1 队 → 2 队 → 1 队，地图仍为地铁。
+- 战术服地铁 64 人。通过本机共享内存临时保留 2 队席位，名单从 32/32 到 32/31。测试人机名被服务器拒绝（`InvalidPlayerName`），取消后恢复 32/32。此试验没有真人连接，战术人机与真人的会话不同。还需真人验证预选、存活时主动换边、小队归属、原版满员和重连。战术服空位请求最长 5 秒不刷新即失效，不改人数配置。

@@ -26,8 +26,20 @@ static inline float bp_siege_sample(BPSiege *s,unsigned f,int total,int held,int
     int inferior=total>=2 && other>held && other*2>=total && held*3<=total;
     int trapped=!held || (alive>=4 && advanced*4<alive &&
         ((crowd>=.40f && (contested || fire>=.13f || crowd>=.60f)) ||
-         (contested && crowd>=.22f) || (crowd>=.25f && fire>=.32f)));
-    if(inferior && trapped){
+         (contested && crowd>=.22f) || (crowd>=.25f && fire>=.32f) ||
+         (!advanced && alive>=8 && crowd>=.32f && busy>=1)));
+    /* A briefly neutralised middle flag is an opportunity to finish
+       breaking out. Do not drop the assault while the team is still
+       bottled up. A neutral opening alone cannot start a siege. */
+    int relief=s->level>0 && held==other && held>0 && held*3<=total &&
+               advanced*4<alive && crowd>.35f;
+    if(relief){
+        /* One or two runners can neutralise B with almost everyone else
+           still at home. Give reinforcements time to cross the first gate. */
+        float fade=crowd>=.60f && advanced*8<alive ? 3000.f:2100.f;
+        s->level=fmaxf(0,s->level-dt/fade);
+        if(!s->level)s->since=0;
+    }else if(inferior && trapped){
         if(!s->since)s->since=f;
         if(f-s->since>=(held?540u:360u) || s->level>0){
             float urgency=held?bf_unit(.46f+.44f*crowd+.32f*fire+.16f*contested):1.f;
@@ -92,6 +104,30 @@ static inline int bp_pass_contact(float drive,float distance,float alignment,int
 }
 
 typedef struct {int n,smoke;float odds;} BPWave;
+/* Select a mobile squad for each side before balancing the remaining headcount.
+   Existing orders and physical position discourage mid-wave crossings. */
+static inline void bp_wave_wings(const BPWave *wave,const unsigned char *roles,
+                                 const float *lateral,signed char *wing,unsigned seed){
+    int count[2]={0},done[33]={0};
+    signed char old[33];memcpy(old,wing,33);memset(wing,0,33);
+    int first=bf_mix(seed+107)%2;
+    for(int j=0;j<32;j++){
+        int side=j<2?(first^j):count[1]<count[0];
+        int sign=2*side-1,best=0;
+        float merit=-INFINITY;
+        for(int q=1;q<=32;q++)if(!done[q] && wave[q].n && roles[q]>=BP_SPLIT){
+            float reach=wave[q].odds/wave[q].n;
+            float loc=fmaxf(-1,fminf(1,lateral[q]/(18*wave[q].n)));
+            float score=sign*(.82f*loc+.38f*old[q])+.32f*reach+
+                .058f*fminf(wave[q].n,4)+.08f*(roles[q]==BP_RAID)+
+                .15f*(bf_mix(seed+q*331u)%1000)*.001f;
+            if(score>merit){merit=score;best=q;}
+        }
+        if(!best)break;
+        if(j>=2 && lateral[best]*sign< -14*wave[best].n){side^=1;sign=-sign;}
+        wing[best]=(signed char)sign;done[best]=1;count[side]+=wave[best].n;
+    }
+}
 /* Keep one squad on the front. Rank mobile squads once per wave. */
 static inline void bp_wave_roles(const BPWave *wave,unsigned char *roles,float level,
                                 int targets,unsigned seed){

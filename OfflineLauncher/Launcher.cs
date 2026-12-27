@@ -26,6 +26,9 @@ internal sealed class Launcher : Form
     readonly Button go=new Button();
     readonly Button browser=new Button();
     readonly Button change=new Button(),copy=new Button();
+    readonly ComboBox side=new ComboBox();
+    readonly Label sideTitle=new Label(),sideNote=new Label();
+    readonly Button swap=new Button();
     readonly ComboBox mode=new ComboBox(),map=new ComboBox();
     readonly Label now=new Label();
     readonly int parentId=Process.GetCurrentProcess().Id;
@@ -75,7 +78,7 @@ internal sealed class Launcher : Form
     public Launcher() {
         Text="战地 4 · 离线人机"; StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
-        BackColor=ink; ForeColor=Color.White; ClientSize=new Size(452,676);
+        BackColor=ink; ForeColor=Color.White; ClientSize=new Size(452,700);
         AutoScaleMode=AutoScaleMode.None;
         string gamePath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"bf4.exe");
         if(File.Exists(gamePath)) Icon=Icon.ExtractAssociatedIcon(gamePath);
@@ -157,6 +160,30 @@ internal sealed class Launcher : Form
         policyTips.SetToolTip(inference,"推理控制交火走位、小队配合和报点决策。自动使用 CPU。选择仅规则可关闭两个网络。");
         Disposed+=delegate{policyTips.Dispose();};
         inference.SelectedIndex=1;
+        Put(sideTitle,25,463,94,26,"玩家选边",10,pale);
+        string template="";
+        try{template=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"Server\Instance\Admin\Startup.txt"));}
+        catch(IOException){}catch(UnauthorizedAccessException){}
+        side.DropDownStyle=ComboBoxStyle.DropDownList;
+        side.FlatStyle=FlatStyle.Flat;
+        side.Items.AddRange(TeamChoice.Labels(template));
+        side.SelectedIndex=0;
+        Put(side,121,458,154,32,"",11,ink);
+        Put(sideNote,285,463,147,27,"入服后自动应用",10,pale);
+        Put(swap,285,456,140,34,"应用选边",10,orange,true);
+        swap.FlatStyle=FlatStyle.Flat;swap.Cursor=Cursors.Hand;swap.Visible=false;
+        policyTips.SetToolTip(side,"自动分配保留游戏分队。开局预选不会强制阵亡。局内改好后点右侧按钮，切图也沿用选择。");
+        policyTips.SetToolTip(swap,"在当前地图换队，存活时会结束这条命。选自动分配仅取消选边。");
+        side.SelectedIndexChanged+=delegate{UpdateSide();};
+        swap.Click+=delegate{
+            if(match==null || !match.Ready || match.Changing)return;
+            try{
+                match.SelectSide(name.Text,side.SelectedIndex);
+                SavePreferences(true);
+                status.Text=side.SelectedIndex==0?"已取消选边，保留当前队伍。":"已选择 "+side.Text+"，等待服务器确认。";
+                UpdateSide();
+            }catch(Exception e){status.Text=e.Message;}
+        };
         Put(backend,201,19,225,26,"",9.5f,pale);
         backend.TextAlign=ContentAlignment.MiddleRight;
         try {
@@ -172,6 +199,7 @@ internal sealed class Launcher : Form
             tactics.Checked=Array.IndexOf(lines,"tactics=0")<0;
             balance.Checked=Array.IndexOf(lines,"balance=0")<0;
             nativeMedics.Checked=Array.IndexOf(lines,"nativeMedics=1")>=0;
+            side.SelectedIndex=TeamChoice.Saved(lines);
             for(int v=0;v<=3;v++)if(Array.IndexOf(lines,"inference="+v)>=0)inference.SelectedIndex=v;
             for(int v=0;v<=3;v++)if(Array.IndexOf(lines,"detail="+v)>=0)detail.SelectedIndex=v;
         } catch(IOException) {} catch(UnauthorizedAccessException) {} catch(IndexOutOfRangeException) {}
@@ -186,11 +214,11 @@ internal sealed class Launcher : Form
         nativeMedics.CheckedChanged+=OptionChanged;
         inference.SelectedIndexChanged+=OptionChanged;
         detail.SelectedIndexChanged+=OptionChanged;
-        Put(now,25,470,404,24,"首次使用战术人机时需等待地图寻路数据生成。",10,orange,true);
-        Put(status,25,505,405,67,"请先连接手柄。点「启动游戏」，再到「伺服器瀏覽器」的「遊戲」页加入 Blue Archive。",10,pale);
+        Put(now,25,498,404,24,"首次使用战术人机时需等待地图寻路数据生成。",10,orange,true);
+        Put(status,25,529,405,67,"请先连接手柄。点「启动游戏」，再到「伺服器瀏覽器」的「遊戲」页加入 Blue Archive。",10,pale);
         foreach(var b in new[]{change,copy}){b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderColor=pale;b.Cursor=Cursors.Hand;b.Visible=false;}
-        Put(change,27,503,192,37,"切换地图",10,Color.White,true);
-        Put(copy,231,503,194,37,"复制人机指令",10,Color.White,true);
+        Put(change,27,527,192,37,"切换地图",10,Color.White,true);
+        Put(copy,231,527,194,37,"复制人机指令",10,Color.White,true);
         change.Click+=delegate {
             if(match==null || !match.Ready || match.Changing)return;
             try{
@@ -213,10 +241,10 @@ internal sealed class Launcher : Form
             catch(Exception e){status.Text=e.Message;}
         };
         go.FlatStyle=FlatStyle.Flat; go.FlatAppearance.BorderSize=0; go.BackColor=orange; go.Cursor=Cursors.Hand;
-        Put(go,27,600,192,50,"启动游戏",13,ink,true);
+        Put(go,27,624,192,50,"启动游戏",13,ink,true);
         browser.FlatStyle=FlatStyle.Flat; browser.FlatAppearance.BorderColor=orange;
         browser.BackColor=ink; browser.Cursor=Cursors.Hand;
-        Put(browser,231,600,194,50,"网页查看",13,orange,true);
+        Put(browser,231,624,194,50,"网页查看",13,orange,true);
         float scale;
         using(var g=CreateGraphics()) scale=g.DpiX/96f;
         if(scale>1f) Scale(new SizeF(scale,scale));
@@ -298,7 +326,8 @@ internal sealed class Launcher : Form
                         threshold.Value.ToString(),unlock.Checked?"1":"0",
                         tactics.Checked?"tactics=1":"tactics=0","detail="+detail.SelectedIndex,
                         balance.Checked?"balance=1":"balance=0","inference="+inference.SelectedIndex,
-                        nativeMedics.Checked?"nativeMedics=1":"nativeMedics=0"};
+                        nativeMedics.Checked?"nativeMedics=1":"nativeMedics=0",
+                        "side="+(match==null?side.SelectedIndex:match.Side.Wanted)};
         if(File.Exists(prefs)) {
             var old=File.ReadAllLines(prefs);
             if(optionsOnly && old.Length>=3)Array.Copy(old,lines,3);
@@ -320,6 +349,8 @@ internal sealed class Launcher : Form
         try {
             SavePreferences();stop.Reset();
             match=new LocalMatch{NativeMedics=nativeMedics.Checked};
+            match.SelectSide(name.Text,side.SelectedIndex);
+            side.Enabled=false;
             bool resume=CanResume();
             match.Start((int)count.Value,Selected,unlock.Checked,resume,tactics.Checked,inference.SelectedIndex,balance.Checked);
             tactics.Enabled=false;EnablePolicy();
@@ -346,9 +377,23 @@ internal sealed class Launcher : Form
             if(match!=null)timer.Start();
         }
     }
+    void UpdateSide(){
+        bool ready=match!=null && match.Ready;
+        swap.Visible=ready;sideNote.Visible=!ready;
+        side.Enabled=match==null || (ready && !match.Changing);
+        int team=ready?match.Side.Current:0, target=side.SelectedIndex;
+        sideTitle.Text=team==0?"玩家选边":"当前 "+team+" 队";
+        if(!ready)return;
+        bool same=match.Side.Wanted==target;
+        swap.Enabled=side.Enabled && !(same && (target==0 || target==team || match.Side.Moving));
+        swap.Text=same && match.Side.Moving?"换边中…":
+            target==0?(same?"自动分配中":"取消选边"):
+            team==0?"应用选边":target==team?(same?"已在本队":"保留本队"):"换边并重部署";
+    }
     void TickMatch() {
         if(match==null || requesting)return;
         match.Poll();
+        UpdateSide();
         backend.Text=match.AdvisorStatus;
         if(!match.Ready){status.Text=match.Status;return;}
         if(!change.Visible){
@@ -393,6 +438,7 @@ internal sealed class Launcher : Form
         if(match!=null) {match.Dispose(); if(match.RestoreWarning!=null)message=match.RestoreWarning;match=null;}
         if(helper!=null) {try{helper.WaitForExit(900);}catch(Win32Exception){}helper.Dispose();helper=null;}
         sent=playing=false;
+        UpdateSide();
         name.Enabled=count.Enabled=go.Enabled=browser.Enabled=map.Enabled=mode.Enabled=unlock.Enabled=true;
         change.Visible=copy.Visible=false; status.Top=change.Top;status.Height=go.Top-status.Top-3;
         SetRoomButton(true);

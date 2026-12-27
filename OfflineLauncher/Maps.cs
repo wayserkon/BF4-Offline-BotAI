@@ -59,6 +59,11 @@ internal sealed class BattleMap {
     }
 }
 
+internal sealed class ConsoleRejection : IOException {
+    public readonly string Code;
+    public ConsoleRejection(string code):base("服务器未执行操作（"+code+"）。"){Code=code;}
+}
+
 internal sealed class LocalConsole : IDisposable {
     readonly TcpClient socket=new TcpClient();
     readonly BinaryReader input;
@@ -91,7 +96,7 @@ internal sealed class LocalConsole : IDisposable {
             result[i]=Encoding.UTF8.GetString(input.ReadBytes(len));
             if(input.ReadByte()!=0)throw new IOException("管理端口数据不完整。");
         }
-        if(result[0]!="OK")throw new IOException("服务器未执行操作（"+result[0]+"）。");
+        if(result[0]!="OK")throw new ConsoleRejection(result[0]);
         return result;
     }
     public void Switch(BattleMap target,string password) {

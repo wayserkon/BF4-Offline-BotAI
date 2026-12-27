@@ -57,6 +57,11 @@ internal sealed class Advisor : IDisposable {
         if(String.Equals(reply[1],"false",StringComparison.OrdinalIgnoreCase))return 2;
         return 0;
     }
+    // One short-lived request, independent of balance and inference.
+    public void ReserveSeat(int team){
+        if(team<0 || team>2)throw new ArgumentOutOfRangeException("team");
+        box.Write(60,team==0?0:(Environment.TickCount & ~3) | team);
+    }
     public void Observe(string[] info,string[] fire=null){
         int a,b;
         bool valid=ReadScore(info,out a,out b);

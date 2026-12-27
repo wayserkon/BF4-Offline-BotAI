@@ -150,6 +150,21 @@ int main(void) {
         self[3]+=5.f*.016f*bpg_motor(bpg_w,e,0,s->vx,s->tx,s->speed,s->range,5);
     }
     TEST(swung>=10 && swung<32);
+    /* Vertical-only offsets must withhold the trigger when the reticle is
+       level. Drive the same pitch motor as aim_tick, then check both signs. */
+    for(int sign=-1;sign<=1;sign+=2){
+        start(10);self[3]=self[4]=0;other[1]=sign*6.f;
+        TEST(trigger(40)<0 && bp_aim[0].pitch*sign>.4f);
+        int fired=0;
+        for(int n=0;n<60;n++){
+            BPGaze *s=bp_gaze;
+            float ey=bp_angle(bp_aim[0].yaw-self[3]),ep=bp_aim[0].pitch-self[4];
+            self[3]+=5.f/60*bpg_motor(bpg_w,ey,ep,s->vx,s->tx,s->speed,s->range,5);
+            self[4]+=12.f/60*bpg_motor(bpg_w,ep,ey,s->vy,s->ty,s->speed,s->range,12);
+            if(step()){fired=1;break;}
+        }
+        TEST(fired && self[4]*sign>.34f);
+    }
     printf("Adapted fight_tick: %d scenarios passed\n",count);
     return 0;
 }

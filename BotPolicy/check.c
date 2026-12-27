@@ -220,6 +220,38 @@ static void motion_checks(void){
     CHECK(fabsf(h.lead_x)<.005f && h.aim_chance<=steady+1);
     v.target++;v.now+=32;bp_follow(&h,&v,0,0,4,25,0,.95f);
     CHECK(h.lag<0 && h.aim_chance>steady && !h.lead_x);
+    BPHandling climb={0},observer={0},along={0};
+    BPView up=view(BP_RIFLE,20);
+    bp_follow3(&climb,&up,0,0,0,0,0,20,0,0,0,.8f);
+    CHECK(climb.aim_chance>steady && !climb.lag);
+    bp_follow3(&observer,&up,0,0,0,0,0,20,0,0,0,0);
+    bp_follow3(&along,&up,0,0,0,0,20,20,0,0,0,0);
+    for(int j=1;j<=8;j++){
+        up.now+=50;
+        bp_follow3(&climb,&up,0,0,0,0,.2f*j,20,0,0,0,0);
+        bp_follow3(&observer,&up,0,.2f*j,0,0,0,20,0,0,0,0);
+        bp_follow3(&along,&up,0,0,0,0,20+.2f*j,20+.2f*j,0,0,0,0);
+    }
+    CHECK(climb.cross>.5f && climb.lead_y>0 && !climb.lead_x && !climb.lead_z);
+    CHECK(observer.cross>.5f && observer.move>.5f && fabsf(observer.lead_y)<1.e-5f);
+    CHECK(along.cross<.001f);
+    up.now+=50;
+    bp_follow3(&observer,&up,0,1.6f,0,0,0,20,0,0,.3f,0);
+    CHECK(observer.swing>.99f);
+    up.now+=50;
+    bp_follow3(&climb,&up,0,0,0,0,9,20,0,0,0,0);
+    CHECK(!climb.cross && !climb.lead_y && !climb.vy);
+    BPAim arc=bp_sight(&(BPHandling){0},0,40.4f,30,0,100,10,900,42);
+    CHECK(fabsf(arc.pitch-atan2f(41.25f,30))<.0001f && arc.frame==900 && arc.enemy==42);
+    for(int sign=-1;sign<=1;sign+=2){
+        BPTurret seat={0};float pos[3]={0},to[3]={0,0,100},az=0,el=0;
+        bp_turret(&seat,2,4,5,2,10,pos,to,0,&az,&el);
+        to[1]=.25f*sign;az=el=0;
+        bp_turret(&seat,2,4,5,2,60,pos,to,0,&az,&el);
+        CHECK((el-seat.up)*sign>.001f);
+        az=el=0;bp_turret(&seat,2,4,6,2,110,pos,to,0,&az,&el);
+        CHECK(fabsf(el-seat.up)<.0001f && !seat.motion.vy);
+    }
     CHECK(fabsf(bp_angle(-6.27f))<.02f);
     CHECK(bp_stand_ground(66,9,1,0) && bp_stand_ground(58,25,1,1));
     CHECK(!bp_stand_ground(35,8,1,0) && !bp_stand_ground(90,9,0,1));

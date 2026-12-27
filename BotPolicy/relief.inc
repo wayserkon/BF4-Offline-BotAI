@@ -86,6 +86,22 @@ static int bf_handoff(const float *p,const float *q){
     a[1]+=1.15f;b[1]+=1.15f;
     return r<.4f || !ray_hit(a,b,NULL,NULL);
 }
+/* One support can approach a live teammate in ordinary objective mode.
+   No g_giveOn lock, so the bot can still fight, vault or seek cover. */
+typedef struct {
+    char *body;
+    unsigned until;
+    float goal[3];
+} BFApproach;
+static BFApproach bf_ammo_run[MAX_BOTS];
+static int bf_supply_route(int i,char *so,BotDrive *d,const float *p){
+    BFApproach *r=bf_ammo_run+i;
+    if(r->body!=so || H->frame>=r->until || !bf_giver(i) ||
+       g_hold[i] || d->mode==2 ||
+       (bf_in_zone(p,r->goal) && bf_handoff(p,r->goal)))return 0;
+    d->on=1;d->mode=3;d->tx=r->goal[0];d->tz=r->goal[2];g_driveTy[i]=r->goal[1];
+    return 1;
+}
 static int bf_continue(int i){
     BFJob *job=bf_jobs+i;BotDrive *d=DRIVE(i);
     unsigned f=H->frame;
@@ -97,14 +113,17 @@ static int bf_continue(int i){
     if(player_vehicle(pl) || player_vehicle(client))return -2;
     if(g_reviving[i] || g_gliding[i] || g_boardUntil[i] || g_placeAt[i] || g_inCover[i])return -11;
     if(d->manual || d->enemy || (g_hitAt[i] && f-g_hitAt[i]<85))return -3;
-    if(f-job->since>720)return -4;
+    int requested=job->kind==1 && bot_index(client)<0;
+    if(f-job->since>(requested?1560u:720u))return -4;
     float p[3],q[3];
     if(!safe_read(so+OFF_SOLDIER_POS,p,12) || !safe_read(job->life+OFF_SOLDIER_POS,q,12))return 0;
     float r=hypotf(p[0]-q[0],p[2]-q[2]);
-    if(!isfinite(r) || !(fabsf(p[1]-q[1])<=4.5f))return -5;
+    float dy=fabsf(p[1]-q[1]);
+    if(!isfinite(r) || !(dy<=(requested?12.f:4.5f)))return -5;
     if(g_give[i].walking){
-        if(r+.75f<job->distance){job->distance=r;job->progress=f;}
-        if(f-job->progress>174)return -6;
+        float range=requested?hypotf(r,dy*2):r;
+        if(range+.75f<job->distance){job->distance=range;job->progress=f;}
+        if(f-job->progress>(requested?300u:174u))return -6;
         int k=bot_index(client);
         if(k>=0 && k<H->botCount){
             float value=bf_level(k,job->kind);
@@ -112,8 +131,8 @@ static int bf_continue(int i){
                (job->kind==1 && bf_capacity[k]>0 && value>bf_capacity[k]*.60f && !bf_low_rocket(k)))return -7;
         }
     }
-    if(!bf_in_zone(p,q))return r<=5.f?-9:2;
-    if(!bf_handoff(p,q))return -10;
+    if(!bf_in_zone(p,q))return r<=5.f && !requested?-9:2;
+    if(!bf_handoff(p,q))return requested?2:-10;
     if(d->nact || g_inject[i].n || f<d->reloadUntil || f<d->jumpUntil || f<d->vaultUntil)return 2;
     return 1;
 }

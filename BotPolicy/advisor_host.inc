@@ -11,14 +11,22 @@ typedef struct {
     int a,b,model;
     volatile LONG request,reply,selected,side,percent,used,changed;
     volatile LONG moves;
-    LONG friendlyFire,reserved;
+    LONG friendlyFire;
+    volatile LONG seat;
     float in[64][8],out[64][4];
 } BPBox;
 _Static_assert(sizeof(BPBox)==3136,"mailbox layout");
-_Static_assert(offsetof(BPBox,friendlyFire)==56 && offsetof(BPBox,in)==64,"launcher offsets");
+_Static_assert(offsetof(BPBox,friendlyFire)==56 && offsetof(BPBox,seat)==60 && offsetof(BPBox,in)==64,"launcher offsets");
 typedef struct {char *body,*contact;int team,report;float x[8];} BPQuery;
 static BPQuery bp_prev[64],bp_next[64];
 static BPBox *bp_box;
+/* Timestamp and side share one atomic word. A stopped launcher cannot
+   leave a permanent vacancy or change the configured bot count. */
+static int bp_reserved_team(void){
+    DWORD token=bp_box?(DWORD)bp_box->seat:0;
+    int side=token&3;
+    return (side==1 || side==2) && GetTickCount()-(token&~3u)<5000 ? side:0;
+}
 static BPBalance bp_balance;
 static DWORD bp_sent,bp_retry;
 static LONG bp_seen,bp_seq;
@@ -84,7 +92,7 @@ static void bp_advisor_tick(void){
         bp_seen=version;
     }
     BPBalance effective=bp_siege_balance(bp_balance,a,b,bp_siege_level(1),bp_siege_level(2));
-    int n=bp_select(&effective,teams,H->botCount);
+    int n=bp_select_pressure(&effective,teams,H->botCount,bp_siege_level(effective.side));
     if(n!=q->selected || (n && effective.side!=q->side))
         bot_log("policy: balance side=%d count=%d tickets=%.2f siege=%.2f",n?effective.side:0,n,
                 bp_balance.level,bp_siege_level(effective.side));

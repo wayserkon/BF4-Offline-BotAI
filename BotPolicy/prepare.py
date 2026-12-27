@@ -81,6 +81,11 @@ static int bpg_trial;
     # The original passenger search cache was scoped to phase 0.
     before(3658,lines[3666-1])
     lines[3666-1]=""
+    # Projectile travel follows the slant range. Keep the horizontal span
+    # in the denominator of the final elevation angle, after applying lead.
+    for line in (3800,3906):
+        lines[line-1]=lines[line-1].replace("tf = hd /", "tf = hypotf(hd,tp[1]-gp[1]) /")
+    lines[3802-1]=lines[3802-1].replace("ay - gp[1], hd", "ay - gp[1], hypotf(ax-gp[0],az-gp[2])")
     before(3819, """
     bp_turret(&bp_mount[i],i+1,(uintptr_t)g_tgGun[i],(uintptr_t)t,g_tgCoax[i]?1:0,
               GetTickCount(),gp,tp,yaw,&ey,&ep);
@@ -116,6 +121,7 @@ static int bpg_trial;
 """)
     before(2054, "    if(want>bp_bot_limit())want=bp_bot_limit();")
     before(2048, """
+static int bp_reserved_team(void);
 static int bp_bot_limit(void){
     return GetEnvironmentVariableA("BF4_TRIAL_STOP",NULL,0)>0?MAX_BOTS:MAX_BOTS-1;
 }
@@ -123,6 +129,11 @@ static int bp_bot_limit(void){
     before(2067, """
         else if(s1==s2 && target[2]<room[2])target[2]++;
         else if(s1==s2 && target[1]<room[1])target[1]++;
+""")
+    before(2068, """
+    int seat=bp_reserved_team();
+    if(seat && humans[seat]==0 && target[seat]>0 && target[seat]>=cap)
+        --target[seat];
 """)
     before(1250,"""
 static unsigned bp_spawned[MAX_BOTS];
@@ -767,7 +778,7 @@ static int bp_falling_clear(const float *p){
     # reads of a moving target in the same tick.
     lines[5739-1:5741] = [
         "        float *ep = bp_ep, yaw = bp_yaw, pitch;\n",
-        "        if (!safe_read(so + OFF_SOLDIER_PITCH, &pitch, 4)) { d->nact = 0; continue; }\n",
+        "        if (!safe_read(so + OFF_SOLDIER_PITCH, &pitch, 4) || !isfinite(pitch+yaw)) { d->nact = 0; continue; }\n",
         ""
     ]
     lines[5742-1:5745]=["""
@@ -775,7 +786,11 @@ static int bp_falling_clear(const float *p){
 #ifdef BP_ADVISOR
         bp_hand[i].footwork=bp_footwork(i,d,so,bp_es,me,dx,dz,&current);
 #endif
-        bp_follow3(&bp_hand[i],&current,me[0],me[2],ep[0],ep[1],ep[2],yaw,ye);
+        int pose=(int)rd32(bp_es+OFF_SOLDIER_POSE);
+        float height=pose==2?.35f:pose==1?.85f:1.2f,offset=0;
+        float elevation=atan2f(ep[1]+height-eye[1],fmaxf(.1f,bp_h));
+        bp_follow3(&bp_hand[i],&current,me[0],me[1],me[2],ep[0],ep[1],ep[2],
+                   yaw,ye,pitch,elevation-pitch);
 #ifdef BF_FIELD
         if(bpg_trial)bpt_review(i,so,bp_es,ep,bp_dist,bp_now);
 #endif
@@ -796,8 +811,6 @@ static int bp_falling_clear(const float *p){
             d->fwd=.85f;d->strafe=(i&1)?.35f:-.35f;
         }
 #endif
-        int pose=(int)rd32(bp_es+OFF_SOLDIER_POSE);
-        float height=pose==2?.35f:pose==1?.85f:1.2f,offset=0;
 #ifdef BF_FIELD
         float point=bpz_height(i,&current,eye,ep,bp_es,torso,pose);
         offset=point-height;height=point;
@@ -833,6 +846,10 @@ static int bp_falling_clear(const float *p){
         d->nact = bp_tick(&bp_bots[i], &current) == BP_FIRE;
 #ifdef BF_FIELD
         if(d->nact && !bf_barrel(eye,yaw,pitch,bp_h))d->nact=0;
+        if(bpg_trial && (fabsf(bp_y)>=1 || fabsf(bp_hand[i].vy)>=1) &&
+           ((H->frame+i)%15==0 || (d->nact && first_burst)))
+            bot_log("pitch: track b=%d frame=%u dy=%.2f planar=%.2f aim=%.4f actual=%.4f rate=%.3f lead=%.3f fire=%d",
+                    i,H->frame,bp_y,bp_h,bp_aim[i].pitch,pitch,bp_gaze[i].vy,bp_hand[i].lead_y,d->nact!=0);
         if(bpg_trial && d->nact && first_burst)
             bot_log("zone: intent b=%d high=%d torso=%d range=%.1f",i,series->aimHigh,torso,bp_dist);
         if(d->nact && (first_burst || bpc_cycles[i].phase!=bp_bots[i].phase))

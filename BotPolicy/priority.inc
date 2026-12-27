@@ -4,12 +4,32 @@ typedef struct {
     char *client,*life;
     unsigned since,next,quiet;
     int last,tries;
-    unsigned watch;
+    unsigned watch,locateUntil;
     float before;
     int retried;
     char *only;
+    int located;
 } BFTicket;
 static BFTicket bf_ticket[3];
+static int bf_wants_location(BFTicket *t,unsigned f){
+    return !t->only && !t->located && (t->since || t->watch ||
+        (t->locateUntil>f && t->locateUntil-f<=1500));
+}
+/* Native supply requests list each listener, including allies who
+   cannot supply that item. Only a directed chat command should make
+   an individual the sole eligible responder. Leave other orders intact. */
+static void bf_native_order(char *from,char *to,unsigned type){
+    if(!from || (unsigned)g_ordN>=sizeof g_ord/sizeof g_ord[0])return;
+    if(type==ORD_NEED_AMMO || type==ORD_NEED_MEDIC){
+        to=NULL;
+        for(int k=0;k<g_ordN;k++)
+            if(g_ord[k].from==from && !g_ord[k].to && g_ord[k].type==type)return;
+    }
+    g_ord[g_ordN].from=from;g_ord[g_ordN].to=to;g_ord[g_ordN].type=type;g_ordN++;
+}
+static int bf_supply_entry(char *pl,int slot){
+    return gear_entry(pl,kClassGear[slot][0]);
+}
 static int bf_priority_order(int k){
     int type=g_ord[k].type;
     if(!g_ord[k].from || (type!=ORD_NEED_AMMO && type!=ORD_NEED_MEDIC))return 0;
@@ -54,6 +74,9 @@ static void bf_priority_done(int b){
     bot_log("assist: drop kind=%d wait=%u tries=%d",job->kind,H->frame-t->since,t->tries);
     t->since=0;t->quiet=H->frame+180;
     t->before=bf_ticket_level(t,job->kind);t->watch=H->frame+(job->kind==1?240:390);
+    /* Local supply scans can be 20-22 s apart. Keep a single hint
+       eligible for one scan, without reserving or delaying a giver. */
+    if(job->kind==1 && !t->only && !t->located)t->locateUntil=H->frame+1500;
 }
 static void bf_priority(void){
     unsigned f=H->frame;
@@ -71,16 +94,17 @@ static void bf_priority(void){
         int last=t->client==who && t->life==life && t->watch?t->last:-1;
         *t=(BFTicket){.client=who,.life=life,.since=f,.next=f,.last=last,.only=only};
         bf_signal(player_team(who),kind==1?2:0,1);
-        bot_log("assist: request kind=%d proxy=%d",kind,bot_index(who)>=0);
+        bot_log("assist: request kind=%d proxy=%d directed=%d",kind,bot_index(who)>=0,only!=NULL);
     }
     for(int kind=1;kind<=2;kind++){
         BFTicket *t=bf_ticket+kind;
         if(t->watch && !(f%15)){
-            if(!bf_member(t->client) || player_soldier(t->client)!=t->life || player_vehicle(t->client))t->watch=0;
+            if(!bf_member(t->client) || player_soldier(t->client)!=t->life || player_vehicle(t->client))
+                t->watch=t->locateUntil=0;
             else {
                 float level=bf_ticket_level(t,kind);
                 if(t->before>=0 && level>t->before+.5f){
-                    bot_log("assist: gain kind=%d",kind);t->watch=0;
+                    bot_log("assist: gain kind=%d",kind);t->watch=t->locateUntil=0;
                 }else if(f>=t->watch){
                     t->watch=0;
                     if(kind==1 && !t->retried && t->before>=0 && level>=0 && t->tries<4){
@@ -94,10 +118,10 @@ static void bf_priority(void){
         t->next=f+30;
         char *who=t->client;
         if(!bf_member(who) || player_soldier(who)!=t->life || player_vehicle(who)){
-            t->since=0;continue;
+            t->since=t->locateUntil=0;continue;
         }
         if(bf_claimed(who,kind))continue;
-        if(f-t->since>720 || t->tries>=4){
+        if(f-t->since>(kind==1?1680u:720u) || t->tries>=4){
             bot_log("assist: expired kind=%d tries=%d",kind,t->tries);
             t->since=0;continue;
         }
@@ -105,32 +129,49 @@ static void bf_priority(void){
         if(!safe_read(t->life+OFF_SOLDIER_POS,p,12))continue;
         int team=player_team(who),squad=player_squad(who);
         if(team!=1 && team!=2)continue;
-        int carrier=-1,action=0,slot=kind==1?2:0,nearby=0,free=0;float best=1e6f;
+        int carrier=-1,action=0,slot=kind==1?2:0,nearby=0,free=0,equipped=0,dry=0;
+        float best=1e6f,nearest=1e6f,distance=0;
         for(int j=0;j<H->botCount;j++){
             char *pl=H->bots[j],*so=player_soldier(pl);float q[3];
             if(t->only && t->only!=pl)continue;
-            if(!so || who==pl || player_team(pl)!=team ||
-               !safe_read(so+OFF_SOLDIER_POS,q,12) || fabsf(p[1]-q[1])>3)continue;
-            int a=bf_carrier(pl,slot);
+            if(!so || who==pl || player_team(pl)!=team || player_vehicle(pl) ||
+               !safe_read(so+OFF_SOLDIER_POS,q,12))continue;
+            int a=bf_supply_entry(pl,slot);
             if(a!=13 && a!=14)continue;
-            float r=hypotf(q[0]-p[0],q[2]-p[2]);
-            if(!(r<=60))continue;
+            equipped++;
+            if(!bf_gadget_count(pl,a)){dry++;continue;}
+            float r=hypotf(q[0]-p[0],q[2]-p[2]),dy=fabsf(p[1]-q[1]);
+            nearest=fminf(nearest,hypotf(r,dy));
+            if(!(r<=(kind==1?108.f:60.f) && dy<=(kind==1?12.f:3.f)))continue;
             nearby++;
             if(!bf_giver(j) && !bf_redirect(j,kind))continue;
             free++;
             int ready=bf_in_zone(q,p),clear=r<=16 && bf_handoff(q,p);
             if((ready || r<=5) && (!ready || !clear))continue;
-            float cost=r+(t->last==j?70:0)+(squad>0 && player_squad(pl)==squad?0:3)+(g_giveOn[j]?8:0);
+            float cost=r+dy*3+(t->last==j?70:0)+(squad>0 && player_squad(pl)==squad?0:3)+(g_giveOn[j]?8:0);
+            if(kind==1 && kit_gadget_action(pl,"ammobag")==a)cost-=4;
+            if(kind==1 && bf_ammo_run[j].until>f && bf_ammo_run[j].body==so)cost-=8;
             if(ready)cost-=5;
             else if(r<=16 && !clear)cost+=12;
-            if(cost<best){carrier=j;action=a;best=cost;}
+            if(cost<best){carrier=j;action=a;best=cost;distance=r;}
         }
         if(carrier<0){
             if((f-t->since)%180==0)
-                bot_log("assist: waiting kind=%d nearby=%d free=%d",kind,nearby,free);
+                bot_log("assist: waiting kind=%d nearby=%d free=%d equipped=%d dry=%d nearest=%.1f",
+                        kind,nearby,free,equipped,dry,nearest<1e6f?nearest:-1);
             continue;
         }
         int j=carrier;
+        /* At distance, approach through ordinary navigation. Keep the
+           weapon and the combat controller available until close. */
+        if(kind==1 && distance>32.f && !g_giveOn[j] && !g_hold[j]){
+            BFApproach *r=bf_ammo_run+j;
+            if(f>=r->until)bot_log("assist: approach b=%d range=%.1f",j,distance);
+            r->body=player_soldier(H->bots[j]);r->until=f+75;
+            memcpy(r->goal,p,12);
+            continue;
+        }
+        if(kind==1)bf_ammo_run[j].until=0;
         char name[40];player_name(who,name,sizeof name);
         if(!name[0] || strlen(name)>=sizeof g_give[j].who)continue;
         if(g_giveOn[j]){

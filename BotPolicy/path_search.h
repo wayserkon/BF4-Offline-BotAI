@@ -130,9 +130,32 @@ static int bpn_direct(const BPNMap *m,int u,int v){
     }
     return u==v;
 }
+/* A soft preference across a whole approach, measured from the shared
+   home-to-front axis. Both ends may merge. Never remove a graph edge. */
+typedef struct {
+    float x,z,dx,dz,length,width;
+    int sign;
+} BPNWing;
+static inline BPNWing bpn_wing(const float *home,const float *front,int sign){
+    float x=front[0]-home[0],z=front[2]-home[2],d=hypotf(x,z);
+    if(!sign || !isfinite(d) || d<28)return (BPNWing){0};
+    return (BPNWing){home[0],home[2],x/d,z/d,d,fminf(26,.21f*d),sign};
+}
+static inline float bpn_lateral(const BPNWing *a,const float *p){
+    return a->sign*((p[0]-a->x)*a->dz-(p[2]-a->z)*a->dx);
+}
+static inline float bpn_forward(const BPNWing *a,const float *p){
+    return (p[0]-a->x)*a->dx+(p[2]-a->z)*a->dz;
+}
+static inline float bpn_wing_cost(const BPNWing *a,const float *p){
+    float s=bpn_forward(a,p);
+    if(s< -12 || s>a->length)return 0;
+    float fade=fminf(1,fminf(s+12,a->length-s)/a->width);
+    return fade*fminf(4.5f,fmaxf(0,3.9f*(1-bpn_lateral(a,p)/a->width)));
+}
 /* Preserve the original destination when returning an intermediate leg.
    A swim may end only at a connected dry exit, never in open water. */
-static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
+static int bpn_search(const BPNMap *m,BPNPath *job,BPNWork *w,const BPNWing *wing){
     job->expanded=job->leg=job->swam=0;
     if((unsigned)job->jams>8)return 0;
     if((unsigned)job->start>=m->n || (unsigned)job->end>=m->n ||
@@ -180,6 +203,7 @@ static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
             if(terrain&4)weight*=6;
             if(m->v[j].links&BPN_WATER)weight=4;
             else if(bpn_degree(m->v[j].links)<8)weight*=1.5f;
+            if(wing)weight+=bpn_wing_cost(wing,p);
             float cost=w->v[k].cost+m->step*(d&1?1.414214f:1)*weight+
                        2*fmaxf(0,p[1]-m->v[id].y)+bpn_jam_cost(job,p)+
                        bpn_transition_cost(&job->failed,m->v[id].y,p);
@@ -188,5 +212,8 @@ static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
         }
     }
     return 0;
+}
+static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
+    return bpn_search(m,job,w,NULL);
 }
 #endif

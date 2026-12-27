@@ -33,10 +33,17 @@ static inline int bf_item(const char *s){
    original fallback and roll limit when smoke is unavailable. */
 static inline int bf_accept_kit(int row,int quickBox,int quickPack,int kind,unsigned tries){
     if(row==0 && tries<300)return kind==BF_SMOKE && (quickBox || quickPack || tries>=120);
+    if(row==2)return quickBox || (tries>=150 && quickPack) || tries>=210;
     return quickBox || (tries>=90 && quickPack) || tries>=160;
 }
 static inline int bf_screen_time(float distance,unsigned age){
     return distance>=8 && distance<=21 && age+105+(unsigned)(distance*12)<360;
+}
+/* Facing zero points along +Z. Positive yaw turns left in this host. */
+static inline int bf_clock(float x,float z,float yaw){
+    if(!isfinite(x+z+yaw) || hypotf(x,z)<1.f)return -1;
+    float a=x*sinf(yaw)+z*cosf(yaw),b=z*sinf(yaw)-x*cosf(yaw);
+    return ((int)floorf(.5f+atan2f(b,a)*(6.f/3.14159265f))+12)%12;
 }
 static inline float bf_segment(float ax,float az,float bx,float bz,float px,float pz){
     float x=bx-ax,z=bz-az;
