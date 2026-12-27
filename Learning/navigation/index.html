@@ -41,7 +41,14 @@
     <div id="inspect">
       <div class="section">
         <div class="row"><h2>步兵观测</h2><select id="slot" aria-label="选择士兵"></select></div>
+        <select hidden aria-label="提前翻越片段" id="vaults"></select>
         <div id="detail"></div>
+        <details id="diagnostics" hidden>
+          <summary>指令来源与局部转向</summary>
+          <div id="phases"></div>
+          <div class="row tools2"><button id="prevVault">上次翻越</button><button id="nextVault">下次翻越</button></div>
+          <p class="note">点位以 X / Z 米显示。标记记录动作窗口，是否越过障碍还需查看落地与后续轨迹。</p>
+        </details>
         <div class="row tools2" id="rayTools"><button id="beforeHit">上次命中</button><button id="nextHit">下次命中</button></div>
         <button id="compare" title="在静态图上对比当前位置到已知目标的两条路线">用当前目标对比路线</button>
         <div class="labels">

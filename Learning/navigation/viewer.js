@@ -217,8 +217,40 @@ function draw(){
 }
 
 
+// Phase columns follow live.PHASES, with the first value at offset 32.
+// Route waypoints can be cached while a local avoidance plan takes control.
+const decisions=['未知','工程协助','找补给','消息调度','指定通路','载具协同','空间策略',
+    '主动转点','小队或据点指令','常规据点','医疗跟随','回防拦截','据点巡查'];
+function motionDetails(b){
+    $('diagnostics').hidden=!b||b.length<=32;
+    if($('diagnostics').hidden)return;
+    const pair=(i,j)=>[b[i],b[j]].every(Number.isFinite)?b[i].toFixed(1)+' / '+b[j].toFixed(1):'—';
+    const action=b[50]?'提前翻越':b[42]?'翻越':b[43]?'跳跃':b[49]?'低位探测':'—';
+    const local=b[39]<0?'无引导':b[46]?'墙边寻路':b[45]?'脱困路径':b[44]?'短距脱困':
+        b[39]>0?'近距引导':'常规路径';
+    $('phases').innerHTML=htmlRow('目标来源',(decisions[b[47]]||'未知')+(b[48]?' → 追击':''))+
+        htmlRow('原目标',pair(32,34))+htmlRow('实际目标',pair(8,10))+
+        htmlRow('路径引导',pair(35,36))+htmlRow('局部避障',pair(37,38))+
+        htmlRow('最终转向',pair(30,31))+htmlRow('当前路径',local)+htmlRow('动作',action);
+    enable(['prevVault','nextVault'],!live);
+}
+function vaultFrame(step){
+    let prev=false;
+    const starts=[];
+    for(const [t,bots] of run.frames){
+        const b=bots.find(v=>v[0]===slot);
+        if(b?.[42]&&!prev)starts.push(t);
+        prev=b?.[42];
+    }
+    const t=step>0?starts.find(sec=>sec>timer):starts.reverse().find(sec=>sec<timer);
+    if(t===undefined){note('这个方向没有更多翻越记录。');return;}
+    setPlay(false);seek(t);focus(pos(active),38);
+}
+$('prevVault').onclick=()=>vaultFrame(-1);
+$('nextVault').onclick=()=>vaultFrame(1);
 function detail(){
     active=frame?.[1].find(b=>b[0]===slot);
+    motionDetails(active);
     $('compare').disabled=live||!active||!triple(active,8);
     $('compare').textContent=live?'请在回放中对比路线':active&&!triple(active,8)?'当前帧无导航目标':'用当前目标对比路线';
     if(!active){
@@ -304,9 +336,17 @@ function bindRun(data){
     enable(['heat'],!live&&available);
     enable(['flags','rays'],available&&run.rays);
     $('runs').disabled=live||mapInfo.runs.length<2;
+    $('vaults').hidden=!run?.vaults?.length;
+    $('vaults').replaceChildren();
+    if(!$('vaults').hidden){
+        option('vaults','提前翻越 · '+run.vaults.length+' 段可定位','');
+        run.vaults.forEach((e,i)=>option('vaults',fmt(e.t)+'  #'+e.slot+' · '+
+            (e.net===null?'后续轨迹中断':'5 秒净移 '+e.net.toFixed(1)+' m'),i));
+    }
     $('slot').replaceChildren();
     $('duration').textContent=available?fmt(run.frames.at(-1)[0]):'00:00';
     $('time').textContent='00:00';$('seek').value=0;marks();
+    $('diagnostics').open=false;
     if(!available){detail();draw();return;}
     $('seek').min=run.frames[0][0]; $('seek').max=run.frames.at(-1)[0];
     const target=live?+($('seek').max):Math.min(78,+($('seek').max)*.6);
@@ -322,6 +362,13 @@ function bindRun(data){
     })[0]||b;
     choose(best[0]);focus(pos(best),248);
 }
+$('vaults').onchange=()=>{
+    if($('vaults').value==='')return;
+    const e=run.vaults[$('vaults').value];
+    setPlay(false);setFollow(false);seek(e.t);choose(e.slot);focus(e.pos,42);
+    $('diagnostics').open=true;
+    $('vaults').value='';
+};
 function nextContact(step){
     if(!run)return;
     for(let j=index+step;j>=0&&j<run.frames.length;j+=step){
@@ -510,7 +557,7 @@ async function openMap(key,record=0) {
     $('runs').replaceChildren();
     if(live)option('runs','等待采样…',0);
     else if(!info.runs.length)option('runs','无回放',0);
-    else info.runs.forEach((r,i)=>option('runs','记录 '+(i+1)+(r.rays?' · 含射线':' · 轨迹'),i));
+    else info.runs.forEach((r,i)=>option('runs','记录 '+(i+1)+(r.vaults?' · 提前翻越':r.phases?' · 分层采样':r.rays?' · 含射线':' · 轨迹'),i));
     $('runs').value=record;
     $('floor').min=Math.floor(grid.lo[1]);$('floor').max=Math.ceil(grid.hi[1]);$('floor').value=grid.mid;
     $('weight').value=3;$('weightValue').textContent='3.0';
@@ -535,6 +582,7 @@ function normalize(f){
         const row=[b.slot,b.life,b.team,b.x,b.y,b.z,b.yaw,b.hp,b.tx,b.ty,b.tz,b.wx,b.wy,b.wz,
             b.clear===null?null:1-b.clear,...(b.hit||[null,null,null]),...b.route.flat()];
         row[30]=b.sx;row[31]=b.sz;
+        if(b.phases)row.push(...b.phases);
         return row;
     }),f.flags.map(p=>[p.id,p.team,p.x,p.y,p.z])];
 }

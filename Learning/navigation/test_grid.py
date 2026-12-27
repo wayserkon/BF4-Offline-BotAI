@@ -10,10 +10,10 @@ import numpy as np
 
 if __package__:
     from .grid import HEADER, load_grid
-    from .viewer import export, evidence, read_run, render_grid
+    from .viewer import export, evidence, read_run, render_grid, early_vaults
 else:
     from grid import HEADER, load_grid
-    from viewer import export, evidence, read_run, render_grid
+    from viewer import export, evidence, read_run, render_grid, early_vaults
 
 
 class GridTests(unittest.TestCase):
@@ -75,6 +75,26 @@ class GridTests(unittest.TestCase):
         other = b[:8]+[8,1,4,None,None,None,1]
         frames = [[0,bots,[]],[.25,[other],[]],[.5,[other],[]]]
         self.assertEqual(evidence(frames,0,0,.25),dict(peak=1,samples=1,hits=1,changes=1))
+
+    def test_layered_record_and_interrupted_vault(self):
+        header = self.header.replace('sz,end', 'sz,rawx,rawz,fine,vault,decision,lipvault,end')
+        self.csv.write_text(header+self.row[:-2]+'7,3,2,1,8,1,1\n')
+        run = read_run(self.csv,'Test')
+        bot = run['frames'][0][1][0]
+        self.assertEqual((bot[32],bot[34],bot[39],bot[42],bot[47],bot[50]), (7,3,2,1,8,1))
+        self.assertIsNone(run['vaults'][0]['net'])
+        frames=[]
+        for j in range(21):
+            b=bot.copy()
+            b[3]+=j*.5
+            b[50]=int(j<3)
+            frames.append([j/4,[b],[]])
+        events=early_vaults(frames)
+        self.assertEqual(len(events),1)
+        self.assertEqual(events[0]['net'],10)
+        frames[15][1][0][1]+=1
+        self.assertIsNone(early_vaults(frames)[0]['net'])
+        self.assertIsNone(early_vaults(frames[:8]+frames[9:])[0]['net'])
 
     def test_site(self):
         self.csv.write_text(self.header+self.row)

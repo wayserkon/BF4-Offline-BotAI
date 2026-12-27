@@ -14,8 +14,10 @@ import numpy as np
 
 if __package__:
     from .grid import load_grid
+    from .live import PHASES
 else:
     from grid import load_grid
+    from live import PHASES
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parent))
@@ -93,6 +95,29 @@ def evidence(frames, slot, t, duration):
     return dict(samples=samples, hits=hits, changes=changes, peak=max(nearby, default=0))
 
 
+def early_vaults(frames):
+    """One event per sampled assisted vault. Cut off the outcome on gaps or respawn."""
+    events, prev, pending = [], {}, {}
+    active = 32+PHASES.index('lipvault')
+    for t, bots, _ in frames:
+        for bot in bots:
+            slot = bot[0]
+            flag = len(bot)>active and bot[active]==1
+            last = prev.get(slot)
+            if last is None or t-last[0]>.43 or last[1][1:3]!=bot[1:3] or math.dist(
+                    last[1][3:6],bot[3:6])>4:
+                pending.pop(slot,None)
+                last = None
+            prev[slot] = (t,bot,flag)
+            if flag and (not last or not last[2]):
+                events.append(dict(slot=slot,t=t,pos=bot[3:6],net=None))
+                pending.setdefault(slot,[]).append(events[-1])
+            while pending.get(slot) and t-pending[slot][0]['t']>=4.94:
+                event = pending[slot].pop(0)
+                event['net'] = round(math.dist(event['pos'], bot[3:6]),2)
+    return events
+
+
 def read_run(path, key):
     tag = path.with_suffix('.map')
     if tag.exists() and tag.read_text().strip().removesuffix('_ConquestLarge0') != key:
@@ -103,7 +128,7 @@ def read_run(path, key):
         if header[:10] != BASE or len(set(header)) != len(header):
             raise ValueError('Expected anonymous motion CSV, sec through hp')
         fields = {name:i for i,name in enumerate(header)}
-        lookup = [fields.get(k,-1) for k in FIELDS+EXTRA]
+        lookup = [fields.get(k,-1) for k in FIELDS+EXTRA+(PHASES if 'rawx' in fields else [])]
         frames, tracks = [], []
         marked = 'end' in fields
         ended = True
@@ -150,7 +175,7 @@ def read_run(path, key):
             marks.append(dict(kind=kind,slot=slot,t=t0,duration=duration,walk=travel,net=net,pos=list(pos),
                               **evidence(frames,slot,t0,duration)))
     marks.sort(key=lambda a:-a['duration'])
-    return dict(frames=frames, marks=marks, exposure=round(exposure,1), rays='hit' in fields)
+    return dict(frames=frames, marks=marks, vaults=early_vaults(frames), exposure=round(exposure,1), rays='hit' in fields)
 
 
 def dump(folder, name, obj):
@@ -205,7 +230,8 @@ def export(args):
         name = f'{key}-run{len(runs)}.js'
         run = read_run(Path(raw),key)
         dump(out,name,run)
-        runs.append(dict(file=name, duration=run['frames'][-1][0],rays=run['rays']))
+        runs.append(dict(file=name, duration=run['frames'][-1][0],rays=run['rays'],
+                         phases=any(len(b)>32 for f in run['frames'] for b in f[1]), vaults=len(run['vaults'])))
         print(f"{key} {name}: {len(run['frames'])} frames, {len(run['marks'])} events")
     order = list(TITLES)+sorted(set(maps)-set(TITLES))
     manifest = [maps[key] for key in order if key in maps]

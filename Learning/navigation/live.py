@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 CORE = "sec count slot life team x y z yaw hp".split()
 STATE = "tx ty tz wx wy wz sx sz mode enemy manual medic partner sprint hold cover give place".split()
+PHASES = ("rawx rawy rawz planx planz bendx bendz fine pk pn vault jump "
+          "escape egress wallpass decision pursuit lipprobe lipvault").split()
 STATIC = set(".html .js .mjs .css .json .bin .png .jpg .jpeg .webp .svg .ico .woff .woff2 "
              ".wasm .data .map .gz .webmanifest".split())
 PAGE = 512 * 1024
@@ -43,6 +45,8 @@ def vector(row, keys):
 
 def append_row(frame, row):
     bot = {key: row.get(key) for key in CORE[2:] + STATE}
+    if "rawx" in row:
+        bot["phases"] = [row.get(key) for key in PHASES]
     if "hit" not in row:
         # Legacy wY refers to a different point than the steering XZ.
         bot["wx"] = bot["wy"] = bot["wz"] = None

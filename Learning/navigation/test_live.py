@@ -51,6 +51,14 @@ class StreamTests(unittest.TestCase):
         self.assertFalse(update["reset"])
         self.assertEqual(update["frames"][0]["sec"], .25)
 
+    def test_phases_in_live_and_legacy_rows(self):
+        self.write(HEADER+row())
+        self.assertNotIn('phases',self.stream.read()['frames'][0]['bots'][0])
+        self.write(HEADER.replace('end','rawx,decision,lipvault,end')+row()[:-2]+'9,8,1,1\n')
+        phases=self.stream.read()['frames'][0]['bots'][0]['phases']
+        self.assertEqual((phases[0],phases[15],phases[18]),(9,8,1))
+        self.assertIsNone(phases[1])
+
     def test_shrink_and_map_change(self):
         self.write(HEADER + row() + row(.25))
         old = self.stream.read()

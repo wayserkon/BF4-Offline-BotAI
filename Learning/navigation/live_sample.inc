@@ -40,7 +40,8 @@ static HANDLE bp_live_start(void){
         "sec,count,slot,life,team,x,y,z,yaw,hp,tx,ty,tz,wx,wy,wz,hit,hx,hy,hz,"
         "frame,mode,enemy,manual,medic,partner,sprint,sx,sz,"
         "q1x,q1y,q1z,q2x,q2y,q2z,q3x,q3y,q3z,q4x,q4y,q4z,"
-        "flag,owner,fx,fy,fz,hold,cover,give,place,end\n";
+        "flag,owner,fx,fy,fz,hold,cover,give,place,"
+        "rawx,rawy,rawz,planx,planz,bendx,bendz,fine,pk,pn,vault,jump,escape,egress,wallpass,decision,pursuit,lipprobe,lipvault,end\n";
     if(trace!=INVALID_HANDLE_VALUE && !bp_live_write(trace,header,sizeof header-1)){
         CloseHandle(trace);
         return INVALID_HANDLE_VALUE;
@@ -54,7 +55,7 @@ static void bp_live_sample(void){
     static ULONGLONG start,next;
     static char *body[MAX_BOTS];
     static int life[MAX_BOTS];
-    static char buffer[768*MAX_BOTS];
+    static char buffer[1024*MAX_BOTS];
     if(trace==INVALID_HANDLE_VALUE || !g_nav || g_navBuilding || H->botCount<=0)return;
     ULONGLONG now=GetTickCount64();
     if(now<next)return;
@@ -137,7 +138,20 @@ static void bp_live_sample(void){
             BP_LIVE_APPEND(",%d,%d,%.3f,%.3f,%.3f",flag,owner,q[0],q[1],q[2]);
             flag++;
         }else BP_LIVE_APPEND(",nan,nan,nan,nan,nan");
-        BP_LIVE_APPEND(",%d,%d,%d,%d,0\n",g_hold[i],g_inCover[i],!!g_giveOn[i],!!g_placeAt[i]);
+        const BPLiveOrder *order=bp_live_order+i;
+        const float *raw=steering?s->raw:unknown,*plan=steering?s->plan:unknown,*bend=steering?s->bend:unknown;
+        int source=steering && order->life==so && H->frame-order->frame<=30 &&
+            order->mode==d->mode && order->x==d->tx && order->z==d->tz ? order->id:0;
+        BP_LIVE_APPEND(",%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,"
+                       "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,0\n",
+            g_hold[i],g_inCover[i],!!g_giveOn[i],!!g_placeAt[i],
+            raw[0],raw[1],raw[2],plan[0],plan[1],bend[0],bend[1],
+            steering?s->fine:-1,valid?k:-1,steering?n:-1,
+            H->frame<d->vaultUntil,H->frame>=d->jumpStart && H->frame<d->jumpUntil,
+            steering && s->escape,steering && bp_live_exit[i]==H->frame,
+            steering && s->wallpass,source,steering && bp_live_chase[i]==H->frame,
+            bp_lips[i].body==so && bp_lips[i].attempt && H->frame-bp_lips[i].attempt<15,
+            bp_lips[i].body==so && bp_lips[i].accepted && H->frame-bp_lips[i].accepted<VA_FRAMES);
 #undef BP_LIVE_APPEND
     }
     if(used){

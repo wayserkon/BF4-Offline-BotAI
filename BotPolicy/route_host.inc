@@ -4,6 +4,7 @@
 #ifdef BP_JOBS
 static int bpr_guided(int,char *,const float *);
 #include "egress.inc"
+#include "lip.inc"
 #endif
 static BPRGrid bpr_grid;
 typedef struct {
@@ -223,6 +224,7 @@ static int bpr_passage(int i,char *so,BotDrive *d,const float *p,float *x,float 
 }
 static int bpr_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z){
 #ifdef BP_JOBS
+    if(bp_lip_try(i,so,d,p,x,z))return 2;
     int mode=bpl_steer(i,so,d,p,x,z);
     if(mode)return mode;
 #endif

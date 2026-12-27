@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "path_search.h"
 #include "gap.h"
+#include "lip.h"
 #include "egress.h"
 #include "pass_trace.h"
 #include "approach.h"
@@ -122,7 +123,33 @@ static int test_crossings(void){
     REQUIRE(!bpt_follow(&track,&track,1,120,7,mate));
     return 0;
 }
+static int test_low_lips(void){
+    BPLip s={0};
+    const float w[]={0,61,22},p[]={0,62,0};
+    for(int scenario=0;scenario<9;scenario++){
+        memset(&s,0,sizeof s);
+        int ready=0;
+        for(int k=0;k<=6;k++){
+            float v[]={k%2?.42f:-.42f,62,.01f*k},aim[]={0,61,22};
+            if(scenario==1)v[2]=.38f*k; /* Walking on a clear path. */
+            if(scenario==2)v[1]+=.11f*k; /* Climbing. */
+            if(scenario==3 && k>3){aim[0]=24;aim[2]=0;} /* New leg. */
+            if(scenario==4)v[0]=k*.76f; /* Crossing the street laterally. */
+            ready=bp_lip_sample(&s,scenario==5 && k>3?(void*)p:(void*)w,
+                scenario==6 && k>3?2:1,100+10*k+(scenario==7 && k>3?25:0),
+                v,aim,scenario==8 && k>3?20:0,44);
+        }
+        REQUIRE(ready==(scenario==0));
+    }
+    REQUIRE(bp_lip_landing(p,(float[]){0,61.7f,1.34f},.92f,0,1));
+    REQUIRE(!bp_lip_landing(p,(float[]){0,59,1.34f},.92f,0,1));
+    REQUIRE(!bp_lip_landing(p,(float[]){0,62,-1.34f},.92f,0,1));
+    REQUIRE(!bp_lip_landing(p,(float[]){0,62,1.34f},1.8f,0,1));
+    REQUIRE(!bp_lip_landing(p,(float[]){0,NAN,1.34f},.92f,0,1));
+    return 0;
+}
 int main(int argc,char **argv){
+    REQUIRE(!test_low_lips());
     REQUIRE(!test_crossings());
     BPNCell road[17*5*6]={0};
     BPNMap lanes={17,5,17*5*6,0,0,2,1,road};
