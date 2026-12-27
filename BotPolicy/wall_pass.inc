@@ -8,6 +8,16 @@ typedef struct {
     float origin[3],target[3];
     unsigned seen,since,retry,until,attempt;
 } BPWProgress;
+/* A sidestep alone cannot recover a route from a disconnected floor.
+   Keep the existing timer while the original recovery inputs run. */
+static int bpw_no_path(const char *level,int count){
+    return !count && level && !strcmp(level,"XP0_Metro_ConquestLarge0");
+}
+/* The original stuck check can reissue a 72-frame side step every
+   61 frames. Leave one recovery window after repeated failed steps. */
+static int bpw_yield_side(unsigned f,unsigned until,unsigned since,int failures){
+    return failures>=2 && f-since>=126 && f<until && until-f<=15;
+}
 static int bpw_stalled(BPWProgress *s,char *life,const float *p,unsigned f){
     if(s->life!=life || f-s->seen>8){
         *s=(BPWProgress){.life=life,.since=f};
@@ -64,10 +74,10 @@ typedef struct {
     int head,n,first;
     float nx,nz,gap;
     BPWPath flank[2];
-    int parallel,live;
+    int parallel,live,exits;
 } BPWSearch;
 static void bpw_begin(BPWSearch *s,const float *p,float nx,float nz,float gap,int first){
-    s->rejoin=NULL;
+    s->rejoin=NULL;s->exits=1;
     s->head=0;s->n=1;s->first=first;
     s->nx=nx;s->nz=nz;s->gap=gap;
     s->parallel=0;s->live=3;
@@ -78,7 +88,7 @@ static void bpw_begin(BPWSearch *s,const float *p,float nx,float nz,float gap,in
 }
 /* A nearby XZ cell can belong to a platform above us, or the floor below.
    Check all six layers of the nearest cell before trusting that surface. */
-static int bpw_mapped(const BPNMap *m,const float *p){
+static int bpw_connected(const BPNMap *m,const float *p,int degree){
     if(!m->v || !isfinite(p[0]+p[1]+p[2]))return 0;
     int x=(int)floorf((p[0]-m->x)/m->step+.5f);
     int z=(int)floorf((p[2]-m->z)/m->step+.5f);
@@ -86,8 +96,11 @@ static int bpw_mapped(const BPNMap *m,const float *p){
     const BPNCell *cell=m->v+6*(x+m->w*z);
     for(int k=0;k<6;k++)
         if(cell[k].links && !(cell[k].links&BPN_WATER) &&
-           fabsf(cell[k].y-p[1])<.6f)return 1;
+           fabsf(cell[k].y-p[1])<.6f && bpn_degree(cell[k].links)>=degree)return 1;
     return 0;
+}
+static int bpw_mapped(const BPNMap *m,const float *p){
+    return bpw_connected(m,p,1);
 }
 /* For a long wall, check a strip set back from protruding posts. Both
    sides advance together so the first viable opening wins. Every step,
@@ -137,7 +150,7 @@ static int bpw_search(BPWSearch *s,BPWPath *out,int budget){
             *v=(BPWCell){.x=x,.z=z,.parent=parent,.depth=u->depth+1};
             memcpy(v->p,hit,12);
             if(s->rejoin){
-                if(a*a+b*b<16 || !bpw_mapped(s->rejoin,hit))continue;
+                if(a*a+b*b<16 || !bpw_connected(s->rejoin,hit,s->exits))continue;
             }else if(a<s->gap+1.25f)continue;
             out->n=v->depth;out->k=0;
             for(int t=out->n-1;t>=0;t--){

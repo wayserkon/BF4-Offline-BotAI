@@ -48,7 +48,7 @@ python "$nav\viewer.py" --grid-dir $grid --out $site
 Start-Process "$site\index.html"
 ```
 
-若已按[训练步骤](training.md)生成模型目录 `$out` 且有以下本地记录，可在导出时加入它们。每个 `--run` 绑定一个地图名及对应 CSV，重复指定同一地图可切换记录。未提供模型时仍能回放和规划最短路线。加 `--maps MP_Prison XP0_Metro` 可限制导出范围。
+若已按[训练步骤](training.md)生成模型目录 `$out` 且有以下本地记录，可在导出时加入它们。每个 `--run` 绑定一个地图名及对应 CSV，重复指定同一地图可切换记录。可以在地图名后加冒号和最多 36 个字符的标签，例如 `--run "XP0_Metro:侧移脱困 1=$cache\metroReturn2\trace.csv"`。省略标签时按记录内容自动显示类别。未提供模型时仍能回放和规划最短路线。加 `--maps MP_Prison XP0_Metro` 可限制导出范围。
 
 ```powershell
 python "$nav\viewer.py" --grid-dir $grid --out $site --model $out `

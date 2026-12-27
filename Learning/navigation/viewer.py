@@ -223,14 +223,18 @@ def export(args):
     if not maps:
         raise ValueError('No matching BF4 NAV5 caches')
     for spec in args.run:
-        key, sep, raw = spec.partition('=')
+        target, sep, raw = spec.partition('=')
+        key, _, label = target.partition(':')
+        label = label.strip()
+        if len(label)>36 or not label.isprintable():
+            raise ValueError('Use a short printable run label (up to 36 characters)')
         if not sep or key not in maps:
             raise ValueError('Use --run MP_Prison=path/to/trace.csv with matching grid')
         runs = maps[key]['runs']
         name = f'{key}-run{len(runs)}.js'
         run = read_run(Path(raw),key)
         dump(out,name,run)
-        runs.append(dict(file=name, duration=run['frames'][-1][0],rays=run['rays'],
+        runs.append(dict(file=name, label=label, duration=run['frames'][-1][0],rays=run['rays'],
                          phases=any(len(b)>32 for f in run['frames'] for b in f[1]), vaults=len(run['vaults'])))
         print(f"{key} {name}: {len(run['frames'])} frames, {len(run['marks'])} events")
     order = list(TITLES)+sorted(set(maps)-set(TITLES))
@@ -245,7 +249,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--grid-dir',type=Path,required=True)
     parser.add_argument('--maps',nargs='+')
-    parser.add_argument('--run',action='append',default=[])
+    parser.add_argument('--run',action='append',default=[],metavar='MAP[:LABEL]=CSV')
     parser.add_argument('--model',type=Path)
     parser.add_argument('--out',type=Path,required=True)
     export(parser.parse_args())

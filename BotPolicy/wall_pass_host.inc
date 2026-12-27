@@ -34,14 +34,25 @@ static void bpw_release(int i,BotDrive *d){
     char *so=bp_team[i].body;
     const float *p=bp_team[i].position;
     if(!so || !sane_pos(p) || hypotf(d->tx-p[0],d->tz-p[2])<4.5f){s->life=NULL;return;}
-    /* A vault or sidestep may achieve no displacement. Keep measuring
-       across those attempts, but never replace their inputs mid-action. */
+    /* Keep measuring across failed attempts. Only shorten the tail of
+       repeated sidesteps off the grid, never a jump or vault. */
     int stalled=bpw_stalled(s,so,p,f);
+    if(bpw_yield_side(f,d->sideUntil,s->since,d->stuckN) &&
+       bpw_no_path(g_nav->level,g_pathN[i]) && !g_aimPtOn[i] &&
+       f>=d->vaultUntil && f>=d->jumpUntil && f>=d->backUntil && !bf_exiting(i) &&
+       bpn_ready() && !bpw_mapped(&bpn_map,p) && !player_vehicle(H->bots[i])){
+        d->sideUntil=f;d->progAt=f;
+#ifdef BP_NAV_RECORD
+        bot_log("navigation: yield b=%d tick=%u failures=%d",i,f,d->stuckN);
+#endif
+    }
     if(f<d->vaultUntil || f<d->jumpUntil || f<d->sideUntil || f<d->backUntil ||
        bpw_walk[i].plan.n || bf_exiting(i)){
-        if(!bpt_enabled)s->life=NULL;
+        if(!bpt_enabled && (!bpw_no_path(g_nav->level,g_pathN[i]) || d->stuckN<1))s->life=NULL;
         s->until=0;return;
     }
+    if(bpw_walk[i].life==so && bpw_walk[i].pending && bpw_walk[i].search.rejoin &&
+       bpw_walk[i].search.exits>1 && f-bpw_walk[i].seen<=6)return;
     if(!stalled && f>=s->until)return;
     float yaw,actual[3];
     if(player_soldier(H->bots[i])!=so || player_vehicle(H->bots[i]) ||
@@ -122,6 +133,25 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
         return 0;
     }
     static unsigned spent;
+    /* Allow an isolated soldier to walk back out of a cul-de-sac. Only
+       search when no route exists and the nearest floor has no dry exit.
+       Share the normal wall-search budget, including its per-frame cap. */
+    BPWProgress *st=bpw_progress+i;
+    if(f!=spent && !a->pending && f>=a->retry && st->life==so && f-st->seen<=8 &&
+       f-st->since>=126 && d->stuckN>=2 && f>=st->until &&
+       bpw_no_path(g_nav->level,g_pathN[i]) && bpn_ready() &&
+       !bpw_mapped(&bpn_map,p) && !bpr_guided(i,so,p) && !player_vehicle(H->bots[i])){
+        float dx=d->tx-p[0],dz=d->tz-p[2],len=hypotf(dx,dz);
+        if(len>4 && isfinite(len)){
+            spent=f;a->retry=f+110;a->pending=f;
+            /* Align probes with the dominant axis in narrow corridors. */
+            if(fabsf(dx)<.45f*fabsf(dz))dx=0;
+            if(fabsf(dz)<.45f*fabsf(dx))dz=0;
+            len=hypotf(dx,dz);
+            bpw_begin(&a->search,p,dx/len,dz/len,0,i&1?1:-1);
+            a->search.rejoin=&bpn_map;a->search.live=0;a->search.exits=2;
+        }
+    }
 #ifdef BP_ROUTE_TRIAL
     if(!a->pending && f>=a->retry && f!=spent && (f+i)%15==0 && bpw_off_grid(i,p)){
         float dx=d->tx-p[0],dz=d->tz-p[2],len=hypotf(dx,dz);
@@ -140,7 +170,8 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
         static unsigned at;
         static int remaining;
         BPWSearch *s=&a->search;
-        if(f-a->pending>55 || bpl_range(p,s->cell[0].p)>.76f || fabsf(p[1]-s->cell[0].p[1])>.65f ||
+        if((s->rejoin && s->exits>1 && (g_pathN[i] || !bpn_ready() || bpw_mapped(&bpn_map,p))) ||
+           f-a->pending>55 || bpl_range(p,s->cell[0].p)>.76f || fabsf(p[1]-s->cell[0].p[1])>.65f ||
            (!s->rejoin && bpr_guided(i,so,p))){
             a->pending=0;return 0;
         }
@@ -180,12 +211,17 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
     spent=f;
     float preference=(d->tx-p[0])*nz-(d->tz-p[2])*nx;
     int first=fabsf(preference)<1.5f?(i&1?1:-1):(preference>0?1:-1);
+    a->search.rejoin=NULL;
     if(!bpw_find(&a->plan,p,nx,nz,gap,first)){
         if(bpg_trial)bot_log("wallpass: miss b=%d at=%.1f,%.1f,%.1f normal=%.2f,%.2f",i,p[0],p[1],p[2],nx,nz);
         bpw_begin(&a->search,p,nx,nz,gap,first);
         a->pending=f;return 0;
     }
 commit:
+#ifdef BP_NAV_RECORD
+    if(a->search.rejoin && a->search.exits>1)
+        bot_log("navigation: reconnect b=%d tick=%u at=%.2f,%.2f,%.2f steps=%d",i,f,p[0],p[1],p[2],a->plan.n);
+#endif
     if(bpg_trial)bot_log("wallpass: start b=%d at=%.1f,%.1f,%.1f steps=%d",i,p[0],p[1],p[2],a->plan.n);
     a->advance=f;a->best=100;
     bpl_state[i].n=bpl_state[i].published=bpl_state[i].trail.n=0;

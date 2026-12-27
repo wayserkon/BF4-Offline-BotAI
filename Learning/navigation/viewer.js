@@ -557,7 +557,7 @@ async function openMap(key,record=0) {
     $('runs').replaceChildren();
     if(live)option('runs','等待采样…',0);
     else if(!info.runs.length)option('runs','无回放',0);
-    else info.runs.forEach((r,i)=>option('runs','记录 '+(i+1)+(r.vaults?' · 提前翻越':r.phases?' · 分层采样':r.rays?' · 含射线':' · 轨迹'),i));
+    else info.runs.forEach((r,i)=>option('runs','记录 '+(i+1)+(r.label?' · '+r.label:r.vaults?' · 提前翻越':r.phases?' · 分层采样':r.rays?' · 含射线':' · 轨迹'),i));
     $('runs').value=record;
     $('floor').min=Math.floor(grid.lo[1]);$('floor').max=Math.ceil(grid.hi[1]);$('floor').value=grid.mid;
     $('weight').value=3;$('weightValue').textContent='3.0';

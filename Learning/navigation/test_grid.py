@@ -99,11 +99,13 @@ class GridTests(unittest.TestCase):
     def test_site(self):
         self.csv.write_text(self.header+self.row)
         out = self.folder/'site'
-        args = argparse.Namespace(grid_dir=self.folder,maps=None,out=out,model=None,run=['Test='+str(self.csv)])
+        args = argparse.Namespace(grid_dir=self.folder,maps=None,out=out,model=None,run=['Test='+str(self.csv),'Test:脱困复测='+str(self.csv)])
         export(args)
         self.assertTrue((out/'index.html').exists())
         cfg = json.loads((out/'maps.js').read_text(encoding='utf8').split('=',1)[1].rstrip(';'))
         self.assertEqual(cfg[0]['runs'][0]['file'],'Test-run0.js')
+        self.assertEqual([r['label'] for r in cfg[0]['runs']], ['', '脱困复测'])
+        self.assertNotIn(str(self.folder), json.dumps(cfg, ensure_ascii=False))
         self.assertNotIn('NaN',(out/'Test-run0.js').read_text())
         args.out = self.folder
         with self.assertRaisesRegex(ValueError,'new output directory'):
