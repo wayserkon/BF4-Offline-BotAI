@@ -4,6 +4,8 @@
 
 A tactical bot extension for local Battlefield 4 Conquest Large matches. The project includes server-side AI, a Windows launcher and training tools. The current gameplay build is **v1.5.6**. You can lead a squad or switch back to the original offline Mod for comparison.
 
+**[Watch the demo on Bilibili](https://www.bilibili.com/video/BV1p82EztEhJ/)** (Chinese subtitles). The video uses 3D animations and a 64-player match replay to show why bots miss shots, how they use cover to advance and how they choose routes.
+
 **Before you play**　The base game and this repository still require a compatible offline installation. The repository excludes the game, offline client, server binaries, map assets, Mod loader and third-party source code.
 
 [Bot behavior](#how-bots-play-a-round) · [Technology](#from-observations-to-actions) · [Navigation lab](#3d-navigation-lab) · [Requirements](#check-the-game-installation) · [Build](#build-from-source) · [Play](#install-and-join-a-match) · [Development](#development-and-verification)
