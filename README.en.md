@@ -6,7 +6,7 @@ A tactical bot extension for local Battlefield 4 Conquest Large matches. The pro
 
 **Before you play**　The base game and this repository still require a compatible offline installation. The repository excludes the game, offline client, server binaries, map assets, Mod loader and third-party source code.
 
-[Bot behavior](#how-bots-play-a-round) · [Technology](#from-observations-to-actions) · [Requirements](#check-the-game-installation) · [Build](#build-from-source) · [Play](#install-and-join-a-match) · [Development](#development-and-verification)
+[Bot behavior](#how-bots-play-a-round) · [Technology](#from-observations-to-actions) · [Navigation lab](#3d-navigation-lab) · [Requirements](#check-the-game-installation) · [Build](#build-from-source) · [Play](#install-and-join-a-match) · [Development](#development-and-verification)
 
 ## Project goals
 
@@ -91,6 +91,19 @@ Under fire, infantry estimate the threat direction from recent footsteps, nearby
 - **Rules and balancing**　Rules-only mode disables launcher inference and switches several policies to rules. Built-in contact and injury scoring still runs on the server. Optional [dynamic balancing](Learning/README.md#动态平衡) gradually improves aim, recoil control and aggression for roughly a quarter of the bots on a team that stays far behind. Player attributes, health, damage and tickets remain unchanged.
 - **How models are trained**　[Prefire and advance timing](Learning/战术协作.md) use adversarial training with discriminator feedback and Double DQN respectively. [Spatial selection](Learning/战术训练V2.md) uses simplified self-play and policy gradients. Contact and injury models fit action values on synthetic samples. [Multi-agent experiments on local servers](Learning/实战协作训练.md) and [side-swapped comparisons](Learning/对抗训练与脱困.md) run separately from the gameplay build.
 - **How we evaluate changes**　With the same map and population, compare first-shot time, number of bots in contact, distinct opponents seen in short windows, stuck events and server frame time. Human playtests check support, rescue and the pace of a push. Bot-only results cannot predict a player's kill count.
+
+## 3D navigation lab
+
+Select a soldier in the [navigation lab](Learning/navigation/README.md) to trace their movement, inspect their next waypoint and see how they respond to obstacles. This replay comes from a 30 vs. 30 bot match on Operation Locker. Blue and orange arrows show the two teams. The white line connects waypoints, and the dashed yellow line points to the destination.
+
+![Operation Locker replay showing both teams approaching a passage and a list of suspected loops](Learning/navigation/screenshots/locker.png)
+
+| Operation Metro · Height slice | Pearl Market · Route comparison |
+| --- | --- |
+| [![A height slice around bot 21 on Operation Metro](Learning/navigation/screenshots/metro.png)](Learning/navigation/screenshots/metro.png) | [![Shortest and risk-weighted paths on Pearl Market](Learning/navigation/screenshots/market.png)](Learning/navigation/screenshots/market.png) |
+| Isolate a height range to see if the soldier reached the intended floor. | The white path minimizes distance. The green path also accounts for predicted movement delays. |
+
+The screenshots show locally generated walkable surfaces and anonymous infantry traces. The experimental model remains offline. Its prediction error exceeded the constant baseline in both Pearl Market trials. [Inspect a loop](Learning/navigation/README.md#从回放定位折返) · [Training results](Learning/navigation/training.md)
 
 ## Runtime and development requirements
 

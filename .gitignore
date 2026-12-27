@@ -16,6 +16,7 @@
 *.reg
 *.jpg
 *.png
+!/Learning/navigation/screenshots/*.png
 *.csv
 *.tmp
 *.zip
