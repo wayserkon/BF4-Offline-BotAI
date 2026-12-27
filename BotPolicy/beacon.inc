@@ -33,6 +33,7 @@ static void bps_beacons(void){
                      kit_gadget_action(pl,"beacon")==b->action;
             int left=same?bf_gadget_count(pl,b->action):-1;
             int used=left>=0 && b->before>left;
+            if(used)bf_spent_gear(i,b->life,b->action==13?2:5);
             b->until=used?f+3300:0;b->waiting=0;
             if(!used)b->next=f+305;
             bot_log("beacon: review b=%d before=%d left=%d used=%d raid=%d team=%d",

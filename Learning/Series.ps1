@@ -51,6 +51,7 @@ if($Reports){
 $hash|Set-Content -LiteralPath "$Folder\module.sha256"
 $compiler="$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $defines=if($Sample){'/define:BP_TRIAL_INPUTS'}else{'/define:BP_TRIAL'}
+if($env:BF4_TRIAL_KILL_EVENTS -ceq '1'){ $defines+=',BP_TRIAL_KILLS' }
 & $compiler /nologo /codepage:65001 /platform:x64 /optimize+ /target:exe /main:MatchEval $defines "/out:$driver" "$PSScriptRoot\MatchEval.cs" $files
 if($LASTEXITCODE){throw 'Compilation failed'}
 $stopBefore=$env:BF4_TRIAL_STOP

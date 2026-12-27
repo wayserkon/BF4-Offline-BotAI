@@ -108,7 +108,7 @@ static BPMapOrder bp_read_map(int i,const float *pos,float *goal){
 #ifdef BP_ADVISOR
     if(s->front && !s->medic && hp>=46 && !m->armor && dist>=9 && (at_flag || dist<=46)
        && nearby<3 && m->assigned<2)
-        order=bp_suggest(i,m->entity,0,0,dist,hp,nearby,at_flag,order);
+        order=bp_suggest(i,m->entity,BP_AD_MARK,(f-m->recorded)/160.f,dist,hp,nearby,at_flag,order);
 #ifdef BF_FIELD
     int style=bf_style(i,s->team);
     if(order==BP_PUSH && !m->armor && !at_flag && !s->medic){

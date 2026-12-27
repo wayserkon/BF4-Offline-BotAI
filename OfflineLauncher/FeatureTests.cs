@@ -54,14 +54,18 @@ internal static class FeatureTests {
         info[4]=BattleMap.Conquest;info[12]="PRE_ROUND";
         Verify(!Advisor.ReadScore(info,out a,out b),"loading");
         info[12]="IN_GAME";
+        Verify(Advisor.FireMode(new[]{"OK","false"})==2 && Advisor.FireMode(new[]{"OK","True"})==1,"fire mode");
+        Verify(Advisor.FireMode(null)==0 && Advisor.FireMode(new[]{"OK","0"})==0 &&
+            Advisor.FireMode(new[]{"OK","false","true"})==0 && Advisor.FireMode(new[]{"Error","false"})==0,"unconfirmed fire mode");
         int pid=System.Diagnostics.Process.GetCurrentProcess().Id;
         using(var advisor=new Advisor(pid,1,true))
         using(var shared=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(@"Local\BF4Coach1_"+pid))
         using(var box=shared.CreateViewAccessor()){
-            advisor.Observe(info);
+            advisor.Observe(info,new[]{"OK","false"});
+            Verify(box.ReadInt32(56)==2,"server verified no friendly fire");
             Verify(box.ReadInt32(8)==1 && box.ReadInt32(12)==1234 && box.ReadInt32(16)==1510,"score publisher");
             info[5]="MP_Abandoned";advisor.Observe(info);
-            Verify(box.ReadInt32(8)==2,"new round");
+            Verify(box.ReadInt32(8)==2 && box.ReadInt32(56)==0,"new round clears unverified mode");
             var x=new float[512];var y=new float[256];var actual=new float[256];
             for(int i=0;i<x.Length;i++)x[i]=(i%17)/16f;
             for(int i=7;i<x.Length;i+=16)x[i]=-1-x[i];
@@ -80,12 +84,13 @@ internal static class FeatureTests {
             Verify(box.ReadInt32(28)==4,"inference response");
             box.ReadArray(2112,actual,0,actual.Length);
             for(int i=0;i<y.Length;i++)Verify(y[i]==actual[i],"CPU result");
-            advisor.Observe(null);Verify(box.ReadInt32(8)==0,"invalidate round");
+            advisor.Observe(null,new[]{"OK","false"});Verify(box.ReadInt32(8)==0 && box.ReadInt32(56)==0,"invalidate round");
         }
         using(var advisor=new Advisor(pid,0,false))
         using(var shared=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(@"Local\BF4Coach1_"+pid))
         using(var box=shared.CreateViewAccessor()){
-            advisor.Observe(info);
+            advisor.Observe(info,new[]{"OK","true"});
+            Verify(box.ReadInt32(56)==1,"fire mode independent of inference and balance");
             Verify(box.ReadInt32(12)==0 && box.ReadInt32(16)==0 && box.ReadInt32(20)==0,"all disabled");
         }
         Verify(AutoSprint.WantsSprint(0,26214,0,0,80,false),"80% on");

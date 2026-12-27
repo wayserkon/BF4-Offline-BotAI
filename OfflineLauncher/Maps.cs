@@ -71,6 +71,12 @@ internal sealed class LocalConsole : IDisposable {
             input=new BinaryReader(socket.GetStream());output=new BinaryWriter(socket.GetStream());
         } catch {socket.Close();throw;}
     }
+#if BP_TRIAL_KILLS
+    // Dedicated authenticated connection. Other console commands never share the event stream.
+    internal Stream TrialStream {get{return socket.GetStream();}}
+    internal uint NextTrialSequence(){return (uint)sequence++;}
+    internal bool TrialReadable(){return socket.Client.Poll(200000,SelectMode.SelectRead);}
+#endif
     public string[] Send(params string[] args) {
         var words=args.Select(x=>Encoding.UTF8.GetBytes(x)).ToArray();
         output.Write(sequence++);output.Write(12+words.Sum(w=>w.Length+5));output.Write(words.Length);

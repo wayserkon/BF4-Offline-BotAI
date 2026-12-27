@@ -3,10 +3,32 @@ import numpy as np
 from train_burst_outcome import pairs, design
 from train_field_returns import network, predict, validate
 from field_audit import audit, parameters, gap_counts, activity
+from field15 import analyze
 from pathlib import Path
 
 
 class Feedback(unittest.TestCase):
+    def test_weapon_and_gadget_observations(self):
+        counts=analyze(b'''23:59:59 arms: request b=2 slot=1 frame=700
+00:00:00 arms: ready b=2 want=1 held=1 ok=1 frames=20
+arms: debit b=2 slot=1 spent=5
+arms: request b=2 slot=0 frame=880
+arms: ready b=2 want=0 held=1 ok=0 frames=60
+arms: pick b=2 action=3
+deployable: attempt b=2 kind=MP-APS
+deployable: review b=2 kind=MP-APS debit=1 veto=2
+deployable: review b=3 kind=M15 debit=0 veto=1
+countergear: link kind=TUGS
+deployable: primary b=2 frames=136
+beacon: review b=1 used=1
+advice: draw b=2 pick=0
+timing: draw b=2 pick=0
+chat: arms: debit b=2 slot=1 spent=3''')
+        self.assertEqual(counts,{'pistol_request':1,'pistol_ready':1,'pistol_debit':1,
+            'primary_request':1,'primary_failed':1,'knife_choice':1,'gear_MP-APS_attempt':1,
+            'gear_MP-APS_debit':1,'gear_TUGS_entity':1,'gear_restore':1,'gear_beacon_debit':1,
+            'advice_draw':1,'timing_draw':1})
+
     def test_immobile_checks_count_slots_and_candidates_separately(self):
         d=activity('wallpass: immobile b=8 found=1 aim=0 wait=156 at=-4.0,0.0,4.0\n'
                    'wallpass: immobile b=8 found=0 aim=0 wait=234 at=-4.0,0.0,4.0\n')

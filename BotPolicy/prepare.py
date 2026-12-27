@@ -477,14 +477,14 @@ static int bp_can_supply(int i){
     # The rocket handler runs before the vehicle registry code.
     before(3006,lines[3083-1]+"""
 static int vehicle_kind(char *);
-static int bp_clear_allies(int,const float *,const float *,int);
+static int bp_rocket_clear(int,const float *,const float *,float,float);
 """)
     lines[3083-1]=""
     lines[3019-1]='            if(!safe_read(so+OFF_SOLDIER_POS,me,12)){end_rocket(i,"lost position");continue;}\n'
     before(3048,"""
                 float obstacle[3];
                 if(dist<11 || (ray_hit(eye,aim,obstacle,NULL)>0 && bp_metres(obstacle,aim)>4.f)
-                    || !bp_clear_allies(i,eye,aim,1)){
+                    || !bp_rocket_clear(i,eye,aim,yaw,pitch)){
                     end_rocket(i,"unsafe shot");continue;
                 }
 """)
@@ -912,7 +912,8 @@ def main():
     nav=nav.replace(guard,"                    if (anchor < 0 && j < 64 && !(first & (1ULL << j))) continue;\n"+guard)
     nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
-    for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
+    for file in ("advice_policy.h","deployable.h","deployable.inc","close_arms.h","close_arms.inc","close_weights.h",
+                 "path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
                  "siege.h","siege.inc","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
                  "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc","pass_trace.h",
                  "wall_pass.inc","wall_pass_host.inc","lip.h","lip.inc",

@@ -50,7 +50,14 @@ internal sealed class Advisor : IDisposable {
         return info!=null && info.Length>11 && info[0]=="OK" && info[4]==BattleMap.Conquest &&
             info[8]=="2" && info.Contains("IN_GAME") && Tickets(info[9],out a) && Tickets(info[10],out b);
     }
-    public void Observe(string[] info){
+    // Shared word at offset 56. Zero is also what older launchers publish.
+    internal static int FireMode(string[] reply){
+        if(reply==null || reply.Length!=2 || reply[0]!="OK")return 0;
+        if(String.Equals(reply[1],"true",StringComparison.OrdinalIgnoreCase))return 1;
+        if(String.Equals(reply[1],"false",StringComparison.OrdinalIgnoreCase))return 2;
+        return 0;
+    }
+    public void Observe(string[] info,string[] fire=null){
         int a,b;
         bool valid=ReadScore(info,out a,out b);
         if(valid){
@@ -65,6 +72,7 @@ internal sealed class Advisor : IDisposable {
         box.Write(12,valid && balance?a:0);
         box.Write(16,valid && balance?b:0);
         box.Write(20,worker==null?0:1);
+        box.Write(56,valid?FireMode(fire):0);
         Thread.MemoryBarrier();
         box.Write(0,++serial);
     }

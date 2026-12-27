@@ -5,6 +5,9 @@ typedef struct {
     unsigned at,next,ready,expire,shot,repeat,previous;
     int source,action,team;
     float pos[3],vx,vz,point[3];
+    int previousSource;
+    unsigned previousRepeat;
+    float previousPos[3];
 } BFIntel;
 static BFIntel bf_info[MAX_BOTS];
 static BFIntel *bf_owner(int i,char *so,int team){
@@ -56,13 +59,13 @@ static void bf_shared(int i,char *so,const float *p,int team){
     }
 }
 static int bf_clear(const float *a,const float *b){
-    float hit[3],normal[3];
     if(!sane_pos(a)||!sane_pos(b)||!rd64(EXE(RVA_RAYCASTER)))return 0;
     float dx=b[0]-a[0],dz=b[2]-a[2],d=hypotf(dx,dz);
     if(!(d>2))return 0;
 #ifdef BF_FIELD
     return bf_line_open(a,b);
 #else
+    float hit[3],normal[3];
     float from[]={a[0]+dx*.55f/d,a[1],a[2]+dz*.55f/d};
     return ray_hit(from,b,hit,normal)==0;
 #endif
@@ -97,14 +100,18 @@ static int bf_edge(BFIntel *b,const float *eye,float yaw,int *smoke,float *dist)
     *smoke=open && bf_smoked(eye,b->point);
     return open && (edge || *smoke);
 }
-static int bf_friend(int i,const float *eye,const float *q,int team){
+/* A newly acquired gadget can already be aligned. Validate both its
+   intended point and the current shot with one snapshot of the roster. */
+static int bf_friend(int i,const float *eye,const float *q,const float *other,int team){
     char *players[128];int n=all_players(players,128);
     if(n<=0||n>128)return 1;
+    int off=bp_ff_off();
     for(int k=0;k<n;k++){
         char *pl=players[k];if(pl==H->bots[i] || player_team(pl)!=team)continue;
         char *so=player_soldier(pl);float p[3];if(!so)continue;
         if(!safe_read(so+OFF_SOLDIER_POS,p,12)||!sane_pos(p))return 1;
-        p[1]+=1;if(bf_lane(eye,q,p))return 1;
+        p[1]+=1;
+        if(bf_shot_lane(eye,q,p,off) || (other && bf_shot_lane(eye,other,p,off)))return 1;
     }
     return 0;
 }
@@ -132,17 +139,22 @@ static int bf_pressure(int i,BotDrive *d){
     if(f>=b->expire){
         bf_shared(i,so,p,team);
         if(!bf_usable(f,b->at,b->source) || f-b->at<7 || b->previous==b->at)return 0;
+        /* A refreshed ping at the same corner is not another chance to
+           roll. A different floor, a fresh re-peek or expiry releases it. */
+        if(b->source==b->previousSource && b->repeat==b->previousRepeat &&
+           bf_usable(f,b->previous,b->source) && fabsf(b->pos[1]-b->previousPos[1])<1.5f &&
+           hypotf(b->pos[0]-b->previousPos[0],b->pos[2]-b->previousPos[2])<2.5f)return 0;
         int mag,res,smoke=0;float r;
         if(!bf_primary(pl,&mag,&res)||mag<7||res<5||!bf_edge(b,eye,yaw,&smoke,&r))return 0;
 #ifdef BP_ADVISOR
         int goal=bp_raid_goal(i);
         if(goal>=0 && r>15 && bp_since_hit(i)>110 &&
            bp_metres(b->point,bp_flags[goal].pos)>bp_metres(p,bp_flags[goal].pos)-5){
-            b->previous=b->at;return 0;
+            b->previous=b->at;b->previousSource=0;return 0;
         }
 #endif
         int style=bf_style(i,team),support=(BOT_CLASS(i)&3)==2;
-        unsigned seed=bf_mix(i*237u+f);
+        unsigned seed=bf_mix((i+1)*5077u+team*191u+b->at*2654435761u+b->source*237u);
         float age=(float)(f-b->at)/bf_age(b->source);
         float trust=b->source==BF_EYE?.96f:b->source==BF_CALL?.79f:b->source==BF_RADAR?.72f:b->source==BF_EAR?.61f:.38f;
         int moving=0;
@@ -154,9 +166,17 @@ static int bf_pressure(int i,BotDrive *d){
         float x[]={trust,age,r/36.f,smoke!=0,bf_unit(b->repeat*.45f),
                    bf_unit(mag/30.f),d->sprint?1.f:bp_team[i].front?.65f:.15f,
                    moving?(support || style==BF_PIN || moving>=2?1.f:.7f):.1f};
-        int a=bp_active?bf_timing(x):(age>.65f?0:moving && support && mag>=22?3:age<.25f?2:1);
-        b->previous=b->at;b->next=f+32;
-        if(!bf_roll(a,seed,trust*(1-.66f*age),style,support)){
+        BFTiming timing=bf_timing(x,bp_active,style,support,bf_age(b->source)-(f-b->at),seed);
+        int a=timing.action;
+        b->previous=b->at;b->previousSource=b->source;b->previousRepeat=b->repeat;
+        memcpy(b->previousPos,b->pos,12);b->next=f+32;
+#ifdef BP_ADVISOR
+        if(bpg_trial)bot_log("timing: draw b=%d cue=%u source=%d frame=%u enabled=%d mask=%u model=%.3f,%.3f,%.3f,%.3f confidence=%.3f rule=%d chance=%.3f prior=%.3f p=%.3f,%.3f,%.3f,%.3f roll=%.4f pick=%d",
+            i,b->at,b->source,f,bp_active,timing.allowed,timing.model[0],timing.model[1],timing.model[2],timing.model[3],
+            timing.confidence,timing.rule,timing.chance,timing.prior,timing.p[0],timing.p[1],timing.p[2],
+            timing.p[3],timing.roll,a);
+#endif
+        if(!a){
 #ifdef BP_EXPOSURE_H
             /* The timing policy can decline a shot but still offer a
                short peek into the checked, unobstructed lane. */
@@ -170,7 +190,7 @@ static int bf_pressure(int i,BotDrive *d){
             return 0;
         }
         b->action=a;b->shot=0;
-        b->ready=f+(a==2?11:2)+seed%5;
+        b->ready=f+bf_delay(a,seed);
         b->expire=b->ready+26;b->next=f+142+(seed%137);
     }
     if(!bf_usable(f,b->at,b->source) || !bf_clear(eye,b->point)){b->expire=0;return 0;}
@@ -182,7 +202,7 @@ static int bf_pressure(int i,BotDrive *d){
     if(f<b->ready || fabsf(err)>.048f || fabsf(pe)>.055f)return 0;
     float end[]={eye[0]+r*sinf(yaw),eye[1]+r*tanf(pitch*PITCH_UP),eye[2]+r*cosf(yaw)};
     int mag,res;
-    if(!bf_clear(eye,end)||bf_friend(i,eye,end,team)||!bf_primary(pl,&mag,&res)||mag<4||res<=0){
+    if(!bf_clear(eye,end)||bf_friend(i,eye,end,NULL,team)||!bf_primary(pl,&mag,&res)||mag<4||res<=0){
         b->expire=0;return 0;
     }
 #ifdef BF_FIELD
@@ -191,7 +211,7 @@ static int bf_pressure(int i,BotDrive *d){
     if(!b->shot){
         bf_record_use(i,0,NULL);
         b->shot=f;b->expire=f+(b->action==3?16:8)+bf_mix(f+i)%5;
-        bot_log("field: prefire b=%d source=%d plan=%d age=%u smoke=%d mag=%d",i,b->source,b->action,f-b->at,bf_smoked(eye,b->point),mag);
+        bot_log("field: prefire b=%d source=%d plan=%d age=%u smoke=%d mag=%d cue=%u",i,b->source,b->action,f-b->at,bf_smoked(eye,b->point),mag,b->at);
     }
     return 1;
 }

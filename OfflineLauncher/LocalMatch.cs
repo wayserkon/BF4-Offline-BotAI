@@ -39,6 +39,15 @@ internal sealed class LocalMatch : IDisposable
             return c.Send("admin.listPlayers","all");
         }
     }
+#if BP_TRIAL_KILLS
+    internal LocalConsole TrialEvents(){
+        if(!Trial || !Ready || match==null || match.HasExited || Playing() || Running("BF4OfflinePad") ||
+           Environment.GetEnvironmentVariable("BF4_TRIAL_KILL_EVENTS")!="1")throw new InvalidOperationException();
+        var c=new LocalConsole(25210);
+        try{c.Send("login.plainText",password);return c;}
+        catch{c.Dispose();throw;}
+    }
+#endif
     internal void FinishTrialRound(){
         if(!Trial || !Ready || match==null || match.HasExited || Playing() || Running("BF4OfflinePad"))
             throw new InvalidOperationException("No unattended trial to finish");
@@ -157,7 +166,7 @@ internal sealed class LocalMatch : IDisposable
                 (protocol4901?" -Network.ProtocolVersion 4901":"")+
                 " -blazeIP 127.0.0.1 -PseudoPlayer.SpawnCount "+(Adaptive?0:bots)+" -exit";
             match=Run("bf4_Server_Final.exe",args);
-            if(Adaptive && (balance || inference!=0)){
+            if(Adaptive){
                 try{advisor=new Advisor(match.Id,inference,balance);}
                 catch(Exception){Notice="战术辅助不可用，本局使用原有规则。";}
             }
@@ -191,7 +200,17 @@ internal sealed class LocalMatch : IDisposable
     string[] ServerInfo() {
         using(var c=new LocalConsole(25210)){
             var info=c.Send("serverInfo");
-            if(advisor!=null)advisor.Observe(info);
+            if(advisor!=null){
+                // Read from the same local server as the score. No writes to game rules.
+                string[] fire=null;
+                if(info.Contains("IN_GAME")){
+                    try{
+                        c.Send("login.plainText",password);
+                        fire=c.Send("vars.friendlyFire");
+                    }catch(IOException){}catch(SocketException){}
+                }
+                advisor.Observe(info,fire);
+            }
             return info;
         }
     }

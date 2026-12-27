@@ -59,6 +59,15 @@ def evidence(results):
         table('绕行后 3 秒',['学习样本','离开 ≥ 3 米','靠近目标 ≥ 2 米'],
               ['detour','away_3m','detour_forward_2m'],
               '每局从零开始学习。中途交火、换目标或更换角色等中断不作为训练样本。两项位移可重叠。')
+    if results['合计']['pistol_request'] or results['合计']['knife_choice']:
+        table('近身交战',['切手枪','已切手枪','手枪扣弹','切主武器','已切主武器','切回失败','选近战'],
+              ['pistol_request','pistol_ready','pistol_debit','primary_request','primary_ready','primary_failed','knife_choice'],
+              '扣弹按切换后首次观察到弹药减少统计。动作可能被打断。近战仅统计选择，击杀另查服务器事件。')
+    if any(k.startswith('gear_') for k in results['合计']):
+        table('地面配备',['信标扣减','信标实体','T-UGS 扣减','T-UGS 实体','绊雷扣减','M15 扣减','MP-APS 扣减','提前恢复'],
+              ['gear_beacon_debit','gear_beacon_entity','gear_TUGS_debit','gear_TUGS_entity',
+               'gear_claymore_debit','gear_M15_debit','gear_MP-APS_debit','gear_restore'],
+              '扣减按实际库存统计。实体按关联事件计数。提前恢复仅在记录了连续两次主武器就绪时统计。')
     table('提前枪',['开火指令','主武器扣弹','烟区','声音','标记','队友报点'],
           ['prefire','counter_0_mask_1','prefire_smoke_1','prefire_source_2','prefire_source_3','prefire_source_4'],
           '主武器扣弹只表示指令后短时间内弹药减少，可能包含后续正面交火。烟区由人机投掷位置推算。情报来源还包括自己目击和友军倒地。')

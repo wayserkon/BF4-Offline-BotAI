@@ -1,6 +1,8 @@
 /* Reuse the squad fixture and exercise the real prefire handler. */
 #define main team_tests
+#define bf_line_open team_line_open
 #include "team_tests.c"
+#undef bf_line_open
 #undef main
 #include "field.h"
 static int g_brain=1,g_hideVeh[8],g_repVeh[8],g_passive[8],g_pitchCmdOn[8];
@@ -63,6 +65,23 @@ int main(void){
     b->expire=1620;b->at=1200;CHECK(!bf_pressure(0,drive));
     bf_sound(0,so,eye,0,7);CHECK(b->source==BF_EAR && b->pos[2]==6);
     bf_owner(0,host.bots[2],1);CHECK(!b->at && !b->expire);
+    /* The rule holds on this old ping. Refreshing the marker during
+       the original window must not turn it into repeated trials. */
+    bp_active=0;smoke=1;host.frame=1920;
+    bf_note(0,so,1,p,1854,BF_RADAR);
+    CHECK(!bf_pressure(0,drive) && b->previous==1854 && !b->expire);
+    host.frame=1952;bp_active=1;
+    bf_note(0,so,1,p,1943,BF_RADAR);
+    CHECK(!bf_pressure(0,drive) && b->previous==1854 && b->at==1943);
+    host.frame=1968;
+    CHECK(!bf_pressure(0,drive) && b->previous==1943);
+    bf_owner(0,host.bots[2],1);CHECK(!b->previous && !b->previousSource);
+    bp_active=0;host.frame=2080;
+    bf_note(0,so,1,p,2014,BF_RADAR);
+    CHECK(!bf_pressure(0,drive) && b->previous==2014);
+    host.frame=2112;p[1]=2;
+    bf_note(0,so,1,p,2103,BF_RADAR);
+    CHECK(!bf_pressure(0,drive) && b->previous==2103);
     printf("Prefire host simulation: %u passed\n",tests);
     return 0;
 }

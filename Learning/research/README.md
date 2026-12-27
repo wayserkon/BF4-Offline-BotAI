@@ -124,3 +124,23 @@ python .\Learning\research\layers.py $navFile "$ref\layers.json" "$sample\s3.csv
 python .\Learning\research\browser.py $ref
 python .\Learning\research\test_research.py
 ```
+
+## 无人试验的击杀武器归因
+
+对应 [F02、F04](../开发目标.md#f感知交火与难度)。[BattleFox 的 BF4 解析器](https://github.com/Kiiyya/BattleFox/blob/ad76a2bde0a644e0b86c371fe46ecdc021156f90/battlefield_rcon/src/bf4.rs#L185-L200) 在 `player.onKill` 中依次读取击杀者、受害者和武器。同一版本 [ad76a2b 的订阅请求](https://github.com/Kiiyya/BattleFox/blob/ad76a2bde0a644e0b86c371fe46ecdc021156f90/battlefield_rcon/src/rcon.rs#L527-L534) 使用 `admin.eventsEnabled true`。事件回执参考 [RobFreiburger 的 BF3 协议样例](https://gist.github.com/RobFreiburger/6694093)（2013-09-25，原文版本 `4970b8e`）。它只用于核对包头标志和序号，不能证明本机 BF4 会发出事件。
+
+在运行 [Evaluate.ps1](../Evaluate.ps1) 或 [Series.ps1](../Series.ps1) 前显式设置 `$env:BF4_TRIAL_KILL_EVENTS='1'`，结束后恢复原值。仅这两类测试构建会按开关编译[事件计数器](../MatchEval.cs)。房间就绪后，后台通过独立的本机回环连接订阅。有效事件按原序号回复 `OK`。不写出用户名、原包或未知武器字符串。每局结束时查看标准错误的 `trialKills` 行，Series 保存在该局的 TXT 中。
+
+`events` 含非击杀事件。`kills` 排除空击杀者、自杀、缺人名或缺武器的记录，未区分队杀。按 EBX 176744 与[武器表](../../BotPolicy/weapons.h)识别刀具 `knife` 和手枪 `pistol`，通用近战 `melee` 另计，其余包括未知名称都进 `other`。只有 `status=subscribed` 且 `kills>0` 才有可比较样本。订阅中断、无事件、别名未覆盖、计分开始早于订阅都可能导致漏计。击杀归因不能说明是哪一次切枪操作起效，也不能推断近战尝试成功率、爆头或完整击杀总数。
+
+本地内存合成测试覆盖了事件回执、连续重复序号、序号回绕、拒绝订阅、无事件等待、截断包和超时。12 个去重事件里有 8 次有效击杀，刀具 2 次、通用近战 1 次、手枪 3 次、其他 2 次。该样本只验证解析与统计逻辑。
+
+2026-12-27，极地监狱大型征服，32 对 32。收到 399 个事件，其中 161 条归类为击杀。手枪 4 条，分别为 M1911、CZ75、SW40 和 UNICA6，刀具和通用近战均为 0。计分板两队击杀合计 174，两个统计口径存在差异。详见[交战选择实测](../交战选择.md)。
+
+## 持枪槽、配备和友伤设置
+
+2026-12-27 · G09、F08、S07。[固定上游 core.c](https://github.com/SanDiegoLAN/BF4_BotMod/blob/09e44188bec9c7078d594266778b03a9c60f40d5/BF4-BotMod-beta/files/BotMod/src/core.c) 提供 `player_ammo`、`kit_gadget_action`、`gadget_tick` 和 `ACT_KNIFE`。本项目保留最近三帧更新的武器与该士兵武器槽的匹配结果。只匹配持有者时，槽位仍算未知。近战输入本身无法确认动画或伤害。
+
+公开 EBX 176744 中核对了 [MP-APS](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/MP_APS/U_MP_APS_offset_.txt)、[M15](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/M15/U_M15_offset_.txt)、[T-UGS](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/T-UGS/U_UGS_offset_.txt)、[绊雷](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/Claymore/U_Claymore_offset_.txt)的配装名称。对照 [Motionsensor](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Gadgets/Motionsensor/U_Motionsensor_offset_.txt)，投掷式探测器与地面传感器分开处理。名称只供匹配，放置、探测、爆炸及拦截各需独立验证。
+
+本地服务器的启动配置与实际 `vars.friendlyFire` 查询均为 `false`。只有同一服务器有效对局的成功响应能放宽检查。开启、缺失、异常或过期时使用严格检查。没有改动游戏设置，也未据此推断其他服务器的配置。

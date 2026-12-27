@@ -19,10 +19,10 @@ static int ray_hit(float *a,float *b,float *p,float *n){return obstacle;}
 static int bot_say(int i,int type){return ++radio;}
 static int bf_primary(char *pl,int *m,int *r){*m=5;*r=stock;return 1;}
 #define bp_can_supply(i) (!g_giveOn[i] && !g_reviving[i] && !drive[i].enemy)
-static int rockets=4,action=13;
+static int rockets=4,action=13,sidearm=4;
 static int bf_stock(char *body,int k,int *m,int *r){
     if(!body || rockets<0)return 0;
-    *m=0;*r=k==5?rockets:4;return 1;
+    *m=0;*r=k==5?rockets:k==1?sidearm:4;return 1;
 }
 #define gear_entry(pl,patterns) action
 #include "stores.h"
@@ -55,6 +55,20 @@ int main(void){
     host.frame=1604;stock=80;bf_check_gain(1,client);CHECK(bf_watch[1][1].until);
     rockets=1;bf_check_gain(1,client);CHECK(!bf_watch[1][1].until && !bf_low_rocket(1));
     bf_vehicle_seen[1]=1600;CHECK(bf_low_rocket(1));
+    action=13;stock=80;rockets=0;
+    CHECK(!bf_missing_gear(1,client));
+    bf_spent_gear(1,client,5);
+    CHECK(bf_missing_gear(1,client)==5 && !bf_missing_gear(1,host.bots[2]));
+    bf_observe(1,1);CHECK(bf_watch[1][1].entry==5 && bf_watch[1][1].before==0);
+    rockets=-1;CHECK(!bf_missing_gear(1,client));
+    rockets=1;CHECK(!bf_missing_gear(1,client));bf_check_gain(1,client);
+    CHECK(!bf_watch[1][1].until);
+    sidearm=2;bf_spent_gear(1,client,1);
+    host.frame+=2340;rockets=0;bf_spent_gear(1,client,5);
+    CHECK(bf_missing_gear(1,client)==1);
+    host.frame+=61;CHECK(bf_missing_gear(1,client)==5);
+    host.frame+=2340;CHECK(!bf_missing_gear(1,client));
+    rockets=1;sidearm=4;
     action=13;stock=8;host.frame=1600;bf_recent[1][1]=0;
     client=host.bots[2];CHECK(bf_continue(0)==-1);client=host.bots[1];
     host.frame+=180;CHECK(bf_continue(0)==-6);

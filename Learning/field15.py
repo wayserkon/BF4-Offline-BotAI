@@ -6,9 +6,43 @@ from pathlib import Path
 import re
 
 
+CHOICE = re.compile(rb'^(?:\d\d:\d\d:\d\d )?(arms|deployable|advice|timing|beacon|countergear): (\w+) (.*)')
+
+
+def choice_counts(line, out):
+    match=CHOICE.match(line)
+    if not match:return
+    group,event,fields=match.groups()
+    args=dict(re.findall(rb'(\w+)=([-\w.]+)',fields))
+    if group==b'arms':
+        if event==b'pick' and args.get(b'action')==b'3':out['knife_choice']+=1
+        if event==b'debit' and args.get(b'slot')==b'1':out['pistol_debit']+=1
+        slot=args.get(b'want' if event==b'ready' else b'slot')
+        if slot not in (b'0',b'1'):return
+        name='primary' if slot==b'0' else 'pistol'
+        if event==b'request':out[name+'_request']+=1
+        if event==b'ready':
+            if args.get(b'ok')==b'1' and args.get(b'held')==slot:out[name+'_ready']+=1
+            if args.get(b'ok')==b'0':out[name+'_failed']+=1
+    elif group==b'deployable':
+        if event==b'primary':out['gear_restore']+=1
+        kind=args.get(b'kind')
+        if kind not in (b'claymore',b'TUGS',b'M15',b'MP-APS'):return
+        key='gear_'+kind.decode('ascii')
+        if event==b'attempt':out[key+'_attempt']+=1
+        if event==b'review' and args.get(b'debit')==b'1':out[key+'_debit']+=1
+    elif group==b'beacon' and event==b'review' and args.get(b'used')==b'1':
+        out['gear_beacon_debit']+=1
+    elif group==b'countergear' and event==b'link' and args.get(b'kind') in (b'beacon',b'TUGS'):
+        out['gear_'+args[b'kind'].decode('ascii')+'_entity']+=1
+    elif group in (b'advice',b'timing') and event==b'draw':
+        out[group.decode('ascii')+'_draw']+=1
+
+
 def analyze(data):
     out=Counter()
     for line in data.splitlines():
+        choice_counts(line,out)
         if b' packs: ' in line:
             # Periodic scans can miss short-lived packs or see the same
             # entity again. Count detections separately from attempts.

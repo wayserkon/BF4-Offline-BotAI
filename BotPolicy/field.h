@@ -47,28 +47,63 @@ static inline int bf_cloud(const float *a,const float *b,const float *p,float ra
     float x=a[0]+t*(b[0]-a[0])-p[0],y=a[1]+t*(b[1]-a[1])-p[1],z=a[2]+t*(b[2]-a[2])-p[2];
     return fabsf(y)<3.1f && x*x+z*z<radius*radius;
 }
-static inline int bf_lane(const float *a,const float *b,const float *p){
+static inline int bf_lane_bounds(const float *a,const float *b,const float *p,float radius,float height){
     float t=bf_segment(a[0],a[2],b[0],b[2],p[0],p[2]);
     float x=a[0]+t*(b[0]-a[0])-p[0],y=a[1]+t*(b[1]-a[1])-p[1],z=a[2]+t*(b[2]-a[2])-p[2];
-    return fabsf(y)<1.8f && x*x+z*z<1.4f*1.4f;
+    return fabsf(y)<height && x*x+z*z<radius*radius;
 }
-static inline int bf_timing(const float *x){
-    float y[4];memcpy(y,bf_weights+208,sizeof y);
-    for(int k=0;k<8;k++)if(!(x[k]>=0 && x[k]<=1))return 0;
-    for(int h=0;h<16;h++){
-        float v=bf_weights[128+h];
-        for(int k=0;k<8;k++)v+=bf_weights[k*16+h]*x[k];
-        if(v>0)for(int j=0;j<4;j++)y[j]+=v*bf_weights[144+4*h+j];
+static inline int bf_lane(const float *a,const float *b,const float *p){
+    return bf_lane_bounds(a,b,p,1.4f,1.8f);
+}
+/* The terrain ray ignores characters. Keep a body-sized proxy around a
+   teammate's centre and extra muzzle room even on an FF-off server. */
+static inline int bf_shot_lane(const float *a,const float *b,const float *p,int ffOff){
+    if(ffOff!=1)return bf_lane(a,b,p);
+    float x=p[0]-a[0],z=p[2]-a[2];
+    return bf_lane_bounds(a,b,p,x*x+z*z<4.f?.65f:.45f,1.2f);
+}
+#include "advice_policy.h"
+typedef struct {
+    float model[4],p[4],confidence,prior,chance,roll;
+    unsigned allowed;
+    int rule,action;
+} BFTiming;
+static inline unsigned bf_delay(int action,unsigned seed){
+    return (action==2?11u:2u)+seed%5;
+}
+/* One draw over hold, immediate burst, delayed burst and suppression.
+   A plan that would start after expiry must become a hold. Never turn
+   the probability of a late shot into an earlier shot. */
+static inline BFTiming bf_timing(const float *x,int enabled,int style,int support,
+                                 unsigned remaining,unsigned seed){
+    BFTiming d={.p={1},.prior=1,.allowed=1,.roll=(seed>>8)*(1.f/16777216.f)};
+    for(int k=0;k<8;k++)if(!(x[k]>=0 && x[k]<=1))return d;
+    float certainty=x[0]*(1-.66f*x[1]);
+    if(certainty<.29f || x[1]>=1 || x[5]<7.f/30 || remaining<=bf_delay(1,seed))return d;
+    d.allowed|=2u|8u;
+    if(remaining>bf_delay(2,seed))d.allowed|=4u;
+    d.rule=x[1]>.65f?0:x[7]>.1f && support && x[5]>=22.f/30?3:x[1]<.25f?2:1;
+    d.chance=bf_unit(.13f+.52f*certainty+(style==BF_RUSH?.13f:style==BF_HOLD?-.11f:0)
+                     +(support || style==BF_PIN?.11f:0));
+    if(enabled){
+        float y[4];memcpy(y,bf_weights+208,sizeof y);
+        for(int h=0;h<16;h++){
+            float v=bf_weights[128+h];
+            for(int k=0;k<8;k++)v+=bf_weights[k*16+h]*x[k];
+            if(v>0)for(int j=0;j<4;j++)y[j]+=v*bf_weights[144+4*h+j];
+        }
+        /* Temper exploration on the synthetic peek policy (T = 2/3). */
+        for(int k=0;k<4;k++)y[k]*=1.5f;
+        if(bp_advice_prob(y,15u,d.model,&d.confidence)==BP_AD_DRAW)
+            d.prior=.26f-.18f*d.confidence;
     }
-    int best=0;
-    for(int j=1;j<4;j++)if(y[j]>y[best])best=j;
-    return best;
-}
-static inline int bf_roll(int action,unsigned roll,float certainty,int style,int support){
-    if(!action || !(certainty>=.29f))return 0;
-    float chance=.13f+.52f*certainty+(style==BF_RUSH?.13f:style==BF_HOLD?-.11f:0);
-    if(support || style==BF_PIN)chance+=.11f;
-    return roll%100<chance*100;
+    for(int k=1;k<4;k++)if(d.allowed&(1u<<k)){
+        d.p[k]=(1-d.prior)*d.model[k]+(d.rule==k?d.prior*d.chance:0);
+        d.p[0]-=d.p[k];
+    }
+    d.p[0]=fmaxf(0,d.p[0]);
+    d.action=bp_advice_sample(d.p,d.roll);
+    return d;
 }
 static inline unsigned bf_age(int source){
     return source==BF_EYE?118u:source==BF_EAR?66u:source==BF_RADAR?100u:78u;

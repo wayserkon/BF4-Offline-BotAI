@@ -69,13 +69,35 @@ static inline int bp_friendly_block(const float *me,const float *goal,const floa
         span+=v*v;dot+=v*f;dd+=r*r;
     }
     if(!isfinite(span+dot+dd)||span<1 || dd<radius*radius)return 1;
-    if(!rocket||dot<=0||dot>=span)return 0;
+    if(!rocket||dot<=0||dot>span)return 0;
     float d=0;
     for(int a=0;a<3;a++){
         float diff=ally[a]-me[a]-(goal[a]-me[a])*dot/span;
         d+=diff*diff;
     }
     return d<1.5f*1.5f;
+}
+/* The FF setting changes splash only. The ray used to check map geometry
+   ignores characters, so retain a narrow launch/landing corridor as well. */
+static inline int bp_blast_block(const float *me,const float *goal,const float *ally,int rocket,int off){
+    float radius=off==1?0.f:(rocket?5.5f:8.f);
+    if(bp_friendly_block(me,goal,ally,radius,rocket))return 1;
+    if(rocket)return 0;
+    float x=goal[0]-me[0],z=goal[2]-me[2],r2=x*x+z*z;
+    if(!(r2>1.f))return 1;
+    float dx=ally[0]-me[0],dz=ally[2]-me[2],t=(dx*x+dz*z)/r2;
+    if(t<=0 || t>1)return 0;
+    dx-=t*x;dz-=t*z;
+    if(dx*dx+dz*dz>.55f*.55f)return 0;
+    /* Estimate the short lob from its two endpoints. This is a clearance
+       test, not a prediction of the engine's exact ballistic trajectory. */
+    float h=me[1]+t*(goal[1]+.15f-me[1])+4*t*(1-t)*fminf(1.4f,.065f*sqrtf(r2));
+    return fabsf(ally[1]-h)<1.05f;
+}
+static inline unsigned bp_group_chance(int extra,int off){
+    if(extra<=0)return 17;
+    if(off!=1)return 46;
+    return extra==1?65:78;
 }
 static inline int bp_escape_jump(int available,float dist,unsigned age,unsigned roll){
     return available && dist>=3.4f && age>=5 && age<=38 && roll%100<57;

@@ -234,6 +234,7 @@ static void bf_offer(void){
             float need=(slot==2?bf_capacity[j]*.70f:83.f)-v;
             int launcher=slot==2 && bf_low_rocket(j);
             if(launcher)need=fmaxf(need,125);
+            else if(slot==2 && bf_missing_gear(j,m->body))need=fmaxf(need,16);
             if((v<0 && !launcher) || need<=score)continue;
             if(i!=j && !bf_handoff(s->position,m->position))continue;
             score=need;patient=j;

@@ -79,12 +79,16 @@ static int bot_index(char *p){
 #include "squad_host.inc"
 #define OFF_SOLDIER_YAW 12
 #define OFF_SOLDIER_PITCH 16
+#define PITCH_UP 1.f
 #define ACT_GRENADE 12
 #define GetTickCount() (host.frame*16u)
 static int g_prone[8],g_nadeLife[8],visible=1;
 static float g_aimPt[8][3];
 static BPState bp_bots[8];
 static int can_see(const float *a,const float *b,float d){return visible;}
+static int ff_off=0,launch_clear=1;
+static int bp_ff_off(void){return ff_off;}
+static int bf_line_open(const float *a,const float *b){return launch_clear && sane_pos(a) && sane_pos(b);}
 #include "gear_host.inc"
 
 int main(void){
@@ -293,6 +297,69 @@ int main(void){
     CHECK(!drive[0].nact && !drive[0].manual && !bp_start_throw(0,actors[0],goal_pos,1));
     actors[1][0]=0;actors[1][2]=8;
     CHECK(!bp_clear_allies(0,actors[0],goal_pos,1));
+    for(int j=1;j<6;j++){
+        actors[j][0]=40;actors[j][1]=0;actors[j][2]=19;
+    }
+    const float eye[]={0,1.5f,0},aim[]={0,1.5f,19};
+    actors[1][0]=4;
+    CHECK(!bp_rocket_clear(0,eye,aim,0,0) && !bf_throw_clear(0,eye,goal_pos));
+    ff_off=-1;
+    CHECK(!bp_rocket_clear(0,eye,aim,0,0) && !bf_throw_clear(0,eye,goal_pos));
+    ff_off=1;
+    CHECK(bp_rocket_clear(0,eye,aim,0,0) && bf_throw_clear(0,eye,goal_pos));
+    CHECK(!bp_rocket_clear(0,eye,aim,NAN,0));
+    CHECK(!bp_rocket_clear(0,eye,(float[]){0,1.5f,8},0,0));
+    launch_clear=0;
+    CHECK(!bp_rocket_clear(0,eye,aim,0,0));
+    launch_clear=1;
+    actors[1][0]=0;actors[1][2]=1;
+    CHECK(!bp_rocket_clear(0,eye,aim,0,0) && !bf_throw_clear(0,eye,goal_pos));
+    actors[1][1]=4;
+    CHECK(bp_rocket_clear(0,eye,aim,0,0) && bf_throw_clear(0,eye,goal_pos));
+    actors[1][1]=0;actors[1][0]=1.7f;actors[1][2]=16;
+    CHECK(bp_rocket_clear(0,eye,aim,0,0) && !bp_rocket_clear(0,eye,aim,.03f,0));
+    CHECK(bp_group_chance(0,1)==17 && bp_group_chance(1,0)==46 && bp_group_chance(2,-1)==46);
+    CHECK(bp_group_chance(2,1)>bp_group_chance(1,1) && bp_group_chance(1,1)>46);
+    actors[1][0]=4;actors[1][2]=19;
+    host.frame+=700;
+    CHECK(bp_start_throw(0,actors[0],goal_pos,1));
+    ff_off=0;host.frame+=30;bp_finish_throw(0,host.bots[0],actors[0]);
+    CHECK(!drive[0].nact && !g_nadeAt[0] && g_nadeLife[0]==1);
+    /* After a miss, someone outside the intended splash zone can be inside
+       the sampled one. Re-evaluate both even when the FF switch is stable. */
+    actors[1][0]=40;host.frame+=700;
+    while(bp_draw(&v,host.frame+49)%100u>=40)host.frame++;
+    CHECK(bp_start_throw(0,actors[0],goal_pos,1));
+    actors[1][0]=bp_throw_pos[0][0]+copysignf(7.85f,bp_throw_pos[0][0]);actors[1][2]=bp_throw_pos[0][2];
+    CHECK(bf_throw_clear(0,eye,goal_pos) && !bf_throw_clear(0,eye,bp_throw_pos[0]));
+    host.frame+=30;bp_finish_throw(0,host.bots[0],actors[0]);
+    CHECK(!drive[0].nact && !g_nadeAt[0] && g_nadeLife[0]==1);
+    ff_off=1;host.frame+=700;
+    CHECK(bp_start_throw(0,actors[0],goal_pos,1));
+    launch_clear=0;host.frame+=30;bp_finish_throw(0,host.bots[0],actors[0]);
+    CHECK(!drive[0].nact && !g_nadeAt[0] && g_nadeLife[0]==1);
+    launch_clear=1;actors[1][0]=4;actors[1][2]=19;host.frame+=700;
+    CHECK(bp_start_throw(0,actors[0],goal_pos,1));
+    host.frame+=30;bp_finish_throw(0,host.bots[0],actors[0]);
+    CHECK(drive[0].nact && drive[0].act[0]==ACT_GRENADE && g_nadeLife[0]==2);
+    host.frame+=56;bp_finish_throw(0,host.bots[0],actors[0]);
+    host.frame+=700;g_nadeLife[0]=0;
+    actors[1][0]=40;memcpy(actors[6],goal_pos,12);
+    while((host.frame/30*37)%100!=55)host.frame++;
+    drive[0].enemy=host.bots[6];drive[0].seenAt=host.frame;
+    bp_walk_count=2;bp_walk[1]=(BPWalker){.team=2,.pos={1,3,19}};
+    CHECK(!bp_group_throw(0,host.bots[0],actors[0]));
+    bp_walk[1].pos[1]=0;ff_off=0;
+    CHECK(!bp_group_throw(0,host.bots[0],actors[0]));
+    ff_off=1;
+    CHECK(bp_group_throw(0,host.bots[0],actors[0]));
+    /* A teammate crosses the actual throw line, outside the planned one. */
+    float *pt=bp_throw_pos[0],r=hypotf(pt[0],pt[2]);
+    actors[0][3]=atan2f(pt[0],pt[2])+(pt[0]>=0?.18f:-.18f);
+    actors[1][0]=sinf(actors[0][3])*r*.9f;actors[1][2]=cosf(actors[0][3])*r*.9f;
+    CHECK(bf_throw_clear(0,eye,goal_pos) && bf_throw_clear(0,eye,pt));
+    host.frame+=30;bp_finish_throw(0,host.bots[0],actors[0]);
+    CHECK(!drive[0].nact && !g_nadeAt[0] && !g_nadeLife[0]);
     printf("Equipment and throw scenarios: %u passed\n",tests);
     return 0;
 }

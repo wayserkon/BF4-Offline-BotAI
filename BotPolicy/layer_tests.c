@@ -31,6 +31,15 @@ int main(int argc,char **argv){
     REQUIRE(!bp_swim_origin(&g,water,start_p));
     for(int i=0;i<9*NAV_LAYERS;i+=NAV_LAYERS)flags[i]|=NAV_WATER;
     REQUIRE(bp_swim_origin(&g,water,start_p) && start_p[1]==14 && water[1]==17.5f);
+    REQUIRE(bp_water_weapon(&g,water));
+    int deck=4*NAV_LAYERS+2;
+    flags[deck]=NAV_WALKABLE;alt[deck]=17.3f;
+    REQUIRE(!bp_water_weapon(&g,water));
+    flags[deck]=flags[4*NAV_LAYERS]=0;
+    REQUIRE(bp_water_weapon(&g,water));
+    flags[4*NAV_LAYERS]=NAV_WALKABLE|NAV_WATER;
+    water[1]=21;REQUIRE(!bp_water_weapon(&g,water));
+    puts("Weapon use on water and bridges: 4 passed");
     water[1]=16; REQUIRE(!bp_swim_origin(&g,water,start_p));
     water[1]=30; REQUIRE(!bp_swim_origin(&g,water,start_p));
     water[1]=17.5f;water[0]=NAN;REQUIRE(!bp_swim_origin(&g,water,start_p));
@@ -41,6 +50,9 @@ int main(int argc,char **argv){
     if(strstr(grid->level,"MP_Siege")){
         float swim[]={3,59.6f,-281},out[3],route[3*256];
         REQUIRE(bp_swim_origin(grid,swim,out));
+        REQUIRE(bp_water_weapon(grid,swim));
+        REQUIRE(bp_water_weapon(grid,(float[]){-10.267f,59.463f,-246.818f}));
+        REQUIRE(!bp_water_weapon(grid,(float[]){98.716f,60.629f,-181.685f}));
         printf("Siege wet origin %.1f -> %.1f\n",swim[1],out[1]);
         int count=nav_find_path(grid,NULL,out[0],out[1],out[2],30,58.7f,-338,route,256);
         printf("Siege route %d waypoints, %s\n",count,nav_last_error());

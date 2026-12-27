@@ -209,20 +209,28 @@ static int bpcg_drive(int i,BotDrive *d){
         float face[]={q[0]-.18f*x/r,q[1]+.18f*(eye[1]-q[1])/r,q[2]-.18f*z/r};
         float top[]={q[0],q[1]+.42f,q[2]};
         if(!bf_line_open(eye,face) || !bf_line_open(eye,top)){bpcg_checks.wall++;continue;}
+        float pe=PITCH_UP*atan2f(q[1]-eye[1],r)-pitch;
+        int aligned=bpcg_aligned(a->kind,r,err,pe);
+        float lane[3];
+        if(aligned){
+            lane[0]=eye[0]+r*sinf(yaw);lane[1]=eye[1]+r*tanf(pitch*PITCH_UP);
+            lane[2]=eye[2]+r*cosf(yaw);
+        }
+        if((!active || aligned) && bf_friend(i,eye,aligned?lane:q,!active && aligned?q:NULL,team)){
+            bpcg_checks.friendLine++;
+            if(!active)continue;
+            u->until=0;return 0;
+        }
         if(!active){
-            if(bf_friend(i,eye,q,team)){bpcg_checks.friendLine++;continue;}
             *u=(BPCGAim){.life=so,.key=a->at,.index=k,.until=f+49,.retry=f+150};
             t->lock=f+68;
             bot_log("countergear: sight b=%d team=%d drop=%u owner=%d kind=%s range=%.1f",
                     i,team,a->at,k/3,bpcg_name[a->kind],r);
         }
-        float pe=PITCH_UP*atan2f(q[1]-eye[1],r)-pitch;
         d->turn=TURN_SIGN*fminf(.88f,fmaxf(-.88f,err*2.25f));
         g_pitchCmd[i]=PITCH_SIGN*fminf(.78f,fmaxf(-.78f,pe*1.75f));g_pitchCmdOn[i]=1;
         d->sprint=0;d->fwd=fminf(d->fwd,.46f);
-        if(!bpcg_aligned(a->kind,r,err,pe)){bpcg_checks.aim++;return 0;}
-        float lane[]={eye[0]+r*sinf(yaw),eye[1]+r*tanf(pitch*PITCH_UP),eye[2]+r*cosf(yaw)};
-        if(bf_friend(i,eye,lane,team)){bpcg_checks.friendLine++;u->until=0;return 0;}
+        if(!aligned){bpcg_checks.aim++;return 0;}
         if(!bf_barrel(eye,yaw,pitch,r-.18f)){bpcg_checks.barrel++;u->until=0;return 0;}
         if(!u->shot){
             u->hp=vehicle_health_frac(t->object.object);

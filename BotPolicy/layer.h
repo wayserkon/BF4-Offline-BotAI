@@ -2,6 +2,27 @@
 #define BP_LAYER_H
 #include "nav.h"
 #include <math.h>
+/* A swimming soldier may only have a pistol available. The grid can have
+   holes under piers and the reported origin is above its water layer.
+   Prefer a walkable deck at the soldier's feet over water underneath. */
+static inline int bp_water_weapon(const NavGrid *g,const float *p){
+    if(!g || !isfinite(p[0]+p[1]+p[2]))return 0;
+    int c=nav_cell_index(g,p[0],p[2]);
+    if(c<0)return 0;
+    int x=c%g->w,z=c/g->w;
+    for(int k=c*NAV_LAYERS;k<(c+1)*NAV_LAYERS;k++)
+        if((g->flags[k]&(NAV_WALKABLE|NAV_WATER))==NAV_WALKABLE &&
+           fabsf(g->height[k]-p[1])<1.05f)return 0;
+    for(int j=z-1;j<=z+1;j++)for(int i=x-1;i<=x+1;i++){
+        if(i<0 || j<0 || i>=g->w || j>=g->h)continue;
+        int start=(j*g->w+i)*NAV_LAYERS;
+        for(int k=start;k<start+NAV_LAYERS;k++)if(g->flags[k]&NAV_WATER){
+            float d=p[1]-g->height[k];
+            if(d>-1.75f && d<5.25f)return 1;
+        }
+    }
+    return 0;
+}
 /* The soldier origin while swimming can be more than three metres above
    the water surface in the cached navigation data. Only substitute a
    planner height at that exact cell after a normal snap failed. */

@@ -33,7 +33,10 @@ static void bf_observe(int i,int kind){
     if(kind==1 && bf_low_rocket(i)){
         int a=gear_entry(H->bots[i],kClassGear[1][1]);
         if(a==13 || a==14)entry=a==13?2:5;
-    }else if(kind==1 && value>=bf_capacity[i]*.8f && bf_rounds(body,6)==0)entry=6;
+    }else if(kind==1 && value>=bf_capacity[i]*.8f){
+        entry=bf_missing_gear(i,body);
+        if(!entry && bf_rounds(body,6)==0)entry=6;
+    }
     if(entry)value=bf_rounds(body,entry);
     if(value<0)return;
     bf_watch[i][kind]=(BFWatch){body,H->frame+390,value,kind,entry};

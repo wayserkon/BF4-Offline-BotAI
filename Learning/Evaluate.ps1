@@ -18,7 +18,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $Game 'OfflineAI\Server\BotModCore.d
 $files = (Get-ChildItem -LiteralPath $launcher -Filter '*.cs' -File | Where-Object Name -ne 'FeatureTests.cs').FullName
 $folder = Join-Path $env:LOCALAPPDATA ('BF4Offline\tests\trials\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $folder | Out-Null
-& $compiler /nologo /codepage:65001 /platform:x64 /optimize+ /target:exe /main:MatchEval "/out:$driver" "$PSScriptRoot\MatchEval.cs" $files
+$defines=@()
+if($env:BF4_TRIAL_KILL_EVENTS -ceq '1'){ $defines+='/define:BP_TRIAL_KILLS' }
+& $compiler /nologo /codepage:65001 /platform:x64 /optimize+ /target:exe /main:MatchEval @defines "/out:$driver" "$PSScriptRoot\MatchEval.cs" $files
 if ($LASTEXITCODE) { throw 'Trial build failed.' }
 $previousStop = $env:BF4_TRIAL_STOP
 try {

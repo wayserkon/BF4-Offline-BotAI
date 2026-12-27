@@ -253,6 +253,12 @@ static int bpw_pass(int,char *,BotDrive *,const float *,float *,float *);
     before(2327,"static void bpcg_scan(int);")
     before(2333,"        bpcg_scan(n);")
     before(2823,"static void bpcg_place(int,char *,int,int,int);")
+    before(2831,"static int bpd_managed(int);")
+    before(2831,"static int bpd_release(int,char *);")
+    before(2831,"static int bc_restored(int,char *,unsigned);")
+    before(2833,"    if(bpd_managed(i))return;")
+    lines[2868-1]=lines[2868-1].replace("t >= 50 && t < 70","t >= 50 && t < 70 && bpd_release(i,so)")
+    before(2872,"            if(t>=130 && t<=360 && bc_restored(i,so,t)){g_placeAt[i]=0;continue;}")
     before(2849,"    if(kind==1 || kind==2)bpcg_place(i,so,kind,act,team);")
     before(2559,"""#include "stock.inc"
 static void bf_request(int,char *,int);
@@ -281,7 +287,7 @@ static void bf_new_life(int,char *);
 static void bf_new_life(int i,char *so){
     if(bf_patient[i]!=so){
         bf_patient[i]=so;bf_need[i][0]=bf_need[i][1]=0;bf_capacity[i]=0;
-        bf_vehicle_seen[i]=0;
+        bf_vehicle_seen[i]=0;bf_used_gear[i]=(BFSpent){0};
         bf_watch[i][1].until=bf_watch[i][2].until=0;
         bf_recent[i][1]=bf_recent[i][2]=0;
     }
@@ -308,9 +314,14 @@ static void orders_tick(void)""")
     # the second gadget (especially the defibrillator) for it.
     before(1114,"""#include "smoke.h"
 static int bf_kit_grenade(char *);
+static int bc_gear_variant(int,int,int);
 static float bp_siege_level(int);
 static unsigned bf_smoke_kit_at[MAX_BOTS];""")
+    before(1280,"""    int kitVariant=bc_gear_variant(b,team,gearRow);
+    if(kitVariant==1)gearRow=1;""")
     before(1281,"""    int wantBeacon=gearRow==3 && ((unsigned)b+H->frame/1800)%5!=0;
+    if(kitVariant==2)keepKit=g_kitOkFor[b]==pl && gear_entry(pl,kClassGear[2][0]) &&
+        kit_gadget_action(pl,"/u_mp_aps");
     if(wantBeacon)keepKit=g_kitOkFor[b]==pl && kit_gadget_action(pl,"beacon");
     int seekSmoke=kits && cls<4 ? bf_screen_roll(gearRow,bp_siege_level(team),
         bf_smoke_kit_at[b],H->frame,bf_mix(1301u*b+team*1181u+H->frame/1800)) : 0;
@@ -323,7 +334,12 @@ static unsigned bf_smoke_kit_at[MAX_BOTS];""")
                 if(beacon && (tries>=9 || kit_gadget_action(pl,"/u_ugs") ||
                     kit_gadget_action(pl,"/u_claymore"))){ok=1;break;}
             }else
-            if((ok=class_gear_ok(pl,gearRow))){
+            if(kitVariant==2 && tries<48){
+                int slot=gear_entry(pl,kClassGear[2][0]),aps=kit_gadget_action(pl,"/u_mp_aps");
+                if(slot && aps && slot!=aps && (tries>=seekSmoke || bf_kit_grenade(pl)==BF_SMOKE)){
+                    ok=1;break;
+                }
+            }else if((ok=class_gear_ok(pl,gearRow))){
                 int grenade=gearRow==0 || tries<seekSmoke?bf_kit_grenade(pl):BF_UNKNOWN;
                 if(tries>=seekSmoke || grenade==BF_SMOKE){
                     if(gearRow!=0 && gearRow!=2)break;
@@ -401,7 +417,7 @@ static void br_ride_arrived(int,char *);""")
         }""")
     for n in (4640,4658):
         lines[n-1]=lines[n-1].replace("player_ammo(","bf_primary(")
-    before(4640,"    if(kind==PACK_AMMO && (bf_low_rocket(i) || bf_rounds(so,6)==0))return 1;")
+    before(4640,"    if(kind==PACK_AMMO && (bf_low_rocket(i) || bf_rounds(so,6)==0 || bf_missing_gear(i,so)))return 1;")
     lines[4663-1]="""
             if(!free){
                 if(!g_reviving[i] && !g_inCover[i] && !g_repVeh[i] && !g_rocketVeh[i])
@@ -475,7 +491,7 @@ static void bpw_release(int,BotDrive *);
     lines[4626-1]="                if(fabsf(sp3[1]-pp[1])>1.65f)continue;\n"+lines[4626-1]
     before(4629,"            team=bps_scan(pp,kind,team);")
     before(827,"    if(H->frame<bps_brace[i] && !d->manual && !d->enemy && g_placeAt[i]){d->turn=d->fwd=d->strafe=0;d->sprint=0;return;}")
-    before(6873,"    bf_offer();bps_beacons();bpcg_tick();bpu_tick();")
+    before(6873,"    bf_offer();bps_beacons();bpd_tick();bpcg_tick();bpu_tick();")
     before(4238,'#include "ordnance.inc"')
     before(4318,"    bf_verify_use(i,so);if(so && so!=g_nadeSoldier[i])bf_inventory(i,pl);")
     before(4337,"        if(!g_placeAt[i] && !g_reviving[i] && bp_since_hit(i)>=105 && bf_throw_plan(i,me))continue;")
@@ -498,7 +514,24 @@ static void bpw_release(int,BotDrive *);
     lines[5461-1]=lines[5461-1].replace("if(bp_team_move(i,pos))continue;",
         "if(bp_team_move(i,pos))continue;\n        }")
     lines[5489-1]=lines[5489-1].replace("int high=(marksman", "int high=raidTarget<0 && (marksman")
-    before(5629,'#include "teamplay.inc"\n#include "intel.inc"\n#include "pursuit.inc"\n#include "countergear.inc"')
+    # Preserve the stock reader's observed slot. An owner-only fallback does
+    # not tell us which weapon actually switched into the soldier's hands.
+    lines[5540-1]="static int bc_ammo(char *pl,int *mag,int *reserve,int *slot)\n"
+    before(5542,"    if(slot)*slot=-1;")
+    before(5552,"                    if(slot)*slot=sl;")
+    before(5565,"static int player_ammo(char *pl,int *m,int *r){return bc_ammo(pl,m,r,NULL);}")
+    before(5629,'#include "teamplay.inc"\n#include "intel.inc"\n#include "pursuit.inc"\n#include "countergear.inc"\n#include "deployable.inc"\n#include "close_arms.inc"')
+    before(5634,"""#ifdef BF_FIELD
+        if(bc_pending(i,so,d))continue;
+#endif""")
+    before(5691,"""#ifdef BF_FIELD
+            if(bc_idle(i,so,d))continue;
+#endif""")
+    lines[5747-1]="""#ifdef BF_FIELD
+        int mag=-1,res=-1,held=-1,haveAmmo=bc_ammo(H->bots[i],&mag,&res,&held);
+        if(bc_decide(i,so,d,bp_es,me,eye,ep,&current,held,mag,res))continue;
+#else
+"""+lines[5747-1]+"#endif\n"
     before(5713,"""#ifdef BF_FIELD
         bf_note(i,so,player_team(H->bots[i]),bp_ep,H->frame,BF_EYE);
         bpu_see(i,so,player_team(H->bots[i]),bp_ep,bp_es);
