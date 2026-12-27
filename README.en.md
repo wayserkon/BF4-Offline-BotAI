@@ -171,6 +171,7 @@ The linked technical notes are primarily in Chinese.
 | --- | --- |
 | [BotPolicy](BotPolicy/README.md) | `prepare.py` adapts upstream sources, `weapons.h` and `handling.h` control gun handling, and `teamplay.inc` handles team coordination |
 | [Learning](Learning/README.md) | Training, evaluation and comparisons, including [reinforcements](Learning/临时回防.md) and [spatial and team policies](Learning/战术训练V2.md) |
+| [3D navigation lab](Learning/navigation/README.md) | Inspect layered walkable surfaces, replay local bot trials or follow them live, compare paths, and train offline navigation policies. Maps, traces and candidate weights stay local. The interface and guide are in Chinese. |
 | [BF4 research index](Learning/research/README.md) | Chinese reference guide, searchable public EBX metadata, local map and mode inventory, and a multilayer movement comparison |
 | [OfflineLauncher](OfflineLauncher) | C# launcher, controller support, input method handling, inference and service management |
 | [tools](tools) | Standalone build and environment checks |
@@ -181,6 +182,7 @@ Reuse the PowerShell variables from the build steps. Standalone tests do not lau
 & $python .\BotPolicy\verify.py --zig $zig
 & $python -m unittest discover -s BotPolicy
 & $python -m unittest discover -s Learning
+& $python -m unittest discover -s Learning/navigation
 .\tools\TestLauncher.ps1
 & $python .\BotPolicy\verify.py --zig $zig --src $src
 ```

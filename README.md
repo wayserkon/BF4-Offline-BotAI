@@ -169,6 +169,7 @@ $src = 'C:\Dev\BF4_BotMod\BF4-BotMod-beta\files\BotMod\src'
 | --- | --- |
 | [BotPolicy](BotPolicy/README.md) | `prepare.py` 适配上游，`weapons.h` 和 `handling.h` 处理枪械，`teamplay.inc` 等实现协作 |
 | [Learning](Learning/README.md) | 训练、评估和对照实验。参见[临时回防](Learning/临时回防.md)和[空间与协作训练](Learning/战术训练V2.md) |
+| [三维导航实验室](Learning/navigation/README.md) | 查看多层可走面，回放或实时观测无人局，检查折返、前方射线和目标变化，训练并评估候选导航策略。地图、对局和实验模型保留在本机 |
 | [BF4 研究索引](Learning/research/README.md) | 按功能查公开数据、版本和项目入口，生成本机地图模式清单，查看监狱多层导航对照 |
 | [OfflineLauncher](OfflineLauncher) | C# 启动器、手柄、输入法、推理和本地服务管理 |
 | [tools](tools) | 可独立运行的构建和环境检查脚本 |
@@ -179,6 +180,7 @@ $src = 'C:\Dev\BF4_BotMod\BF4-BotMod-beta\files\BotMod\src'
 & $python .\BotPolicy\verify.py --zig $zig
 & $python -m unittest discover -s BotPolicy
 & $python -m unittest discover -s Learning
+& $python -m unittest discover -s Learning/navigation
 .\tools\TestLauncher.ps1
 & $python .\BotPolicy\verify.py --zig $zig --src $src
 ```
