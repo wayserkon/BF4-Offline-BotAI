@@ -40,6 +40,17 @@ def gap_counts(text):
     return counts
 
 
+def repeat_turns(text):
+    """Count consecutive slot replans within 12 s, including midnight rollover."""
+    last={}
+    count=0
+    for h,m,s,slot in re.findall(r'(\d+):(\d+):(\d+) motion: replan b=(\d+)',text):
+        now=int(h)*3600+int(m)*60+int(s)
+        if slot in last and (now-last[slot])%86400<=12:count+=1
+        last[slot]=now
+    return count
+
+
 def activity(text):
     """Keep attempts, independent object sightings and later outcomes distinct."""
     ends=re.findall(r'egress: end b=\d+ reached=([01]) advance=([\d.]+) dy=(-?[\d.]+)',text)
@@ -52,6 +63,7 @@ def activity(text):
                 medical_seen=text.count('packs: a medkit at '),
                 local_matches=text.count('supply: nearby '),
                 orbit_replans=text.count('motion: replan '),
+                repeated_replans_12s=repeat_turns(text),
                 anticipations=text.count('corner: anticipate '),
                 forced_sides=text.count('still stuck after a jump'),
                 lane_keep=text.count('lanes: choice=1 '),

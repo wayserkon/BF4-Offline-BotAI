@@ -7,6 +7,11 @@ from pathlib import Path
 
 
 class Feedback(unittest.TestCase):
+    def test_repeat_replans(self):
+        d=activity('23:59:55 motion: replan b=3\n23:59:56 motion: replan b=7\n'
+                   '00:00:07 motion: replan b=3\n00:00:20 motion: replan b=3\n')
+        self.assertEqual((d['orbit_replans'],d['repeated_replans_12s']),(4,1))
+
     def test_approaches(self):
         d=activity('lanes: choice=2 b=2 empty=1 risk=1.75\nlanes: choice=2 b=8 empty=0 risk=0.00\n'
                    'lanes: choice=1 b=1 empty=1 risk=2\nlanes: choice=3 b=7 empty=0 risk=2\n'

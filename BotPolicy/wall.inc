@@ -16,19 +16,27 @@ static void bp_bend(int i,BotDrive *d,const float *p,float x,float z,float yaw){
        H->frame<d->vaultUntil || H->frame<d->jumpUntil || H->frame<d->backUntil ||
        g_pathK[i]<0 || g_pathK[i]+1>=g_pathN[i])return;
     float *w=g_path[i]+3*g_pathK[i],dx=x-p[0],dz=z-p[2],r=hypotf(dx,dz);
-    if(r<.1f || r>3.4f || x!=w[0] || z!=w[2] || fabsf(w[1]-p[1])>1.5f)return;
+    if(r<.1f)return;
+    /* The view lags behind a change of direction. Keep the velocity on
+       the intended line instead of walking an arc into the inside wall. */
+    float along=(dx*sinf(yaw)+dz*cosf(yaw))/r;
+    float across=(dx*cosf(yaw)-dz*sinf(yaw))/r;
+    if(along<.96f){
+        d->sprint=0;
+        d->fwd=along;d->strafe=across;
+    }
+    if(r>3.4f || x!=w[0] || z!=w[2] || fabsf(w[1]-p[1])>1.5f)return;
     float vx=w[3]-x,vz=w[5]-z,h=hypotf(vx,vz);
     if(h<.1f)return;
     dx/=r;dz/=r;vx/=h;vz/=h;
     float dot=dx*vx+dz*vz;
     if(dot>.88f)return;
-    float forward=dx*sinf(yaw)+dz*cosf(yaw),side=dx*cosf(yaw)-dz*sinf(yaw);
     float ease=fminf(1,(3.4f-r)*.43f);
     float turn=atan2f(vx*dz-vz*dx,dot)*ease;
-    float angle=remainderf(atan2f(side,forward)+turn,6.2831853f);
+    float angle=remainderf(atan2f(across,along)+turn,6.2831853f);
     d->turn=fmaxf(-1,fminf(1,TURN_SIGN*angle*.55f));
-    d->sprint=forward>.96f && r>2.5f && H->frame>=d->reloadUntil;
-    d->fwd=forward;d->strafe=side;
+    d->sprint=along>.96f && r>2.5f && H->frame>=d->reloadUntil;
+    d->fwd=along;d->strafe=across;
 }
 static void bp_wall_init(void){
     bp_clearance=bp_nav_seed[2];
