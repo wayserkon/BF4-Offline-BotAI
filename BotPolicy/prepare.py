@@ -895,6 +895,7 @@ def main():
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
                  "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc",
+                 "wall_pass.inc","wall_pass_host.inc",
                  "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc",
                  "pursuit.h","pursuit.inc","pursuit_weights.h",
                  "gap.h","gap_scan.h","gap.inc","gap_weights.h","formation_weights.h","field_returns.h"):

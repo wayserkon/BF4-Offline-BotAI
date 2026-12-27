@@ -36,6 +36,15 @@ typedef struct {
     BPLTrail trail;
     int path[BPL_STEPS+1];
 } BPLQuery;
+/* Equal endpoint heights can hide a flight of stairs in between. */
+static inline int bpl_layered(const BPNMap *m,const BPLQuery *q,float y){
+    float low=y,high=y;
+    for(int k=0;k<q->n;k++){
+        float h=m->v[q->path[k]].y;
+        low=fminf(low,h);high=fmaxf(high,h);
+    }
+    return high-low>1.05f;
+}
 /* Bounded local search on the worker's immutable graph. Walk both ways
    across each stair link. The destination can lie behind the current goal
    when it is necessary to leave a dead end. */

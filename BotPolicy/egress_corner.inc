@@ -7,6 +7,27 @@ typedef struct {
     float failed[3],dest[3],origin[3],point[3],best;
     BPLTrail trail;
 } BPLState;
+/* A descending grid sample can be directly below the soldier. Walk to
+   the next tread only when the full-width lip and dry landing are clear. */
+static int bpl_descent(const float *p,const float *q){
+    float d=bpl_range(p,q),drop=p[1]-q[1];
+    if(!(d>1.1f && d<=3.35f && drop>.7f && drop<=1.65f))return 0;
+    float dx=(q[0]-p[0])/d,dz=(q[2]-p[2])/d;
+    for(int j=-1;j<=1;j++){
+        float x=.26f*j*dz,z=-.26f*j*dx;
+        float a[]={p[0]+x,p[1]+.35f,p[2]+z},b[]={q[0]+x,a[1],q[2]+z};
+        if(!bf_line_open(a,b))return 0;
+        a[1]+=1.15f;b[1]+=1.15f;
+        if(!bf_line_open(a,b))return 0;
+        float down[]={b[0],q[1]-.35f,b[2]},hit[3],n[3];
+        if(ray_hit(b,down,hit,n)<=0 || !sane_pos(hit) || n[1]<.74f ||
+           fabsf(hit[1]-q[1])>.25f || nav_is_water(g_nav,hit[0],hit[1],hit[2]))return 0;
+    }
+    float mid[]={(p[0]+q[0])*.5f,p[1]+.35f,(p[2]+q[2])*.5f};
+    float down[]={mid[0],q[1]-.3f,mid[2]},hit[3],n[3];
+    return ray_hit(mid,down,hit,n)>0 && sane_pos(hit) && n[1]>.7f &&
+           !nav_is_water(g_nav,hit[0],hit[1],hit[2]);
+}
 /* Two turns around an obstructed corner, with a checked return to the
    original route. Only one bot may run this probe per server frame. */
 static int bpl_step(const float *p,float x,float z,float *hit){

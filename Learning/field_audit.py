@@ -51,6 +51,39 @@ def repeat_turns(text):
     return count
 
 
+def wall_counts(text):
+    """Track physical starts and returns separately from grid replans."""
+    last={}
+    repeats=starts=returns=0
+    for h,m,s,event,slot,x,y,z,ok in re.findall(
+            r'(\d+):(\d+):(\d+) wallpass: (start|end) b=(\d+) '
+            r'(?:at=(-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+)|reached=([01]))',text):
+        now=int(h)*3600+int(m)*60+int(s)
+        if event=='end':
+            if slot in last and ok=='1':
+                last[slot]=(*last[slot][:4],now)
+            continue
+        if not x:continue
+        x,y,z=map(float,(x,y,z))
+        if slot in last:
+            t,a,b,c,end=last[slot]
+            if abs(y-b)<1.5 and (x-a)**2+(z-c)**2<=16:
+                repeats+=(now-t)%86400<=12
+                returns+=end is not None and (now-end)%86400<=12
+        last[slot]=now,x,y,z,None
+        starts+=1
+    checks=re.findall(r'wallpass: immobile b=(\d+) found=([01]) aim=\d+ wait=(\d+)',text)
+    return dict(immobile_checks=len(checks),immobile_bots=len({slot for slot,_,_ in checks}),
+                immobile_options=sum(int(ok) for _,ok,_ in checks),
+                longest_immobile_frames=max((int(wait) for _,_,wait in checks),default=0),
+                wall_starts=starts,wall_repeats_12s=repeats,
+                wall_returns_12s=returns,
+                wall_reached=len(re.findall(r'wallpass: end b=\d+ reached=1',text)),
+                wall_aborted=len(re.findall(r'wallpass: end b=\d+ reached=0',text)),
+                wall_searches=text.count('wallpass: search '),
+                wall_solutions=len(re.findall(r'wallpass: search b=\d+ found=1',text)))
+
+
 def steering_counts(text):
     """Compare the planned world-space lateral component with actual travel."""
     same=opposite=short=0
@@ -91,6 +124,7 @@ def activity(text):
                 openings=text.count('opening: active=1 '),
                 two_turns=len(re.findall(r'egress: bend b=\d+ turns=2',text)),
                 **steering_counts(text),
+                **wall_counts(text),
                 exit_starts=text.count('egress: start '),exit_ends=len(ends),
                 exit_arrivals=sum(ok=='1' for ok,dist,dy in ends),
                 exit_climbs=sum(float(dy)>=2.6 for ok,dist,dy in ends),

@@ -3,6 +3,7 @@
    pool as the regular path and squad planners. */
 #include "egress_corner.inc"
 static BPLState bpl_state[MAX_BOTS];
+#include "wall_pass_host.inc"
 typedef struct {unsigned at,serial;int team;float from[3],to[3];} BPLPass;
 static BPLPass bpl_passes[48];
 static unsigned bpl_pass;
@@ -63,6 +64,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
     if(a->life!=so || a->serial!=g_nav->serial || f-a->seen>30)
         *a=(BPLState){.life=so,.serial=g_nav->serial};
     a->seen=f;
+    if(bpw_walk[i].plan.n && bpw_walk[i].life==so && f-bpw_walk[i].seen<=6)return 0;
     if(f<a->after || f<d->vaultUntil || f<d->backUntil || f<d->sideUntil)return 0;
     BPNSlot *slot=bpn_exits+i;
     if(a->published){
@@ -76,7 +78,7 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
         for(int k=1;k<q->n;k++)if(!bpl_edge(q->path[k-1],q->path[k])){a->after=f+65;return 0;}
         /* Keep each tread through a floor change. A clear ray across a
            stairwell says nothing about support under the straight line. */
-        if(fabsf(bpn_map.v[q->path[q->n-1]].y-p[1])>1.75f){
+        if(bpl_layered(&bpn_map,q,p[1])){
             a->n=q->n;
             for(int k=0;k<q->n;k++)bpn_pos(&bpn_map,q->path[k],a->path[k]);
         }else a->n=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],q->path,q->n,
@@ -98,7 +100,8 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
                 float *q=a->path[a->k+1];
                 /* Rejoin the next leg as soon as both shoulders fit.
                    Check support so this cannot shortcut across a pit. */
-                if(fabsf(q[1]-p[1])<.8f && bpl_range(p,q)<=4.5f && bf_floor_link(p,q) &&
+                if(fabsf(q[1]-p[1])<.8f && fabsf(q[1]-a->point[1])<.8f &&
+                   bpl_range(p,q)<=4.5f && bf_floor_link(p,q) &&
                    nav_segment_clear(nav_ray,p,q)){
                     a->advanced=f;a->best=1000;continue;
                 }
@@ -112,6 +115,11 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
                 }
                 if(f-a->advanced>=27 && f>=a->probe){
                     a->probe=f+15;
+                    if(!last && r<1.55f && p[1]-a->point[1]>.85f &&
+                       bpl_descent(p,a->path[a->k+1])){
+                        if(bpg_trial)bot_log("egress: descent b=%d",i);
+                        a->advanced=f;a->best=1000;continue;
+                    }
                     if(!a->hop && r>1.3f && dy<.7f && !g_prone[i] &&
                        bp_jump_lane(i,d,p,atan2f(a->point[0]-p[0],a->point[2]-p[2]),1)){
                         a->hop=1;a->probe=f+42;

@@ -7,6 +7,27 @@ from pathlib import Path
 
 
 class Feedback(unittest.TestCase):
+    def test_immobile_checks_count_slots_and_candidates_separately(self):
+        d=activity('wallpass: immobile b=8 found=1 aim=0 wait=156 at=-4.0,0.0,4.0\n'
+                   'wallpass: immobile b=8 found=0 aim=0 wait=234 at=-4.0,0.0,4.0\n')
+        self.assertEqual((d['immobile_checks'],d['immobile_bots'],d['immobile_options']),(2,1,1))
+        self.assertEqual(d['longest_immobile_frames'],234)
+        self.assertEqual(activity('')['longest_immobile_frames'],0)
+
+    def test_wall_revisits_are_local_and_same_floor(self):
+        d=activity('23:59:58 wallpass: start b=1 at=-1.0,3.0,6.0 steps=4\n'
+                   '00:00:01 wallpass: end b=1 reached=1 step=4/4\n'
+                   '00:00:03 wallpass: start b=1 at=1.0,3.0,6.0 steps=2\n'
+                   '00:00:07 wallpass: start b=1 at=1.0,6.0,6.0 steps=2\n'
+                   '00:00:10 wallpass: start b=1 at=9.0,6.0,6.0 steps=2\n'
+                   '00:00:12 wallpass: search b=1 found=0 cells=15\n')
+        self.assertEqual((d['wall_starts'],d['wall_repeats_12s'],d['wall_reached']),(4,1,1))
+        self.assertEqual((d['wall_searches'],d['wall_solutions'],d['wall_aborted']),(1,0,0))
+        d=activity('12:12:00 wallpass: start b=2 at=1.0,3.0,6.0 steps=13\n'
+                   '12:12:09 wallpass: end b=2 reached=1 step=13/13\n'
+                   '12:12:14 wallpass: start b=2 at=2.0,3.0,6.0 steps=12\n')
+        self.assertEqual((d['wall_repeats_12s'],d['wall_returns_12s']),(0,1))
+
     def test_lateral_observations(self):
         d=activity('egress: axes 0 0 -1 0 -.55 0\negress: axes 0 0 .75 0 -.45 .12\n'
                    'egress: axes 0 0 .2 .1 .7 .6\negress: axes 0 0 .1 -.8 .04 .02\n'

@@ -27,8 +27,15 @@ static struct {int mobile;float position[3];} bp_team[MAX_BOTS];
 static int bp_active=1,wall_closed,floor_missing,low_ceiling;
 static unsigned bf_mix(unsigned x){return x*31337u;}
 static int sane_pos(const float *p){return isfinite(p[0]+p[1]+p[2]);}
-static int corner_gate;
+static int corner_gate,fence;
 static int bf_floor_link(const float *a,const float *b){
+    if(fence==4 && a[0]>8 && b[0]>8 && fabsf(b[2]-a[2])>.5f)return 0;
+    if(fence && b[0]>10 && a[0]<10){
+        if(fence==5)return b[2]>31;
+        if(fence==1 || fence==4)return b[2]>14;
+        if(fence==2)return b[2]<6;
+        return 0;
+    }
     if(corner_gate && b[2]>10)return corner_gate==1 && a[2]>7;
     return !wall_closed;
 }
@@ -39,10 +46,26 @@ static int ray_hit(const float *a,const float *b,float *hit,float *normal){
 }
 #include "openings.inc"
 #include "egress_corner.inc"
+#include "wall_pass.inc"
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"pool failure %d\n",__LINE__);return 1;}}while(0)
 static DWORD owner;
 static int corner_tests(void){
     const float p[]={4,0,5};
+    float top[]={4,1.35f,3};
+    REQUIRE(bpl_descent(top,p));
+    low_ceiling=1;REQUIRE(!bpl_descent(top,p));low_ceiling=0;
+    floor_missing=1;REQUIRE(!bpl_descent(top,p));floor_missing=0;
+    REQUIRE(!bpl_descent((float[]){4,3,3},p));
+    REQUIRE(!bpl_descent(top,(float[]){4,.5f,5}));
+    BPWProgress progress={0};
+    char body[2];
+    for(unsigned f=1;f<=156;f++)REQUIRE(!bpw_stalled(&progress,body,p,f));
+    REQUIRE(bpw_stalled(&progress,body,p,157));
+    REQUIRE(!bpw_stalled(&progress,body,(float[]){4,1.1f,5},158));
+    REQUIRE(!bpw_stalled(&progress,body+1,p,159));
+    for(unsigned f=160;f<500;f++)
+        REQUIRE(!bpw_stalled(&progress,body+1,(float[]){4,0,5-.03f*(f-160)},f));
+    REQUIRE(!bpw_stalled(&progress,body+1,p,520));
     BPLState initial={.n=2,.point={4,0,11},.path={{4,0,11},{4,0,14}}};
     BPLState a=initial;
     floor_missing=1;
@@ -59,6 +82,42 @@ static int corner_tests(void){
     REQUIRE(bpl_bridge(1,&a,p,4) && a.n==3 && a.path[1][2]==11);
     a.n=2*(BPL_STEPS+1)-1;
     REQUIRE(!bpl_bridge(0,&a,p,5));
+    /* A wall at x=10 with an opening only on one side. Prefer the
+       wrong side initially and require a validated far landing. */
+    float edge[]={9.7f,0,10};
+    for(fence=1;fence<=2;fence++){
+        BPWPath path={0};
+        REQUIRE(bpw_find(&path,edge,1,0,.3f,fence==1?1:-1));
+        REQUIRE(path.n==4 && path.path[3][0]>11);
+        REQUIRE(fence==1?path.path[3][2]>14:path.path[3][2]<6);
+        for(int k=0;k<3;k++)REQUIRE(path.path[k][0]<9.5f);
+    }
+    BPWPath closed={0};
+    REQUIRE(!bpw_find(&closed,edge,1,0,.3f,1) && !closed.n);
+    fence=0;floor_missing=1;
+    REQUIRE(!bpw_find(&closed,edge,1,0,.3f,-1) && !closed.n);
+    floor_missing=0;
+    BPWSearch search;
+    fence=4;
+    REQUIRE(!bpw_find(&closed,edge,1,0,.3f,1));
+    bpw_begin(&search,edge,1,0,.3f,1);
+    REQUIRE(bpw_search(&search,&closed,1)==0 && search.head==1 && !closed.n);
+    int status=0;
+    while(!status)status=bpw_search(&search,&closed,4);
+    REQUIRE(status==1 && closed.n<=BPW_MAX && closed.path[0][0]<edge[0]);
+    REQUIRE(closed.path[closed.n-1][0]>11 && closed.path[closed.n-1][2]>14);
+    for(int k=0;k<closed.n;k++)
+        REQUIRE(bf_floor_link(k?closed.path[k-1]:edge,closed.path[k]));
+    fence=3;closed.n=0;
+    bpw_begin(&search,edge,1,0,.3f,1);
+    REQUIRE(bpw_search(&search,&closed,BPW_CELLS+40)==-1 && !closed.n);
+    fence=5;
+    bpw_begin(&search,edge,1,0,.3f,1);
+    REQUIRE(!bpw_search(&search,&closed,16));
+    REQUIRE(bpw_search(&search,&closed,40)==1);
+    REQUIRE(closed.n<BPW_MAX && closed.path[closed.n-1][2]>31);
+    for(int k=0;k<closed.n;k++)REQUIRE(bf_floor_link(k?closed.path[k-1]:edge,closed.path[k]));
+    fence=0;
     return 0;
 }
 static volatile LONG bad,inside;

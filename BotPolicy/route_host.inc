@@ -2,6 +2,7 @@
 #include "formation.inc"
 #include "wall.inc"
 #ifdef BP_JOBS
+static int bpr_guided(int,char *,const float *);
 #include "egress.inc"
 #endif
 static BPRGrid bpr_grid;
@@ -23,6 +24,23 @@ typedef struct {
     float point[3],jam[3],via[3];
 } BPRTransit;
 static BPRTransit bpr_transit[MAX_BOTS];
+#ifdef BP_JOBS
+/* A crossing of a single wall plane says nothing about the next floor.
+   Leave live stair approaches to the surveyed route and its lane retries. */
+static int bpr_guided(int i,char *so,const float *p){
+    if(!bpr_grid.nodes)return 0;
+    unsigned f=H->frame;
+    if(bpr_grid.h.magic[3]=='2'){
+        BPRTransit *s=bpr_transit+i;
+        return s->body==so && s->at && f-s->at<15 && !s->passed && s->lane>=0;
+    }
+    BPRWalk *s=bpr_walk+i;
+    if(bpl_range(p,bpr_grid.h.goal)<30 && bpr_near(&bpr_grid,p)>=0)return 1;
+    if(s->body!=so || !s->seen || f-s->seen>90)return 0;
+    return (s->active && f-s->active<18 && f-s->progress<110) ||
+        (bpl_range(p,bpr_grid.h.goal)<28 && fabsf(p[1]-bpr_grid.h.goal[1])>1.5f);
+}
+#endif
 static int bpr_trial;
 static void bpr_start(void){
     static unsigned serial;

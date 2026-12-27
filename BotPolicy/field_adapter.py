@@ -233,7 +233,13 @@ static void bf_coop_tick(void);
 """)
     before(809,"static void bf_unstick(int,char *,BotDrive *,const float *,float *,float *);")
     before(809,"static void bp_corner(int,char *,BotDrive *,const float *,float *,float *,int);")
+    before(809,"""#if defined(BF_SPATIAL_LIVE) && defined(BF_SPATIAL) && defined(BF_ARENA)
+static int bpw_pass(int,char *,BotDrive *,const float *,float *,float *);
+#endif""")
     before(830,"    if(!fine)bf_unstick(i,so,d,pos,&wx,&wz);\n    bp_corner(i,so,d,pos,&wx,&wz,fine);")
+    before(830,"""#if defined(BF_SPATIAL_LIVE) && defined(BF_SPATIAL) && defined(BF_ARENA)
+    if(bpw_pass(i,so,d,pos,&wx,&wz)){fine=1;last=0;}
+#endif""")
     lines[1092-1]=lines[1092-1].replace("float fwd = d->fwd;", """
         bf_team_drive(i,d);
         int bf_fire=bf_pressure(i,d);
@@ -428,12 +434,19 @@ static int v2_order(int,const float *);
         if(bp_shift(i,pos))""")
     before(1079,"""#ifdef BF_ARENA
 static void v2_drive(int,BotDrive *);
+#if defined(BF_SPATIAL) && defined(BF_SPATIAL_LIVE)
+static void bpw_release(int,BotDrive *);
+#endif
 #endif""")
     before(1093,"""#ifdef BF_ARENA
         v2_drive(i,d);
 #endif
         bp_gap_jump(i,d);
-        bp_cross_drive(i,d);fwd=d->fwd;""")
+        bp_cross_drive(i,d);
+#if defined(BF_ARENA) && defined(BF_SPATIAL) && defined(BF_SPATIAL_LIVE)
+        bpw_release(i,d);
+#endif
+        fwd=d->fwd;""")
     before(5629,"""#ifdef BF_ARENA
 #include "arena_host.inc"
 #endif""")

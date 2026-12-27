@@ -123,6 +123,10 @@ int main(int argc,char **argv){
     for(int i=0;i<22;i++)link_pair(&tunnel,i*6,(i+1)*6,0);
     for(int i=0;i<6;i++)fork[i*6].y=6-i;
     BPLQuery q={.root=66,.goal={22,6,0}};
+    BPLQuery crest={.n=3,.path={48,18,60}};
+    REQUIRE(bpl_layered(&tunnel,&crest,0));
+    crest.path[1]=54;
+    REQUIRE(!bpl_layered(&tunnel,&crest,0));
     REQUIRE(bpl_find(&tunnel,&q,&scratch)>1 && q.path[1]==60 && fork[q.path[q.n-1]].y>2);
     q.goal[1]=0;q.peers=3;
     for(int i=0;i<3;i++)q.crowd[i][0]=18-2*i;
