@@ -10,6 +10,8 @@ A tactical bot extension for local Battlefield 4 Conquest Large matches. The pro
 
 ## Project goals
 
+The [long-term goals and acceptance scenarios](Learning/开发目标.md) (in Chinese) track gameplay decisions, open questions and work toward fewer third-party dependencies. The sections below describe the current build.
+
 The aim is to give players repeated, challenging fights where positioning, shooting and teamwork can lead to high kill counts. We look at travel time between fights, opportunities to engage several opponents, how well teammates keep up with a push and whether a losing squad can recover. Total kills capture only part of that experience.
 
 Imagine leading a push into a defended street when your team starts losing a flag behind you. Nearby teammates can suppress the defenders, advance behind smoke or try another level of the map. The reinforcement policy estimates how many people to send back. They can intercept the attackers on their approach and rejoin the push when the danger passes. The following systems work together to produce different outcomes.
