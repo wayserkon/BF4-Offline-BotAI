@@ -2,6 +2,15 @@
    one worker between publish (1) and finish (2). Neither the engine nor
    the mutable live NavGrid is accessible through worker inputs. */
 #include "path_search.h"
+#include "egress.h"
+#include "approach.h"
+#ifdef BF_SPATIAL_LIVE
+static void bpa_capture(int,const float *,BPAFront *);
+static void bpa_commit(int,const BPAFront *);
+static void bpo_blast(const float *);
+static void bpo_links(int);
+static int bpo_validate(int,int);
+#endif
 int bp_nav_smooth(const NavGrid *,NavRayFn,float,float,float,const int *,int,float *,int,unsigned long long);
 static char *player_vehicle(char *);
 typedef struct {
@@ -18,7 +27,8 @@ typedef struct {
     volatile LONG state;
     unsigned serial,at;
     int tactical,result;
-    union {BPNPath path;BPNScene scene;};
+    BPAFront front;
+    union {BPNPath path;BPNScene scene;BPLQuery exit;};
 } BPNTask;
 typedef struct {
     BPNTask task;
@@ -26,9 +36,36 @@ typedef struct {
     int side,flag[2],sq;
     float dest[3],origin[3];
 } BPNSlot;
-enum {BPN_THREADS=4,BPN_QUEUE=2*MAX_BOTS};
+enum {BPN_THREADS=4,BPN_QUEUE=3*MAX_BOTS};
 static BPNMap bpn_map;
-static BPNSlot bpn_paths[MAX_BOTS],bpn_tactics[MAX_BOTS];
+/* Main-thread history. Copy only recent repeated stalls into path requests.
+   A single blocked entrance is still usable when no alternative exists. */
+typedef struct {float p[3];unsigned at;int slot,hits;} BPNJam;
+static BPNJam bpn_jams[32];
+static void bpn_note_jam(int i,const float *p){
+    int k=0;unsigned f=H->frame;
+    for(int j=0;j<32;j++){
+        BPNJam *q=bpn_jams+j;
+        if(q->at && f-q->at<1350 && fabsf(q->p[1]-p[1])<1.5f && bpl_range(q->p,p)<4.5f){
+            if(q->slot!=i || f-q->at>350){q->hits++;q->slot=i;q->at=f;}
+            return;
+        }
+        if(q->at<bpn_jams[k].at)k=j;
+    }
+    bpn_jams[k]=(BPNJam){.at=f,.slot=i,.hits=1};
+    memcpy(bpn_jams[k].p,p,12);
+}
+static void bpn_costs(BPNPath *a,const float *p){
+    a->jams=0;
+    for(int j=0;j<32 && a->jams<8;j++){
+        BPNJam *q=bpn_jams+j;unsigned age=H->frame-q->at;
+        if(q->hits<2 || age>=1350 || bpl_range(p,q->p)>50)continue;
+        float *c=a->jam[a->jams++];
+        memcpy(c,q->p,12);
+        c[3]=fminf(1.45f,.32f*q->hits)*(1-age/1350.f);
+    }
+}
+static BPNSlot bpn_paths[MAX_BOTS],bpn_tactics[MAX_BOTS],bpn_exits[MAX_BOTS];
 static HANDLE bpn_signal,bpn_threads[BPN_THREADS];
 static BPNTask *bpn_queue[BPN_QUEUE];
 static CRITICAL_SECTION bpn_lock;
@@ -47,7 +84,8 @@ static DWORD WINAPI bpn_thread(void *arg){
         EnterCriticalSection(&bpn_lock);
         BPNTask *t=bpn_queue[bpn_read++%BPN_QUEUE];
         LeaveCriticalSection(&bpn_lock);
-        t->result=t->tactical?bpn_assess(&bpn_map,&t->scene):bpn_route(&bpn_map,&t->path,w);
+        t->result=t->tactical==2?bpl_find(&bpn_map,&t->exit,w):
+            t->tactical?bpn_assess(&bpn_map,&t->scene):bpa_plan(&bpn_map,&t->path,&t->front,w);
         InterlockedExchange(&t->state,2);
         InterlockedDecrement(&bpn_busy);
     }
@@ -97,6 +135,9 @@ static void bpn_refresh(int i){
     if(g_surveyFor==g_nav->serial && g_roadMask && g_roadMask[i]<=2)tag=g_roadMask[i];
     if(g_treeFor==g_nav->serial && g_treeCursor<0 && g_treeDist && g_treeDist[i]<=12)tag|=4;
     bpn_map.v[i].links|=tag<<24;
+#ifdef BF_SPATIAL_LIVE
+    if(bpn_cursor==bpn_map.n)bpo_links(i);
+#endif
 }
 static void bpn_pump(void){
     if(!g_nav || g_navBuilding || !g_brain || g_nav->serial!=bpn_post_serial)return;
@@ -106,6 +147,8 @@ static void bpn_pump(void){
         if(InterlockedCompareExchange(&bpn_busy,0,0))return;
         free(bpn_map.v);bpn_map=(BPNMap){0};
         memset(bpn_paths,0,sizeof bpn_paths);memset(bpn_tactics,0,sizeof bpn_tactics);
+        memset(bpn_exits,0,sizeof bpn_exits);
+        memset(bpn_jams,0,sizeof bpn_jams);
         bpn_cursor=bpn_changed=bpn_sweep=0;
         if(!bpn_init(&bpn_map,g_nav)){bpn_stop();return;}
     }
@@ -175,13 +218,21 @@ static int bpn_plan(int i,const float *p,float x,float y,float z){
                 for(int d=0;d<8;d++)if(step==bpn_x[d]+bpn_z[d]*g_nav->w && nav_step_node(g_nav,u,d)==v){
                     ok=1;break;
                 }
+#ifdef BF_SPATIAL_LIVE
+                if(!ok)ok=bpo_validate(u,v);
+#endif
                 if(!ok && bpn_changed<=94){
                     bpn_dirty[bpn_changed++]=u;bpn_dirty[bpn_changed++]=v;
                 }
             }
             if(ok){
                 int count=bp_nav_smooth(g_nav,nav_ray,p[0],p[1],p[2],a->nodes,n,g_path[i],BOT_PATH_MAX,a->first);
-                if(count>0){bpn_ok++;bpn_water+=a->swam;bpn_leg+=a->leg;return count;}
+                if(count>0){
+#ifdef BF_SPATIAL_LIVE
+                    bpa_commit(i,&t->front);
+#endif
+                    bpn_ok++;bpn_water+=a->swam;bpn_leg+=a->leg;return count;
+                }
             }
         }
         bpn_miss[cause]++;
@@ -193,6 +244,10 @@ static int bpn_plan(int i,const float *p,float x,float y,float z){
     a->start=nav_nearest_node(g_nav,p[0],p[1],p[2]);a->end=nav_nearest_node(g_nav,x,y,z);
     if(a->start<0 || a->end<0 || a->start==a->end || !bpn_map.v[a->start].links || !bpn_map.v[a->end].links)return 0;
     a->count=nav_get_blockers(&a->blocks[0][0],BPN_BLOCKS);
+    bpn_costs(a,p);
+#ifdef BF_SPATIAL_LIVE
+    bpa_capture(i,p,&t->front);
+#endif
     a->allowLeg=1;
     s->life=so;memcpy(s->origin,p,12);s->dest[0]=x;s->dest[1]=y;s->dest[2]=z;
     bpn_post(t,0);

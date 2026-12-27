@@ -805,6 +805,8 @@ static int bp_falling_clear(const float *p){
                     atan2f(bp_y+height-(eye[1]-me[1]),fmaxf(.1f,bp_h)));
         int onTarget=bp_trigger_ready(burst_style,bp_angle(bp_aim[i].yaw-yaw),
             bp_aim[i].pitch-pitch,bp_dist,bp_gaze[i].speed,current.recent_attacker);
+        if(bp_gaze[i].flick==1 && bp_gaze[i].speed>=6 &&
+           (!bp_bots[i].started || bp_bots[i].target!=current.target))onTarget=0;
 ""","","",""]
     lines[5765-1:5767] = ["""
         current.aligned = onTarget && !bp_moving;
@@ -892,6 +894,9 @@ def main():
     nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
+                 "placement.h","beacon.inc","egress.h","egress.inc",
+                 "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc",
+                 "pursuit.h","pursuit.inc","pursuit_weights.h",
                  "gap.h","gap_scan.h","gap.inc","gap_weights.h","formation_weights.h","field_returns.h"):
         shutil.copyfile(ROOT/file,args.output/file)
     for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):

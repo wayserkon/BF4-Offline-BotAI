@@ -16,7 +16,19 @@ typedef struct {
     int nodes[BPN_LENGTH];
     uint64_t first;
     int expanded,allowLeg,leg,swam;
+    int jams;
+    float jam[8][4];
 } BPNPath;
+static inline float bpn_jam_cost(const BPNPath *a,const float *p){
+    float extra=0;
+    for(int k=0;k<a->jams;k++){
+        const float *c=a->jam[k];
+        float x=fabsf(c[0]-p[0]),z=fabsf(c[2]-p[2]);
+        if(x+z<7 && fabsf(c[1]-p[1])<1.65f)
+            extra=fmaxf(extra,(7-x-z)*c[3]);
+    }
+    return extra;
+}
 static inline void bpn_quality(const BPNMap *m,int id,float *out){
     float x[12];
     memset(out,0,3*sizeof(float));
@@ -88,6 +100,7 @@ static int bpn_direct(const BPNMap *m,int u,int v){
    A swim may end only at a connected dry exit, never in open water. */
 static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
     job->expanded=job->leg=job->swam=0;
+    if((unsigned)job->jams>8)return 0;
     if((unsigned)job->start>=m->n || (unsigned)job->end>=m->n ||
        job->start==job->end || (unsigned)job->count>BPN_BLOCKS)return 0;
     float goal[3];bpn_pos(m,job->end,goal);
@@ -134,7 +147,7 @@ static int bpn_route(const BPNMap *m,BPNPath *job,BPNWork *w){
             if(m->v[j].links&BPN_WATER)weight=4;
             else if(bpn_degree(m->v[j].links)<8)weight*=1.5f;
             float cost=w->v[k].cost+m->step*(d&1?1.414214f:1)*weight+
-                       2*fmaxf(0,p[1]-m->v[id].y);
+                       2*fmaxf(0,p[1]-m->v[id].y)+bpn_jam_cost(job,p);
             float h=1.13f*hypotf(p[0]-goal[0],p[2]-goal[2])+.50f*fabsf(p[1]-goal[1]);
             bpn_push(w,j,k,cost,h);
         }

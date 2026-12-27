@@ -2,11 +2,29 @@ import unittest
 import numpy as np
 from train_burst_outcome import pairs, design
 from train_field_returns import network, predict, validate
-from field_audit import audit, parameters, gap_counts
+from field_audit import audit, parameters, gap_counts, activity
 from pathlib import Path
 
 
 class Feedback(unittest.TestCase):
+    def test_approaches(self):
+        d=activity('lanes: choice=2 b=2 empty=1 risk=1.75\nlanes: choice=2 b=8 empty=0 risk=0.00\n'
+                   'lanes: choice=1 b=1 empty=1 risk=2\nlanes: choice=3 b=7 empty=0 risk=2\n'
+                   'opening: active=1 after_throw=0\nopening: active=0 after_throw=1\n')
+        self.assertEqual((d['lane_keep'],d['lane_divert'],d['lane_empty'],d['lane_push'],d['openings']),(1,2,1,1,1))
+
+    def test_placement_and_escape_outcomes(self):
+        d=activity('beacon: attempt b=1\nbeacon: attempt b=2\n'
+                   'beacon: review b=1 before=1 left=-1 used=0\n'
+                   'beacon: review b=2 before=1 left=0 used=1\n'
+                   'egress: start b=3\negress: start b=5\n'
+                   'egress: end b=5 reached=0 advance=8.5 dy=3.1\n'
+                   'egress: end b=3 reached=1 advance=7.0 dy=-3.0\n'
+                   'field: cache b=1\npacks: a medkit at (3, 2)\n')
+        self.assertEqual((d['beacon_attempts'],d['beacon_observed'],d['beacon_consumed']),(2,1,1))
+        self.assertEqual((d['exit_arrivals'],d['exit_climbs'],d['exit_net_8m']),(1,1,1))
+        self.assertEqual((d['cache_attempts'],d['medical_seen'],d['local_matches']),(1,1,0))
+
     def test_gap_observations_are_per_attempt(self):
         counts=gap_counts('routes: landing b=5 supported=1\n'
                           'routes: gap b=1 deep=1 preview=1\n'

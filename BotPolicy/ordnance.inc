@@ -31,6 +31,9 @@ static void bf_area(int i,const float *p){
     bot_log("field: release b=%d grenade=%s command=1",i,bf_item_name[kind]);
 }
 static void bf_confirm_area(int i,int kind,const float *p,unsigned at){
+#ifdef BP_JOBS
+    if(kind==BF_FRAG)bpo_blast(p);
+#endif
     int team=player_team(H->bots[i]);
     if(kind!=BF_SMOKE && kind!=BF_FIRE && kind!=BF_FLASH)return;
     BFArea *z=bf_zones+(bf_ring++%16);

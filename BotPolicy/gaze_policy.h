@@ -11,7 +11,17 @@
 BPG_FN float bpg_clip(float v){return fmaxf(-1.f,fminf(1.f,v));}
 BPG_FN float bpg_error(float speed){
     float x=fmaxf(0.f,speed);
-    return .046f*x*x/(8.f+x*x);
+    /* Radians. d²error/dspeed² = .00152 throughout the physical range. */
+    return x*(.0035f+.00076f*x);
+}
+BPG_FN float bpg_impulse(float previous,float raw,float dt){
+    return fmaxf(.72f*fminf(raw,20.f),previous*powf(.80f,dt));
+}
+BPG_FN float bpg_flick_scale(float roll){
+    return roll<.02f?.16f:1.f;
+}
+BPG_FN float bpg_direction_scale(float x,float y){
+    return fmaxf(1,.50f/fmaxf(.0001f,hypotf(x,y)));
 }
 /* Shared across axes and mirrored directions. At rest with zero residual
    and a stationary target, output is exactly zero for any network weights. */

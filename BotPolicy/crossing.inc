@@ -8,6 +8,9 @@ static int bpe_side(const float *p,float yaw,float forward,float side,float *q){
 }
 static void bp_cross_drive(int i,BotDrive *d){
     unsigned f=H->frame;
+#ifdef BP_JOBS
+    if(!d->enemy && bpl_state[i].n && bpl_state[i].seen==f)return;
+#endif
     BPReact *b=bp_react+i;
     int escape=b->stage==1;
     if(!g_brain || !b->body || !g_nav || g_navBuilding || g_passive[i] ||
@@ -112,7 +115,7 @@ static void bp_cross_drive(int i,BotDrive *d){
             int report=s->reported && f-s->reported<168;
             if(escape)action=b->motion==BPE_WEAVE?BPE_WEAVE:BPE_RUN;
             else{
-                float pressure=danger?.89f:report?.62f:.06f;
+                float pressure=danger?.89f:bpa_pushing(i)?.81f:report?.62f:.06f;
                 BPEView v={.hp=soldier_health(so),.pressure=pressure,.motion=b->speed/6,
                     .progress=.96f,.gap=.12f,.length=5};
                 if(danger || report){
@@ -129,7 +132,7 @@ static void bp_cross_drive(int i,BotDrive *d){
             if(action==BPE_WEAVE && remaining>4 && (!escape || b->jump)){
                 if(bp_jump_lane(i,d,p,yaw+atan2f(side,ahead)*sign,escape))b->jump=0;
             }
-            if(action!=BPE_WEAVE && !escape && !danger && !report)return;
+            if(action!=BPE_WEAVE && !escape && !danger && !report && !bpa_pushing(i))return;
             b->attack=0;b->stepUntil=f+(escape?17:21);
             b->lateral=side/ahead;
             b->routeX=d->tx;b->routeZ=d->tz;

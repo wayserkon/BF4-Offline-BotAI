@@ -1,3 +1,9 @@
+#ifdef BP_JOBS
+#include "approach.inc"
+#include "openings.inc"
+#else
+#define bpa_pushing(i) 0
+#endif
 /* Put smoke between the push and a dated hostile sighting. Delay a nearby
    wave only briefly, never take over a rescue, a duel or a manual order. */
 static int bf_throw_plan(int i,const float *p){
@@ -16,9 +22,25 @@ static int bf_throw_plan(int i,const float *p){
         float score=r+.11f*(f-m->reported)+(s->squad==m->squad?0:7);
         if(score<best){target=m->contact;best=score;}
     }
+    int screen=0;
+#ifdef BP_JOBS
+    if(kind==BF_SMOKE && !bf_near_cloud(s->team,p)){
+        /* A squadmate behind the front often has a better throwing angle. */
+        for(int j=0;j<H->botCount;j++){
+            BPTeam *m=bp_team+j;
+            if(m->team!=s->team || !m->mobile || !bpa_pushing(j) ||
+               (i!=j && (!s->squad || s->squad!=m->squad || bp_metres(m->position,p)>18)))continue;
+            float *q=bpa_move[j].p;
+            if(bp_metres(p,q)>11 && bp_metres(p,q)<38 && fabsf(p[1]-q[1])<2.2f &&
+               !bf_near_cloud(s->team,q)){
+                target=q;screen=1;if(i==j)break;
+            }
+        }
+    }
+#endif
     if(!target || (kind!=BF_SMOKE && !allies))return 0;
     int wounded=soldier_health(s->body)<44;
-    if(kind==BF_SMOKE && !allies && !s->front && !wounded)return 0;
+    if(kind==BF_SMOKE && !allies && !s->front && !wounded && !screen && !bpa_pushing(i))return 0;
     float dx=target[0]-p[0],dz=target[2]-p[2],r=hypotf(dx,dz);
     if(!(r>10))return 0;
     float yaw;
@@ -39,7 +61,7 @@ static int bf_throw_plan(int i,const float *p){
             break;
     }
     float ground[3],gx=p[0]+dx*dist/r,gz=p[2]+dz*dist/r;
-    int reason=0;
+    int reason=screen?3:0;
     if(kind==BF_SMOKE){
         if(wounded){gx=p[0]+dx*11/r;gz=p[2]+dz*11/r;reason=1;}
         /* Screen the danger side of a nearby casualty. The medic still
@@ -104,8 +126,7 @@ static void bf_team_drive(int i,BotDrive *d){
     }
 }
 
-/* A carrier with a nearby patient can quick-drop without waiting for a
-   broadcast. Only use the verified quick slot, no guessed gadget IDs. */
+#include "placement.h"
 /* Check ground, same floor, immediate threats and access. Never use an
    enemy's unobserved location to choose a drop. */
 static int bf_site(int i,const float *p){
@@ -119,26 +140,51 @@ static int bf_box_near(const float *p,int team,int kind){
     for(int k=0;k<g_packN;k++){
         float q[3];
         if(g_packKind[k]==kind && g_packTeam[k]==team && pack_valid(g_pack[k]) &&
-           safe_read(g_pack[k]+0x140,q,12) && fabsf(q[1]-p[1])<1.75f && bp_metres(p,q)<10)return 1;
+           safe_read(g_pack[k]+0x140,q,12) && fabsf(q[1]-p[1])<1.5f &&
+           bp_metres(p,q)<8 && bf_handoff(p,q))return 1;
     }
     return 0;
 }
+/* Inventory scans are asynchronous, sometimes more than 20 s apart.
+   Correlate newly observed items with recent attempts on the same floor.
+   Never override an identified team or assign an ambiguous drop. */
+typedef struct {unsigned at;int team,kind;float p[3];} BPSCache;
+static BPSCache bps_cache[256];
+static unsigned bps_cursor;
+static int bps_scan(const float *p,int kind,int team){
+    int found=-1,side=0;float best=6.f;
+    for(int j=0;j<256;j++){
+        BPSCache *c=bps_cache+j;
+        if(!c->at || H->frame-c->at>1680 || c->kind!=kind || fabsf(c->p[1]-p[1])>1.5f ||
+           (team && team!=c->team) || bp_metres(c->p,p)>6.f || !bf_handoff(c->p,p))continue;
+        if(side && side!=c->team)return team;
+        side=c->team;
+        float dist=bp_metres(c->p,p);
+        if(dist<best){best=dist;found=j;}
+    }
+    if(found<0)return team;
+    bot_log("supply: nearby kind=%d team=%d age=%u distance=%.1f",kind,side,
+            H->frame-bps_cache[found].at,best);
+    bps_cache[found].at=0;return side;
+}
 static void bf_offer(void){
-    static unsigned next[MAX_BOTS],pulse[MAX_BOTS];
+#ifdef BP_JOBS
+    bpo_tick();
+#endif
+    static unsigned next[MAX_BOTS];
     static unsigned station[MAX_BOTS],last[MAX_BOTS];
     static int side[MAX_BOTS],resource[MAX_BOTS];
     static float where[MAX_BOTS][3];
     unsigned f=H->frame;
     for(int i=0;i<H->botCount;i++){
         BPTeam *s=bp_team+i;char *pl=H->bots[i];
-        if(pulse[i] && f>=pulse[i]){
-            if(g_inject[i].n && g_inject[i].hash[0]==IN_QUICK_GADGET1)g_inject[i].n=0;
-            pulse[i]=0;
-        }
-        if((f+i)%42 || !s->mobile || s->body!=player_soldier(pl) ||
+        if((f+i)%32 || !s->mobile || s->body!=player_soldier(pl) ||
            g_reviving[i] || g_giveOn[i] || f<next[i] || !bf_giver(i))continue;
         int slot=BOT_CLASS(i)&3;
-        if((slot!=0 && slot!=2) || gear_entry(pl,kClassGear[slot][0])!=13)continue;
+        if(slot!=0 && slot!=2)continue;
+        int action=gear_entry(pl,kClassGear[slot][0]);
+        if(action!=13 && action!=14)continue;
+        if(bf_gadget_count(pl,action)==0)continue;
         int kind=slot==2?1:2,patient=-1;
         float score=0;
         for(int j=0;j<H->botCount;j++){
@@ -157,33 +203,40 @@ static void bf_offer(void){
             score=need;patient=j;
         }
         if(patient<0){
-            if(s->team<1 || s->team>2 || f<station[i] || f-g_fightSoldierAt[i]<300 ||
-               kit_gadget_action(pl,kind==1?"ammobag":"/u_medkit")!=13)continue;
-            int crowd=0,duplicate=0;
+            if(s->team<1 || s->team>2 || f<station[i] || f-g_fightSoldierAt[i]<210 ||
+               !bp_active || g_nadeAt[i] || g_rocketVeh[i])continue;
+            int crowd=0,duplicate=0,human=0;
+            for(int k=0;k<bp_walk_count;k++){
+                BPWalker *w=bp_walk+k;
+                if(w->who && w->team==s->team && bot_index(w->who)<0 &&
+                   bp_metres(w->pos,s->position)<10 && bf_handoff(s->position,w->pos)){human=1;break;}
+            }
             for(int j=0;j<H->botCount;j++){
                 BPTeam *m=bp_team+j;
                 if(j!=i && m->mobile && m->team==s->team && fabsf(m->position[1]-s->position[1])<2 &&
                    bp_metres(m->position,s->position)<13)crowd++;
-                if(last[j] && f-last[j]<1150 && side[j]==s->team && resource[j]==kind &&
-                   bp_metres(where[j],s->position)<14)duplicate=1;
+                if(last[j] && f-last[j]<550 && side[j]==s->team && resource[j]==kind &&
+                   bp_metres(where[j],s->position)<8 && bf_handoff(s->position,where[j]))duplicate=1;
             }
             int atFlag=0;
             for(int k=0;k<32;k++)if(bp_flags[k].valid && bp_metres(bp_flags[k].pos,s->position)<33){
                 atFlag=1;break;
             }
-            if(!crowd || (!atFlag && (crowd<2 || f<1800)) || duplicate ||
+            if(!bps_due(f-g_fightSoldierAt[i],crowd,atFlag,human) || duplicate ||
                bf_box_near(s->position,s->team,kind) || !bf_site(i,s->position))continue;
+            station[i]=f+bps_interval(crowd,human,atFlag,bf_mix(i*17u+f));
         }
-        int stock,reserve;
-        if(bf_stock(s->body,2,&stock,&reserve) && stock+reserve==0)continue;
         if(patient>=0)bf_observe(patient,kind);
         else {
-            station[i]=f+1650;last[i]=f;side[i]=s->team;resource[i]=kind;
+            last[i]=f;side[i]=s->team;resource[i]=kind;
             memcpy(where[i],s->position,12);
             bot_log("field: cache b=%d kind=%d team=%d",i,kind,s->team);
         }
-        g_inject[i].hash[0]=IN_QUICK_GADGET1;g_inject[i].val[0]=1;g_inject[i].n=1;
-        DRIVE(i)->swapAt=f;pulse[i]=f+25;next[i]=bf_drop[i]=f+538;
+        BPSCache *c=bps_cache+(bps_cursor++%256);
+        *c=(BPSCache){.at=f,.team=s->team,.kind=kind};memcpy(c->p,s->position,12);
+        bf_press(i,action==13?IN_QUICK_GADGET1:IN_THROW_GADGET2);
+        next[i]=bf_drop[i]=f+360;
         bot_log("field: offer b=%d recipient=%d kind=%d",i,patient,kind);
     }
 }
+#include "beacon.inc"

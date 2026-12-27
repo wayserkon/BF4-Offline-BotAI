@@ -1,6 +1,9 @@
 #include "route_field.h"
 #include "formation.inc"
 #include "wall.inc"
+#ifdef BP_JOBS
+#include "egress.inc"
+#endif
 static BPRGrid bpr_grid;
 typedef struct {
     char *body;
@@ -198,6 +201,10 @@ static int bpr_passage(int i,char *so,BotDrive *d,const float *p,float *x,float 
     return now-s->progress>30?2:1;
 }
 static int bpr_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z){
+#ifdef BP_JOBS
+    int mode=bpl_steer(i,so,d,p,x,z);
+    if(mode)return mode;
+#endif
     if(bpr_grid.nodes && g_nav && !g_navBuilding && bpr_grid.h.magic[3]=='2')
         return bpr_passage(i,so,d,p,x,z);
     BPRWalk *s=bpr_walk+i;

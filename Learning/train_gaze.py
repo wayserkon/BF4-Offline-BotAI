@@ -14,12 +14,12 @@ def scenarios(rng,n):
     return np.column_stack((rng.uniform(-1,1,n)*size,rng.uniform(-.55,.55,n),
         rng.uniform(-6,6,n)*moving/r,rng.uniform(-3,3,n)*moving/r,r,
         rng.uniform(-1,1,(n,2)),rng.uniform(4.5,9,n),rng.uniform(9,15,n),
-        rng.integers(16,95,n))).astype('f')
+        rng.integers(16,95,n),rng.random(n))).astype('f')
 
 
 def simulate(g,w,rows,base=False):
     n=len(rows)
-    if n%128 or w.shape[1]!=56:raise ValueError('Invalid simulation dimensions')
+    if n%128 or rows.shape!=(n,11) or w.shape[1]!=56:raise ValueError('Invalid simulation dimensions')
     g.n=len(w)
     key=f'{n}_{g.n}'
     buf=g.store('out'+key,np.empty((g.n,n,7),'f'))

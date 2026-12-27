@@ -40,6 +40,46 @@ def gap_counts(text):
     return counts
 
 
+def activity(text):
+    """Keep attempts, independent object sightings and later outcomes distinct."""
+    ends=re.findall(r'egress: end b=\d+ reached=([01]) advance=([\d.]+) dy=(-?[\d.]+)',text)
+    used=re.findall(r'beacon: review b=\d+ before=(\d+) left=(-?\d+) used=(\d)',text)
+    return dict(beacon_attempts=text.count('beacon: attempt '),
+                beacon_observed=sum(int(b)>=0 for a,b,c in used),
+                beacon_consumed=sum(0<=int(b)<int(a) and c=='1' for a,b,c in used),
+                cache_attempts=text.count('field: cache '),
+                ammo_seen=text.count('packs: an ammo box at '),
+                medical_seen=text.count('packs: a medkit at '),
+                local_matches=text.count('supply: nearby '),
+                orbit_replans=text.count('motion: replan '),
+                anticipations=text.count('corner: anticipate '),
+                forced_sides=text.count('still stuck after a jump'),
+                lane_keep=text.count('lanes: choice=1 '),
+                lane_divert=text.count('lanes: choice=2 '),
+                lane_empty=len(re.findall(r'lanes: choice=2 [^\n]*empty=1 ',text)),
+                lane_push=text.count('lanes: choice=3 '),
+                openings=text.count('opening: active=1 '),
+                exit_starts=text.count('egress: start '),exit_ends=len(ends),
+                exit_arrivals=sum(ok=='1' for ok,dist,dy in ends),
+                exit_climbs=sum(float(dy)>=2.6 for ok,dist,dy in ends),
+                exit_net_8m=sum(float(dist)>=8 for ok,dist,dy in ends))
+
+
+def pursuit_counts(text):
+    from train_pursuit import records,checkpoints
+    runs=records(text)
+    checked=checkpoints(text)
+    out={'pursuit_samples':len(runs),'pursuit_checks':len(checked),
+         'pursuit_cancelled':int((checked[:,0]==0).sum())}
+    for key,subset in [('radar',runs[:,2]==1),('steps',runs[:,2]==2),('gun',runs[:,2]==3),
+                       ('sight',runs[:,2]==4),('wounded',runs[:,20]>0)]:
+        r=runs[subset]
+        out[key+'_choices']=len(r)
+        out[key+'_pursued']=int(r[:,3].sum())
+        out[key+'_steered']=int((r[:,4]>0).sum())
+    return out
+
+
 def audit(text,models):
     rows=[]
     for line in text.splitlines():
@@ -61,6 +101,8 @@ def audit(text,models):
     result['closer_at_move']=sum(float(c)<float(a) for a,b,c in pairs)
     result['closer_later']=sum(float(b)<float(a) for a,b,c in pairs)
     result.update(gap_counts(text))
+    result.update(activity(text))
+    result.update(pursuit_counts(text))
     result['arrivals']=text.count('routes: arrival ')
     result['entrants']=len(set(re.findall(r'routes: enter b=(\d+)',text)))
     result['passed']=len(set(re.findall(r'routes: passage b=(\d+)',text)))

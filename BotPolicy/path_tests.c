@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include "path_search.h"
 #include "gap.h"
+#include "egress.h"
+#include "approach.h"
+#include "placement.h"
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"path failure %d\n",__LINE__);return 1;}}while(0)
 static BPNWork scratch;
 static void link_pair(BPNMap *m,int a,int b,int d){
@@ -11,6 +14,47 @@ static int trial(const char *path){
     NavGrid *g=nav_load(path);BPNMap m={0};
     REQUIRE(bpn_init(&m,g));
     for(int i=0;i<m.n;i++)bpn_copy(&m,g,i);
+    int lower=0,up=0,escape=0;
+    for(int i=0;i<m.n && lower<160;i++){
+        if(!m.v[i].links || m.v[i].links&BPN_WATER)continue;
+        int above=-1;
+        for(int k=i/6*6;k<i;k++)if(m.v[k].links && m.v[k].y>m.v[i].y+2.6f &&
+            m.v[k].y<m.v[i].y+8)above=k;
+        if(above<0)continue;
+        lower++;
+        BPLQuery q={.root=i};
+        bpn_pos(&m,above,q.goal);
+        if(!bpl_find(&m,&q,&scratch))continue;
+        escape++;
+        REQUIRE(q.path[0]==i && q.n<=BPL_STEPS+1);
+        for(int j=1;j<q.n;j++){
+            int ok=0;
+            for(int d=0;d<8;d++)if(nav_step_node(g,q.path[j-1],d)==q.path[j])ok=1;
+            REQUIRE(ok && !(m.v[q.path[j]].links&BPN_WATER));
+        }
+        if(m.v[q.path[q.n-1]].y>m.v[i].y+2.6f)up++;
+    }
+    printf("Lower layer samples %d connected exits %d climbs %d\n",lower,escape,up);
+    if(!strncmp(g->level,"MP_Prison_ConquestLarge0",32)){
+        int count=0,linked=0,climbs=0;
+        for(int i=0;i<m.n;i++){
+            float p[3];bpn_pos(&m,i,p);
+            if(!m.v[i].links || fabsf(p[1]-997.1f)>1 || p[0]<-842 ||
+               p[0]>-680 || p[2]<-390 || p[2]>-270)continue;
+            count++;
+            BPLQuery s={.root=i,.goal={-760,1001,-330}};
+            if(!bpl_find(&m,&s,&scratch))continue;
+            linked++;
+            for(int j=1;j<s.n;j++){
+                int ok=0;
+                for(int d=0;d<8;d++)if(nav_step_node(g,s.path[j-1],d)==s.path[j])ok=1;
+                REQUIRE(ok && fabsf(m.v[s.path[j]].y-m.v[s.path[j-1]].y)<=1.55f);
+            }
+            climbs+=m.v[s.path[s.n-1]].y>p[1]+2.6f;
+        }
+        printf("Prison basement positions=%d routes=%d climbs=%d\n",count,linked,climbs);
+        REQUIRE(count>0 && climbs>0);
+    }
     unsigned seed=61;int n=0,levels=0;
     for(int t=0;t<60000 && n<240;t++){
         seed=seed*1664525u+1013904223u;
@@ -36,12 +80,70 @@ static int trial(const char *path){
     nav_free(g);free(m.v);return 0;
 }
 int main(int argc,char **argv){
+    BPNCell road[17*5*6]={0};
+    BPNMap lanes={17,5,17*5*6,0,0,2,1,road};
+    for(int i=0;i<16;i++){
+        link_pair(&lanes,i*6,(i+1)*6,0);
+        link_pair(&lanes,(68+i)*6,(69+i)*6,0);
+    }
+    for(int i=0;i<4;i++){
+        link_pair(&lanes,i*102,(i+1)*102,2);
+        link_pair(&lanes,i*102+96,(i+1)*102+96,2);
+    }
+    BPNPath ar={.start=0,.end=96};
+    BPAFront front={.enabled=1,.anchor=1,.smokes=1,.smoke={{16,0,0},{16,0,8}},.roll=86};
+    REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_KEEP);
+    front.anchor=0;
+    REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==25 && front.choice==BPA_DIVERT &&
+            front.unused && ar.nodes[1]==102);
+    ar.jams=0;front.smokes=2;
+    REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_PUSH);
+    front.smokes=1;front.roll=4;
+    REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_PUSH);
+    front.smoke[0][1]=4;
+    REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_NORMAL);
+    front.fires=2;front.fire[0][0]=front.fire[1][0]=16;
+    REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_PUSH);
+    BPLTrail circle={0},run={0},stairs={0},guard={0};
+    for(int k=0;k<BPL_SAMPLES;k++){
+        float a=k*6.2831853f/(BPL_SAMPLES-1),p[]={3*cosf(a),0,3*sinf(a)};
+        REQUIRE(bpl_loop(&circle,p,0)==(k==BPL_SAMPLES-1));
+        REQUIRE(!bpl_loop(&run,(float[]){k,0,0},1));
+        REQUIRE(!bpl_loop(&guard,(float[]){.05f*(k%2),0,0},1));
+        p[1]=k*.25f;
+        REQUIRE(!bpl_loop(&stairs,p,1));
+    }
+    REQUIRE(bps_due(260,0,0,1) && !bps_due(260,0,0,0) && bps_due(1100,0,0,0));
+    REQUIRE(bps_interval(1,1,0,15)<bps_interval(1,0,0,15));
+    REQUIRE(bps_score(21,0,1,0,0,0,0,.4f)<0 && bps_score(21,0,1,1,1,0,1,.4f)<0);
+    REQUIRE(bps_score(21,-4,-1,1,2,0,0,.4f)>bps_score(21,0,1,1,1,0,0,.4f));
+    REQUIRE(bps_score(21,4,.2f,1,1,0,0,.4f)>bps_score(21,0,.2f,1,1,0,0,.4f));
+    BPNCell fork[23*6]={0};
+    BPNMap tunnel={23,1,23*6,0,0,2,1,fork};
+    for(int i=0;i<22;i++)link_pair(&tunnel,i*6,(i+1)*6,0);
+    for(int i=0;i<6;i++)fork[i*6].y=6-i;
+    BPLQuery q={.root=66,.goal={22,6,0}};
+    REQUIRE(bpl_find(&tunnel,&q,&scratch)>1 && q.path[1]==60 && fork[q.path[q.n-1]].y>2);
+    q.goal[1]=0;q.peers=3;
+    for(int i=0;i<3;i++)q.crowd[i][0]=18-2*i;
+    REQUIRE(bpl_find(&tunnel,&q,&scratch)>1 && q.path[1]==72);
+    q.successes=5;
+    REQUIRE(!bpl_find(&tunnel,&q,&scratch));
+    q.successes=1;memcpy(q.proven[0],q.goal,12);
+    REQUIRE(bpl_find(&tunnel,&q,&scratch)>1 && q.path[1]==72);
+    fork[72].links|=BPN_WATER;fork[60].links=0;
+    REQUIRE(!bpl_find(&tunnel,&q,&scratch));
     BPNCell v[54]={0};
     BPNMap m={3,3,54,0,0,2,1,v};
     link_pair(&m,0,6,0);link_pair(&m,6,25,2);link_pair(&m,25,19,4);
     link_pair(&m,19,1,6);v[1].y=4;v[19].y=3;v[25].y=2;v[6].y=1;
     REQUIRE(bpn_next(&m,0,0)==6 && bpn_next(&m,6,2)==25);
     BPNPath path={.start=0,.end=1};
+    path.jams=1;path.jam[0][3]=1;
+    REQUIRE(bpn_jam_cost(&path,(float[]){0,0,0})>0);
+    REQUIRE(!bpn_jam_cost(&path,(float[]){0,3.8f,0}));
+    REQUIRE(bpn_route(&m,&path,&scratch)==5);
+    path.jams=0;
     REQUIRE(bpn_route(&m,&path,&scratch)==5);
     REQUIRE((path.first&3)==3 && !(path.first&16));
     REQUIRE(!bpn_direct(&m,0,1) && bpn_direct(&m,0,6));

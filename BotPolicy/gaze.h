@@ -9,6 +9,8 @@ typedef struct {
     uintptr_t target;
     unsigned frame,tracked;
     float yaw,pitch,vx,vy,speed,tx,ty,ax,ay,range,ex,ey;
+    float peak;
+    int flick;
 } BPGaze;
 
 static inline void bpg_observe(BPGaze *s,void *body,unsigned frame,float yaw,float pitch){
@@ -23,7 +25,9 @@ static inline void bpg_observe(BPGaze *s,void *body,unsigned frame,float yaw,flo
     float vx=remainderf(yaw-s->yaw,6.2831853f)*60/dt,vy=(pitch-s->pitch)*60/dt;
     s->vx+=a*(12*bpg_clip(vx/12)-s->vx);
     s->vy+=a*(16*bpg_clip(vy/16)-s->vy);
-    s->speed=hypotf(s->vx,s->vy);
+    s->peak=bpg_impulse(s->peak,hypotf(vx,vy),(float)dt);
+    s->speed=fmaxf(s->peak,hypotf(s->vx,s->vy));
+    if(s->speed<2.5f)s->flick=0;
     s->yaw=yaw;s->pitch=pitch;s->frame=frame;
 }
 /* Keep the random direction across an acquisition. A faster turn expands
@@ -42,7 +46,12 @@ static inline void bpg_project(BPGaze *s,BPAim *a,const BPView *v,float az,float
         }else s->tx=s->ty=0;
     }
     s->tracked=a->frame;s->ax=az;s->ay=el;s->range=v->distance;
-    float noise=bpg_error(s->speed);
+    /* One roll per fast sweep, even when crossing several targets. */
+    if(s->speed>=6 && !s->flick){
+        unsigned r=bp_draw(v,a->frame+14771u);
+        s->flick=bpg_flick_scale((r>>8)/16777216.f)<1?2:1;
+    }
+    float noise=bpg_error(s->speed)*bpg_direction_scale(s->ex,s->ey)*(s->flick==2?.16f:1.f);
     a->yaw+=noise*s->ex;a->pitch+=noise*s->ey;
 }
 #endif

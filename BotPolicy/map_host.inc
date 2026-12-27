@@ -80,6 +80,9 @@ static BPMapOrder bp_read_map(int i,const float *pos,float *goal){
     for(int k=0;k<bp_mark_count;k++){
         BPMarker *p=bp_marks+k;
         if(p->team!=s->team || p->until<=f || fabsf(p->pos[1]-pos[1])>9)continue;
+#ifdef BF_FIELD
+        if(!p->armor && bpu_skip(i,p->pos))continue;
+#endif
         float dist=bp_metres(pos,p->pos);
         if(dist<2 || dist>75)continue;
         float score=dist+11*p->assigned;

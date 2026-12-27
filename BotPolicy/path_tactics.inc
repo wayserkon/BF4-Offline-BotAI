@@ -54,6 +54,8 @@ static int bpn_assess(const BPNMap *m,BPNScene *s){
         z[13]=s->reported;z[14]=s->reported?danger/40:0;z[15]=gap/28;
         for(int j=0;j<16;j++)z[j]=fmaxf(-1,fminf(1,z[j]));
         float quality[3];bpn_quality(m,id,quality);
+        float terrain[BPT_OUT];bpt_predict(m,id,terrain);
+        for(int j=0;j<3;j++)quality[j]=.45f*quality[j]+.55f*terrain[j];
         float dy=s->flags[0][1]-q[1],gain=fabsf(s->flags[0][1]-s->p[1])-fabsf(dy);
         float level=fabsf(dy)>2.5f?quality[dy>0?1:2]:0;
         float crowd=0;
@@ -62,7 +64,8 @@ static int bpn_assess(const BPNMap *m,BPNScene *s){
             if(dist<3)crowd+=(3-dist)/3;
         }
         s->score[k]=sp_eval(z)+.52f*(quality[0]-.5f)+.42f*level+
-            .62f*fmaxf(-1,fminf(1,gain/4))-.25f*fminf(2,crowd);
+            .62f*fmaxf(-1,fminf(1,gain/4))-.25f*fminf(2,crowd)+
+            .13f*terrain[3]*(s->reported || crowd>1)+.11f*terrain[4]*(dy< -1.5f);
         if(!isfinite(s->score[k]))return 0;
     }
     return 1;

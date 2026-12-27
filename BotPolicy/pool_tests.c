@@ -4,7 +4,7 @@
 #include "nav.h"
 #define MAX_BOTS 128
 #define BOT_PATH_MAX 128
-static struct {unsigned frame;char *bots[MAX_BOTS];} host,*H=&host;
+static struct {unsigned frame;char *bots[MAX_BOTS];int botCount;} host,*H=&host;
 static struct {int mode,manual,enemy;} drive[MAX_BOTS];
 #define DRIVE(i) (drive+(i))
 static unsigned g_roadUntil[MAX_BOTS],g_replanAt,bpn_post_serial;
@@ -16,10 +16,24 @@ static unsigned char *g_roadMask,*g_treeDist;
 static int g_treeCursor;
 static char *player_soldier(char *bot){return bot;}
 static char *player_vehicle(char *bot){return NULL;}
-#define nav_ray NULL
+static int nav_ray(const float *a,const float *b,float *hit,float *normal){return 0;}
 #define bot_log(...) ((void)0)
 #define perf_now_ms() ((double)GetTickCount())
+#define BF_SPATIAL_LIVE 1
 #include "path_pool.inc"
+static void bpa_capture(int i,const float *p,BPAFront *s){*s=(BPAFront){0};}
+static void bpa_commit(int i,const BPAFront *s){}
+static struct {int mobile;float position[3];} bp_team[MAX_BOTS];
+static int bp_active=1,wall_closed,floor_missing,low_ceiling;
+static unsigned bf_mix(unsigned x){return x*31337u;}
+static int sane_pos(const float *p){return isfinite(p[0]+p[1]+p[2]);}
+static int bf_floor_link(const float *a,const float *b){return !wall_closed;}
+static int bf_line_open(const float *a,const float *b){return !low_ceiling;}
+static int ray_hit(const float *a,const float *b,float *hit,float *normal){
+    hit[0]=a[0];hit[1]=0;hit[2]=a[2];normal[1]=1;
+    return !floor_missing;
+}
+#include "openings.inc"
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"pool failure %d\n",__LINE__);return 1;}}while(0)
 static DWORD owner;
 static volatile LONG bad,inside;
@@ -110,6 +124,14 @@ int main(int argc,char **argv){
     if(!bpn_count){REQUIRE(!bpn_ready());nav_free(g_nav);CloseHandle(gate);return 0;}
     while(!bpn_ready())bpn_pump();
     float pos[3]={0};
+    BPNPath recent={0};
+    bpn_note_jam(0,pos);bpn_costs(&recent,pos);
+    REQUIRE(!recent.jams);
+    bpn_note_jam(1,pos);bpn_costs(&recent,pos);
+    REQUIRE(recent.jams==1 && bpn_jam_cost(&recent,pos)>0);
+    REQUIRE(!bpn_jam_cost(&recent,(float[]){0,4,0}));
+    host.frame+=1400;bpn_costs(&recent,pos);
+    REQUIRE(!recent.jams);
     REQUIRE(bpn_plan(0,pos,22,0,0)==-1 && drain());
     host.bots[0]="respawned";
     REQUIRE(bpn_plan(0,pos,22,0,0)==0 && bpn_reject==1);
@@ -124,6 +146,27 @@ int main(int argc,char **argv){
     REQUIRE(bpn_changed==2);
     bpn_pump();
     REQUIRE(!bpn_changed && bpn_step(&bpn_map,60,0)<0);
+    /* A formerly blocked connection is usable only after two clean checks.
+       Re-closure while a worker's path is in flight must reject it. */
+    host.botCount=1;bpo_epoch=bpn_map.serial;
+    BPOEdge *edge=bpo_edges;
+    *edge=(BPOEdge){.a=60,.b=66,.d=0,.next=host.frame,.until=host.frame+1500};
+    wall_closed=1;bpo_tick();REQUIRE(!edge->hits && !edge->open);
+    wall_closed=0;floor_missing=1;host.frame=edge->next;
+    bpo_tick();REQUIRE(!edge->hits);
+    floor_missing=0;low_ceiling=1;host.frame=edge->next;
+    bpo_tick();REQUIRE(!edge->hits);
+    low_ceiling=0;host.frame=edge->next;
+    bpo_tick();REQUIRE(edge->hits==1 && !edge->open && !bpn_changed);
+    host.frame=edge->next;bpo_tick();REQUIRE(edge->open && bpn_changed==2);
+    bpn_pump();REQUIRE(bpn_step(&bpn_map,60,0)==66 && nav_step_node(g_nav,60,0)!=66);
+    REQUIRE(bpn_plan(0,pos,22,0,0)==-1 && drain());
+    REQUIRE(bpn_plan(0,pos,22,0,0)==1);
+    REQUIRE(bpn_plan(0,pos,22,0,0)==-1 && drain());
+    wall_closed=1;
+    REQUIRE(bpn_plan(0,pos,22,0,0)==0 && !edge->open);
+    bpn_pump();REQUIRE(bpn_step(&bpn_map,60,0)<0);
+    wall_closed=0;
     g_nav->edges[60]|=1;
     bpn_sweep=0;bpn_pump();
     REQUIRE(bpn_step(&bpn_map,60,0)==66);
@@ -134,12 +177,17 @@ int main(int argc,char **argv){
             BPNTask *a=&bpn_paths[j].task,*b=&bpn_tactics[j].task;
             a->path=(BPNPath){.start=0,.end=6*(j%23+1)};
             b->scene.root=a->path.end;
-            bpn_post(a,0);bpn_post(b,1);
+            BPNTask *exit=&bpn_exits[j].task;
+            exit->exit=(BPLQuery){.root=0,.goal={22,0,0}};
+            bpn_post(a,0);bpn_post(b,1);bpn_post(exit,2);
         }
         REQUIRE(drain() && !bad);
         for(int j=0;j<MAX_BOTS;j++){
             BPNTask *a=&bpn_paths[j].task,*b=&bpn_tactics[j].task;
             REQUIRE(a->state==2 && a->result==2+j%23 && b->state==2 && b->result>=14);
+            BPNTask *exit=&bpn_exits[j].task;
+            REQUIRE(exit->state==2 && exit->result>1 && exit->exit.path[0]==0);
+            InterlockedExchange(&exit->state,0);
             InterlockedExchange(&a->state,0);InterlockedExchange(&b->state,0);
         }
     }

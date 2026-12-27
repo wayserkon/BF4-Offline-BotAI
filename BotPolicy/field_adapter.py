@@ -152,8 +152,24 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
     for k in [5486,5504]:
         lines[k-1]=lines[k-1].replace("(20 + rand() % 11)", "(bp_team[i].front ? 5 + rand()%5 : 12 + rand()%9)")
     # Reaching the inside of a corner early cuts into the next wall.
-    lines[2004-1]=lines[2004-1].replace("> 2.25f","> 1.69f")
+    lines[2004-1]="""        float range2=dx*dx+dz*dz;
+        if(range2>1.69f || fabsf(w[1]-pos[1])>1.15f)break;
+        if(range2>.32f && DRIVE(i)->mode==3 && !DRIVE(i)->manual){
+            float vx=w[3]-w[0],vz=w[5]-w[2],dot=vx*dx+vz*dz;
+            /* Do not cut an inside corner. Skip the node if already past it
+               and the next few metres are clear at shoulder width. */
+            if(dot<.78f*sqrtf(range2*(vx*vx+vz*vz))){
+                float t=fminf(1,2.1f/fmaxf(.1f,hypotf(vx,vz)));
+                float point[]={w[0]+t*vx,w[1]+t*(w[4]-w[1]),w[2]+t*vz};
+                if(!nav_segment_clear(nav_ray,pos,point))break;
+            }
+        }
+"""
+    before(809,"static void bp_bend(int,BotDrive *,const float *,float,float,float);")
+    before(866,"    if(!fine && !last)bp_bend(i,d,pos,wx,wz,yaw);")
     before(809,"static int bf_exiting(int);")
+    before(809,"static void bpu_goal(int,char *,const float *,float *,float *,float *);\nstatic int bpu_skip(int,const float *);")
+    before(826,"    bpu_goal(i,so,pos,&tx,&ty,&tz);")
     before(809,"static BPOrbit bp_orbits[MAX_BOTS];")
     before(848,"""    if(!fine && d->mode==3 && !d->manual && !d->enemy && !g_gliding[i] &&
         H->frame>=d->sideUntil && H->frame>=d->backUntil && H->frame>=d->vaultUntil &&
@@ -161,7 +177,9 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
         bp_orbit(bp_orbits+i,so,H->frame,pos[0],pos[2],yaw)){
         float shortArc=remainderf(want-yaw,6.2831853f);
         if(bp_orbits[i].until==H->frame+42){
-            g_pathN[i]=0;bot_log("motion: replan b=%d",i);
+            /* Replan now, but keep following the last map waypoint while
+               the worker runs instead of aiming through the whole wall. */
+            g_pathAt[i]=0;bot_log("motion: replan b=%d",i);
         }
         if(dx*dx+dz*dz>.04f){
             d->fwd=cosf(shortArc);d->strafe=sinf(shortArc);
@@ -269,7 +287,14 @@ static void orders_tick(void)""")
     # Prefer the persistent box in the quick-drop slot. Never sacrifice
     # the second gadget (especially the defibrillator) for it.
     before(1114,"static int bf_kit_grenade(char *);")
+    before(1281,"""    int wantBeacon=gearRow==3 && ((unsigned)b+H->frame/1800)%5!=0;
+    if(wantBeacon)keepKit=g_kitOkFor[b]==pl && kit_gadget_action(pl,"beacon");""")
     lines[1287-1]="""
+            if(wantBeacon && tries<48){
+                int beacon=kit_gadget_action(pl,"beacon");
+                if(beacon && (tries>=9 || kit_gadget_action(pl,"/u_ugs") ||
+                    kit_gadget_action(pl,"/u_claymore"))){ok=1;break;}
+            }else
             if((ok=class_gear_ok(pl,gearRow))){
                 if(gearRow!=0 && gearRow!=2)break;
                 int box=kit_gadget_action(pl,gearRow==2?"ammobag":"/u_medkit");
@@ -406,7 +431,12 @@ static void v2_drive(int,BotDrive *);
     before(5629,"""#ifdef BF_ARENA
 #include "arena_host.inc"
 #endif""")
-    before(6873,"    bf_offer();")
+    before(809,"static unsigned bps_brace[MAX_BOTS],g_placeAt[MAX_BOTS],g_pathAt[MAX_BOTS];")
+    before(4601,"static int bps_scan(const float *,int,int);")
+    lines[4626-1]="                if(fabsf(sp3[1]-pp[1])>1.65f)continue;\n"+lines[4626-1]
+    before(4629,"            team=bps_scan(pp,kind,team);")
+    before(827,"    if(H->frame<bps_brace[i] && !d->manual && !d->enemy && g_placeAt[i]){d->turn=d->fwd=d->strafe=0;d->sprint=0;return;}")
+    before(6873,"    bf_offer();bps_beacons();bpu_tick();")
     before(4238,'#include "ordnance.inc"')
     before(4318,"    bf_verify_use(i,so);if(so && so!=g_nadeSoldier[i])bf_inventory(i,pl);")
     before(4337,"        if(!g_placeAt[i] && !g_reviving[i] && bp_since_hit(i)>=105 && bf_throw_plan(i,me))continue;")
@@ -421,8 +451,9 @@ static void v2_drive(int,BotDrive *);
         if(bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos)))continue;
         if(bpr_grid.nodes && bpr_order(i,pos,bp_strategy_goal(team,player_squad(H->bots[i]))))continue;
         if(bp_wing_order(i,pos))continue;""")
-    before(5629,'#include "teamplay.inc"\n#include "intel.inc"')
+    before(5629,'#include "teamplay.inc"\n#include "intel.inc"\n#include "pursuit.inc"')
     before(5713,"""#ifdef BF_FIELD
         bf_note(i,so,player_team(H->bots[i]),bp_ep,H->frame,BF_EYE);
+        bpu_see(i,so,player_team(H->bots[i]),bp_ep,bp_es);
 #endif""")
     before(2798,"        if(!best->player || best->medic || best->released || best->removed)continue;")

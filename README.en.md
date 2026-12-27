@@ -25,7 +25,10 @@ Imagine leading a push into a defended street when your team starts losing a fla
 | Moving between flags | [Movement](Learning/玩家中心与兵种.md) considers elevation, different floors, connected paths and teammate distribution. Some bots rotate early and try sprint jumps where the approach and landing permit. Detour outcomes can change the ranking of exits during a round. |
 | Defending objectives | [Reinforcement decisions](Learning/临时回防.md) account for lost capture progress, incoming contacts, engaged teammates and other threatened flags. Bots can intercept attackers or leave the situation to teammates already nearby. Assignments expire as the danger passes. |
 | Team strategy | [Squad objectives](BotPolicy/strategy.inc) reflect flag control, friendly positions, spotted vehicles, recent contacts and other squads already heading there. A preference for the current objective reduces reversals. |
-| Moving deliveries | Carriers can drop ammo or medical supplies within 5 m along each horizontal axis and 1.25 m vertically. A clear handoff path is required. Carriers can resume their route immediately. |
+| Pursuit and disengagement | A [pursuit model](BotPolicy/pursuit.inc) weighs infantry markers, footsteps, firing cues and recent visual contact against the current route. Seeing a wounded opponent makes pursuit more likely. Bots can break off as recovery estimates, reported reinforcements, support and travel risks change. |
+| Moving deliveries | Carriers can drop ammo or medical supplies within 5 m along each horizontal axis and 1.25 m vertically. They also drop supplies periodically in safe locations without a request, prioritizing nearby players, groups and flags. They check for walls and nearby supplies on the same floor. |
+| Escaping loops | When a bot travels some distance but repeatedly returns to the same area, a worker searches for connected stairs or other exits. It considers nearby teammates, previous failed directions and elevation at each waypoint. |
+| Approaching corners and splitting routes | A terrain model estimates available space, connections between floors, overhead levels and short drops. Sprinters check ahead at shoulder width. Under heavy fire or smoke, one squad is favored to hold the approach while others look for quieter paths. If those are blocked too, bots can use smoke and evasive movement to advance. |
 | Combined arms | [Infantry](BotPolicy/combined.inc) can screen a vehicle's approach from the flanks. Engineers favor driving, screening and repairs, and try to carry both a repair tool and a launcher. |
 | Transport | [Newly deployed bots](BotPolicy/lift.inc) can board friendly vehicles, operate gunner seats, dismount in narrow streets or parachute from transport helicopters. Drivers usually retain valuable vehicles. Bots can try to take over abandoned enemy vehicles. |
 | Vehicle crews | [Crew allocation](BotPolicy/fleet.inc) favors engineers and groups drivers and key gunners into as few squads as practical. Drivers report immobilization to their team and hold under fire. After evacuation they can ask an allied engineer to clear the empty vehicle. |
@@ -51,7 +54,7 @@ Select Conquest Large, enable tactical bots (`战术人机（实验）`) and che
 
 In two five-minute bot-only trials with 64 bots on Pearl Market, engine reports recorded six bot-to-bot revives with the original medic feature enabled and zero with it disabled. This confirms that revives can occur in the combined setup. The sample cannot establish a success rate. **Human players giving or receiving revives on the tactical server and the tactical controller reviving teammates independently remain unverified.** See the [controlled test](Learning/原包救援对照.md) and [rescue behavior](BotPolicy/README.md#v155-医疗兵跟随与救援).
 
-Ordinary squad deployments are counted separately. Respawn timers are unchanged. Recon beacons remain experimental. Automatic deployment uses squadmates or headquarters.
+Ordinary squad deployments are counted separately. Respawn timers are unchanged. Recon bots can equip and place spawn beacons. They prefer sheltered positions near the objective, including flank and rear approaches, different floors and areas behind a firefight. Recent enemy sightings and nearby beacons reduce placement opportunities. The inventory check can confirm consumption, but the host cannot confirm registration of a new spawn point. Automatic bot deployment still uses squadmates or headquarters.
 
 ## From observations to actions
 
@@ -68,6 +71,10 @@ Squadmates can take separate approaches across floors or move together. The poli
 [Optional local route tables](Learning/README.md#局部多层路径) cover a multilevel approach on Pearl Market and a park passage on Operation Metro. The passage guides infantry already heading that way and yields to combat or urgent assignments. Regular navigation works without these locally generated files. The surveyed areas cover only part of each map, so some buildings or objectives may remain inaccessible.
 
 No launcher changes are needed. For comparisons, set `BF4_AI_WORKERS` before starting the launcher. Use `0` to disable this pool or `1` through `4` to set its size. See the [training and profiling notes](Learning/README.md).
+
+Infantry aiming error increases quadratically with angular speed. Each fast sweep has about a 2% chance of reduced turn error, sampled once per sweep. The probability applies only to this error term. Hit and headshot rates also depend on the rest of the encounter.
+
+The locally cached navigation graph provides connections between floors. Bots recheck nearby obstructions, prioritizing predicted fragmentation grenade landing areas. A previously blocked gap must pass repeated ground, width and headroom checks before the planner can use it temporarily. The host cannot identify destructible walls in advance, and bots do not assign demolition targets.
 
 ### Inference, difficulty and training
 

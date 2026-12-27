@@ -4,9 +4,23 @@
 #include "cadence.h"
 #include "exposure.h"
 #include "hit_zone.h"
+#include "pursuit.h"
 #define CHECK(test) do { if(!(test)){fprintf(stderr,"failed line %d\n",__LINE__);return 1;} }while(0)
 
 int main(int argc,char **argv){
+    float cue[BPU_DIM]={1,0,0,0,1,.4f,.7f,.6f,.1f,.5f,.1f,.3f,1,0,0};
+    float healthy=bpu_probability(cue);
+    cue[13]=bpu_weak(BPU_SIGHT,17,15);
+    CHECK(healthy>.09f && bpu_probability(cue)>healthy && bpu_probability(cue)<.91f);
+    CHECK(bpu_weak(BPU_RADAR,17,15)==0 && bpu_weak(BPU_GUN,10,7)==0);
+    CHECK(!bpu_weak(BPU_STEP,20,7) && !bpu_weak(BPU_SIGHT,20,151));
+    CHECK(bpu_project(20,3,1,0)>bpu_project(20,3,0,0));
+    CHECK(bpu_project(20,6,0,1)<bpu_project(20,6,0,0));
+    CHECK(bpu_project(20,50,0,0)==100);
+    float safe=bpu_abort(bpu_value(.7f,.9f,0,0,.2f,0,0,0,.5f,.8f));
+    float risk=bpu_abort(bpu_value(.2f,.4f,.9f,.8f,.7f,.6f,1,0,.2f,.2f));
+    CHECK(safe>0 && risk>safe && risk<1);
+    CHECK(bpu_reward(0,1,1,0,10)>bpu_reward(1,1,1,1,0));
     float here[]={0,0,0},via[]={0,0,80};
     CHECK(bpr_aligned(here,via,15,110));
     CHECK(!bpr_aligned(here,via,0,30));
@@ -65,6 +79,32 @@ int main(int argc,char **argv){
     bpg_observe(&s,&body,51,-.002f,.1f);
     CHECK(fabsf(s.vx)<.2f && s.vy>1 && s.speed>1);
     CHECK(bpg_error(s.speed)>bpg_error(1) && bpg_error(10)>bpg_error(s.speed));
+    for(int i=1;i<80;i++){
+        float x=i*.25f;
+        CHECK(bpg_error(x+.25f)+bpg_error(x-.25f)>2*bpg_error(x));
+    }
+    CHECK(bpg_flick_scale(.019f)<1 && bpg_flick_scale(.02f)==1);
+    BPGaze flick={.speed=9};BPAim fa={0,0,10,1};
+    BPView fv={.distance=18};
+    bpg_project(&flick,&fa,&fv,0,0);
+    int roll=flick.flick;
+    for(int i=1;i<30;i++){
+        fa.frame++;fa.enemy++;
+        bpg_project(&flick,&fa,&fv,0,0);CHECK(roll && flick.flick==roll);
+    }
+    flick.body=&body;flick.frame=50;
+    bpg_observe(&flick,&body,51,0,0);
+    CHECK(!flick.flick);
+    int lucky=0;
+    for(unsigned i=1;i<=10000;i++){
+        BPGaze fast={.speed=10};
+        BPAim test={0,0,i,132};
+        bpg_project(&fast,&test,&fv,0,0);
+        lucky+=fast.flick==2;
+        CHECK(fast.flick==2 || hypotf(test.yaw,test.pitch)>.049f);
+    }
+    CHECK(lucky>140 && lucky<260);
+    printf("Low-error sweeps %d / 10000, one roll per continuous turn\n",lucky);
     BPView v={.target=57,.distance=30};
     BPAim a={0,0,51,57};
     bpg_project(&s,&a,&v,0,0);

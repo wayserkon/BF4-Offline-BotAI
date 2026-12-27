@@ -174,6 +174,9 @@ static int bp_team_move(int i,const float *pos){
             if(!p->mobile || !p->reported || p->team!=s->team || H->frame-p->reported>235)continue;
             int own=s->squad>0 && s->squad==p->squad;
             if(!own || H->frame-p->reported>160)continue;
+#ifdef BF_FIELD
+            if(bpu_skip(i,p->contact))continue;
+#endif
             float dist=bp_metres(pos,p->contact);
             if(dist<7 || dist>38 || fabsf(pos[1]-p->contact[1])>6)continue;
             float score=dist+.10f*(H->frame-p->reported);

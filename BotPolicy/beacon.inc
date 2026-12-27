@@ -1,0 +1,89 @@
+/* Only issue a native gadget action. An inventory change cannot identify a
+   server spawn point. Keep placement estimates separate from spawn logic. */
+typedef struct {
+    char *life;
+    unsigned at,until,next;
+    int action,before,team,sq,waiting;
+    float p[3];
+} BPSBeacon;
+static BPSBeacon bps_nodes[MAX_BOTS];
+static void bps_beacons(void){
+    if(!bp_active || !g_nav || g_navBuilding || is_rush_mode())return;
+    unsigned f=H->frame;
+    static unsigned serial;
+    if(serial!=g_nav->serial){
+        memset(bps_nodes,0,sizeof bps_nodes);serial=g_nav->serial;
+    }
+    for(int i=0;i<H->botCount;i++){
+        BPSBeacon *b=bps_nodes+i;
+        char *pl=H->bots[i];BPTeam *s=bp_team+i;BotDrive *d=DRIVE(i);
+        if(b->waiting && f-b->at>=97){
+            int same=b->life==player_soldier(pl) && kit_gadget_action(pl,"beacon")==b->action;
+            int left=same?bf_gadget_count(pl,b->action):-1;
+            int used=left>=0 && b->before>left;
+            b->until=used?f+3300:0;b->waiting=0;
+            if(!used)b->next=f+305;
+            bot_log("beacon: review b=%d before=%d left=%d used=%d",i,b->before,left,used);
+        }
+        if((f+i)%36 || (BOT_CLASS(i)&3)!=3 || b->waiting || !s->mobile ||
+           s->team<1 || s->team>2 || !s->squad || s->body!=player_soldier(pl) ||
+           (s->body==b->life && f<b->next) || f-g_fightSoldierAt[i]<240 ||
+           d->mode!=3 || g_nadeAt[i] || g_prone[i] || g_rocketVeh[i] ||
+           !bf_giver(i) || bf_exiting(i) || f<d->sideUntil || f<d->backUntil)continue;
+        int act=kit_gadget_action(pl,"beacon");
+        if(act!=13 && act!=14)continue;
+        int stock=bf_gadget_count(pl,act);
+        float *p=s->position;
+        if(stock==0 || !bf_site(i,p) || nav_is_water(g_nav,p[0],p[1],p[2]))continue;
+        int order=bp_strategy_goal(s->team,s->squad),goal=-1;
+        float best=1e6f;
+        for(int k=0;k<g_flagN && k<32;k++){
+            BPFlag *flag=bp_flags+k;
+            if(!flag->valid || (flag->state[s->team]==BP_OWN && k!=order))continue;
+            float dist=bp_metres(flag->pos,p);
+            if(dist>76 || dist<9)continue;
+            float price=dist+.27f*hypotf(flag->pos[0]-d->tx,flag->pos[2]-d->tz)-(k==order?13:0);
+            if(price<best){best=price;goal=k;}
+        }
+        if(goal<0)continue;
+        float *g=bp_flags[goal].pos,dx=p[0]-g[0],dz=p[2]-g[2],cx=0,cz=0;
+        int duplicate=0,crowd=0,threat=0,front=0;
+        for(int j=0;j<H->botCount;j++){
+            BPSBeacon *o=bps_nodes+j;
+            if(o->team==s->team && o->until>f && fabsf(p[1]-o->p[1])<2.4f &&
+               bp_metres(p,o->p)<(o->sq==s->squad?29:11)){duplicate=1;break;}
+            BPTeam *m=bp_team+j;
+            if(j==i || s->team!=m->team || !m->mobile)continue;
+            if(m->reported && f-m->reported<210){
+                float range=bp_metres(m->contact,p);
+                if(range<14)threat=1;
+                if(range>=14 && range<=34)front=1;
+            }
+            if(bp_metres(p,m->position)<6)crowd++;
+            cx+=m->position[0]-g[0];cz+=m->position[2]-g[2];
+        }
+        if(duplicate || threat)continue;
+        float cosine=(cx*dx+cz*dz)/fmaxf(1,hypotf(cx,cz)*hypotf(dx,dz));
+        /* Save the radio for the approach to the flag. When fighting is
+           farther out, a sheltered position behind that fight also works. */
+        if(!front && bp_metres(p,g)>(cosine<.55f?39:46))continue;
+        float a[]={p[0],p[1]+.68f,p[2]},to[]={g[0],g[1]+1.45f,g[2]};
+        int shield=!bf_line_open(a,to),walls=0;
+        for(int k=0;k<4;k++){
+            float step=k&1?2.6f:-2.6f;
+            float q[]={a[0]+(k<2?step:0),a[1],a[2]+(k>=2?step:0)};
+            walls+=!bf_line_open(a,q);
+        }
+        float score=bps_score(bp_metres(p,g),p[1]-g[1],cosine,shield,walls,crowd,threat,
+                              (bf_mix(f+i*731u)>>8)/16777216.f);
+        if(score<(cosine<.55f?.57f:f-g_fightSoldierAt[i]<1100?.70f:.55f))continue;
+        *b=(BPSBeacon){.life=s->body,.at=f,.until=f+150,.next=f+3300,.action=act,
+            .before=stock,.team=s->team,.sq=s->squad,.waiting=1};
+        memcpy(b->p,p,12);
+        g_placeAt[i]=f;bps_brace[i]=f+72;
+        g_placeHash[i]=act==14?0x33ebbc17u:0x33ebbc16u;
+        g_inject[i].hash[0]=g_placeHash[i];g_inject[i].val[0]=1;g_inject[i].n=1;d->swapAt=f;
+        bot_log("beacon: attempt b=%d flag=%d range=%.1f dy=%.1f approach=%.2f shield=%d walls=%d",
+                i,goal,bp_metres(p,g),p[1]-g[1],cosine,shield,walls);
+    }
+}
