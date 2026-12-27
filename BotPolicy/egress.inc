@@ -92,7 +92,17 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
         *a=(BPLState){.life=so,.serial=g_nav->serial};
     a->seen=f;
     if(bpw_walk[i].plan.n && bpw_walk[i].life==so && f-bpw_walk[i].seen<=6)return 0;
-    if(f<a->after || f<d->vaultUntil || f<d->backUntil || f<d->sideUntil)return 0;
+    if(f<d->vaultUntil || f<d->backUntil || f<d->sideUntil)return 0;
+    if(f>=d->jumpUntil && !g_prone[i] && !g_rocketVeh[i] &&
+       (!g_hitAt[i] || f-g_hitAt[i]>70) &&
+       bpl_metro_bends(a,g_nav,f,p,d->tx,d->tz,x,z)){
+        /* A pending loop exit can send the soldier back to the same
+           obstruction. Retire it without modifying the worker's task. */
+        a->n=a->published=a->trail.n=0;
+        bf_exit[i].until=0;
+        return 1;
+    }
+    if(f<a->after)return 0;
     BPNSlot *slot=bpn_exits+i;
     if(a->published){
         BPNTask *task=&slot->task;

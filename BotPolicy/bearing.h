@@ -44,3 +44,25 @@ static float bp_arc(BPTurn *s,void *body,unsigned f,float goal,float yaw,int req
     if(f<s->until)delta-=6.2831853f;
     return fabsf(delta)<.004f?0:delta;
 }
+/* Save the steering direction after local path repair. The final objective
+   can be on the other side of a wall or behind a flight of stairs. */
+typedef struct {
+    void *body;
+    unsigned frame;
+    float yaw,goal,error,range2;
+    int seam;
+} BPScanMove;
+static inline float bp_scan_arc(BPScanMove *m,BPTurn *turn,void *body,unsigned f,
+                                float goal,float yaw,float range2,int marching){
+    if(!marching){
+        m->body=NULL;
+        return bp_arc(turn,body,f,goal,yaw,1);
+    }
+    float delta=remainderf(goal-yaw,6.2831853f);
+    /* At the engine's one-sided yaw stop a small correction can be walked
+       sideways. Never request a full revolution for a few degrees of drift. */
+    int seam=yaw>=-.018f && yaw<=0 && delta>0 && delta<.72f;
+    if(seam)*turn=(BPTurn){0};
+    *m=(BPScanMove){body,f,yaw,goal,delta,range2,seam};
+    return seam?0:bp_arc(turn,body,f,goal,yaw,1);
+}

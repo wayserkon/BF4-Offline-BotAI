@@ -257,6 +257,12 @@ static void bp_flag_update(void){
                         int missing=(alert->contacts?alert->contacts:losing)-engaged;
                         alert->budget=missing<=0?0:missing>available?available:missing;
                     }
+#ifdef BP_ADVISOR
+                    /* A real defence order raises the priority of an
+                       observed breach. Never camp a quiet owned flag. */
+                    if(bp_directed(side,k,a->identity,1,f) && alert->budget<available &&
+                       engaged<alert->contacts+losing)alert->budget++;
+#endif
                     alert->review=f+120;alert->breach=losing;
                     bot_log("response: %s flag=%d team=%d lost=%d seen=%d busy=%d free=%d range=%.0f other=%d count=%d near=%d",
                         bp_active?"model":"rules",k,side,losing,alert->contacts,engaged,available,

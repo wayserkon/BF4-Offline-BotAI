@@ -43,7 +43,14 @@ internal sealed class LocalMatch : IDisposable
         if(!Trial || !Ready)throw new InvalidOperationException();
         using(var c=new LocalConsole(25210)){
             c.Send("login.plainText",password);
-            return c.Send("admin.listPlayers","all");
+            var roster=c.Send("admin.listPlayers","all");
+            if(advisor!=null && !Changing){
+                CommanderSeats seats;
+                int team,size,squad;
+                TeamChoice.Read(roster,null,0,out team,out size,out squad,out seats);
+                advisor.ObserveRoster(seats);
+            }
+            return roster;
         }
     }
 #if BP_TRIAL_KILLS
@@ -205,14 +212,15 @@ internal sealed class LocalMatch : IDisposable
         pending=target;clock.Restart();stableSince=-1;nextCheck=DateTime.MinValue; Notice=null;
     }
     public string TakeNotice(){var s=Notice; Notice=null;return s;}
-    void CheckSide(LocalConsole c,string[] info){
+    CommanderSeats CheckSide(LocalConsole c,string[] info){
         int max;
-        if(!int.TryParse(info[3],out max) || max<2 || max>128)return;
+        if(!int.TryParse(info[3],out max) || max<2 || max>128)return default(CommanderSeats);
         Side.Observe(info[5]+"/"+info[6],max,c.Send("admin.listPlayers","all"),DateTime.UtcNow,
             advisor==null?null:(Action<int>)advisor.ReserveSeat,
             (who,team,squad,force)=>c.Send("admin.movePlayer",who,team.ToString(),squad.ToString(),force?"true":"false"));
         var msg=Side.TakeNotice();
         if(msg!=null)Notice=msg;
+        return Side.Commanders;
     }
     string[] ServerInfo() {
         using(var c=new LocalConsole(25210)){
@@ -220,17 +228,18 @@ internal sealed class LocalMatch : IDisposable
             bool sides=Ready && !Trial && !Changing && info.Length>8 && info[8]=="2";
             if(advisor!=null || sides){
                 string[] fire=null;
+                CommanderSeats? seats=Trial?(CommanderSeats?)null:default(CommanderSeats);
                 if(info.Contains("IN_GAME")){
                     try{
                         c.Send("login.plainText",password);
                         if(advisor!=null){
                             try{fire=c.Send("vars.friendlyFire");}catch(ConsoleRejection){}
                         }
-                        if(sides)CheckSide(c,info);
+                        if(sides)seats=CheckSide(c,info);
                     }catch(IOException){if(sides && Side.Pending)Notice="暂时无法核对队伍，等待本机服务恢复…";}
                      catch(SocketException){}
                 }
-                if(advisor!=null)advisor.Observe(info,fire);
+                if(advisor!=null)advisor.Observe(info,fire,seats);
             }
             return info;
         }

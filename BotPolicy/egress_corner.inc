@@ -5,10 +5,42 @@ typedef struct {
     int observed,checked;
     unsigned retryTrack;
     unsigned repairs,probe,hop,look;
+    unsigned bendAt,bendRetry;
+    int bend;
+    float bendBest;
     float path[2*(BPL_STEPS+1)][3];
     float failed[3],dest[3],origin[3],point[3],best;
     BPLTrail trail;
 } BPLState;
+/* C-side spawn, lower passage. The fine grid points through two corners:
+   actual exits crossed Z=-220 west of X=-167.1, then Z=-226.5 west
+   of X=-171.0. Follow only the two bends, never the parallel tunnel,
+   reverse traffic or an order inside the passage. */
+static int bpl_metro_bends(BPLState *a,const NavGrid *grid,unsigned f,const float *p,
+                            float tx,float tz,float *x,float *z){
+    if(!(p[2]<-213 && p[2]>-230 && p[1]>58.05f && p[1]<59.65f &&
+         p[0]>-174 && p[0]<-162.3f && tz<-244 && fabsf(tx-p[0])<1.4f*(p[2]-tz)) ||
+       f<a->bendRetry || !bpn_metro_grid(grid))return 0;
+    static const float via[][2]={{-168.1f,-218.85f},{-169.3f,-222.1f},
+                                  {-170.1f,-224.35f},{-171.95f,-226.25f},{-173.25f,-231.55f}};
+    int k;
+    if(p[2]>-220.55f && p[0]>-167.48f)k=0;
+    else if(p[2]>-221.45f)k=1;
+    else if(p[2]>-223.65f)k=2;
+    else if(p[2]>-226.45f && p[0]>-171.44f)k=3;
+    else k=4;
+    /* Stay in the measured lane. Do not pull a soldier walking through
+       the other opening back towards the obstacle. */
+    if(p[0]<via[k][0]-1.1f || p[0]>via[k][0]+4.35f)return 0;
+    float dist=hypotf(p[0]-via[k][0],p[2]-via[k][1]);
+    if(a->bend!=k+1 || dist+.3f<a->bendBest){
+        a->bend=k+1;a->bendBest=dist;a->bendAt=f;
+    }else if(f-a->bendAt>48){
+        a->bend=0;a->bendRetry=f+165;
+        return 0;
+    }
+    *x=via[k][0];*z=via[k][1];return 1;
+}
 /* A descending grid sample can be directly below the soldier. Walk to
    the next tread only when the full-width lip and dry landing are clear. */
 static int bpl_descent(const float *p,const float *q){

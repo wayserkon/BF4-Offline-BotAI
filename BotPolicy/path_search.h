@@ -134,12 +134,14 @@ static int bpn_direct(const BPNMap *m,int u,int v){
    home-to-front axis. Both ends may merge. Never remove a graph edge. */
 typedef struct {
     float x,z,dx,dz,length,width;
-    int sign;
+    int sign,outside;
+    float baseY,grade,spacing;
+    int altitude;
 } BPNWing;
 static inline BPNWing bpn_wing(const float *home,const float *front,int sign){
     float x=front[0]-home[0],z=front[2]-home[2],d=hypotf(x,z);
     if(!sign || !isfinite(d) || d<28)return (BPNWing){0};
-    return (BPNWing){home[0],home[2],x/d,z/d,d,fminf(26,.21f*d),sign};
+    return (BPNWing){home[0],home[2],x/d,z/d,d,fminf(26,.21f*d),sign,0,0,0,0,0};
 }
 static inline float bpn_lateral(const BPNWing *a,const float *p){
     return a->sign*((p[0]-a->x)*a->dz-(p[2]-a->z)*a->dx);
@@ -147,11 +149,33 @@ static inline float bpn_lateral(const BPNWing *a,const float *p){
 static inline float bpn_forward(const BPNWing *a,const float *p){
     return (p[0]-a->x)*a->dx+(p[2]-a->z)*a->dz;
 }
+/* A long order can cross more than one sector. Continue on the same
+   flank past the first objective instead of falling back to the centre. */
+static inline int bpn_next_leg(const BPNWing *first,const BPNWing *next,const float *p){
+    if(!next->sign || (first->sign && first->sign!=next->sign))return 0;
+    float along=bpn_forward(next,p);
+    if(along< -23 || along>next->length-17 || fabsf(bpn_lateral(next,p))>50)return 0;
+    if(first->sign && first->dx*next->dx+first->dz*next->dz<.35f)return 0;
+    return !first->sign || bpn_forward(first,p)>=first->length-23;
+}
 static inline float bpn_wing_cost(const BPNWing *a,const float *p){
     float s=bpn_forward(a,p);
     if(s< -12 || s>a->length)return 0;
-    float fade=fminf(1,fminf(s+12,a->length-s)/a->width);
-    return fade*fminf(4.5f,fmaxf(0,3.9f*(1-bpn_lateral(a,p)/a->width)));
+    /* Leaving a narrow side passage to rejoin the busy middle is costly.
+       Once clear of it, the extra distance to the outer wall matters less.
+       Fade only near the endpoints, so a stair beside the flag still counts. */
+    float fade=fminf(1,fminf(s+12,a->length-s)/fminf(a->width,16));
+    float side=bpn_lateral(a,p)/a->width;
+    float elevation=0,space=0;
+    if(a->altitude){
+        float h=p[1]-(a->baseY+s*a->grade);
+        elevation=.65f*fmaxf(0,fminf(1,.5f-a->altitude*h*.15f));
+    }
+    if(a->spacing)space=.35f*fminf(1,fabsf(bpn_lateral(a,p)-a->width-a->spacing)/7);
+    /* For an outer descent, prefer stairs ahead over a shortcut that
+       first turns behind the departure flag to change levels. */
+    float back=a->outside && s<0?fminf(2,-s*.4f):0;
+    return back+fade*(space+elevation+fminf(5,1.7f*fmaxf(0,1-side)+3*fmaxf(0,1-side/.38f)));
 }
 /* Preserve the original destination when returning an intermediate leg.
    A swim may end only at a connected dry exit, never in open water. */

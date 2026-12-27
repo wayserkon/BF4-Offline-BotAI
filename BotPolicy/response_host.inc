@@ -115,14 +115,36 @@ static int bp_sheltered(int i,const float *p,float yaw){
     }
     return b->shelter=0;
 }
+#include "march.inc"
 static void bp_look_drive(int i,BotDrive *d){
     BPReact *b=bp_react+i;
     if(d->enemy){b->lookFor=0;return;}
-    if(H->frame-b->lookAt>=b->lookFor || (d->manual && b->stage!=2) ||
+    if(H->frame-b->lookAt>=b->lookFor){bp_scan_run(i,d,b);return;}
+    if((d->manual && b->stage!=2) ||
        g_giveOn[i]|| g_gliding[i] || g_reviving[i] || g_placeAt[i] || g_rocketVeh[i] ||
        d->nact || H->frame<d->vaultUntil || H->frame<d->sideUntil)return;
     char *so=player_soldier(H->bots[i]);float yaw;
     if(!so || so!=b->body || player_vehicle(H->bots[i]) || !safe_read(so+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return;
+    BPScanMove *m=bp_scan_move+i;
+    int moving=d->mode==3 && !g_hold[i] && !d->manual && !b->stage;
+    int threatened=bp_since_hit(i)<110 || (b->dangerAt && H->frame-b->dangerAt<110);
+    if(moving && !threatened){
+        /* A distant mark or a footstep behind the formation must not
+           override a corner, brake the squad or pull a view through cover. */
+        b->lookFor=0;
+        if(m->body!=so || m->frame!=H->frame || fabsf(bp_angle(b->bearing-m->goal))>.62f ||
+           !d->sprint || fabsf(m->error)>.32f || m->range2<20){bp_scan_run(i,d,b);return;}
+        float glance=bp_angle(b->bearing-m->goal);
+        float clear,aim=m->goal+fmaxf(-.30f,fminf(.30f,glance));
+        if(!bp_open_bearing(i,so,aim,2,&clear))return;
+        b->lookFor=15;
+        if(H->frame-b->lookAt>=b->lookFor)return;
+        if(d->fwd>.95f && fabsf(d->strafe)<.02f && !m->seam){
+            d->turn=TURN_SIGN*bp_angle(aim-yaw)*.72f;
+            d->fwd=cosf(m->error);d->strafe=bp_strafe_input(sinf(m->error));
+        }
+        return;
+    }
     float want;
     if(!bp_open_bearing(i,so,b->bearing,0,&want)){b->lookFor=0;return;}
     float p[3];

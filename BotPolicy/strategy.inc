@@ -12,8 +12,16 @@ typedef struct {float infantry,opponents,vehicles,armor;int assigned;} BPFront;
 #endif
 typedef struct {char *flag;int slot;unsigned since,updated;} BPIntent;
 static BPIntent bp_orders[3][33];
-#ifdef BF_FIELD
+#if defined(BF_FIELD) || defined(BP_LANE_TEST)
+typedef struct {
+    int from,to,goal,sign,altitude,join;
+    unsigned epoch;
+    char *start,*end;
+} BPCorridor;
+static BPCorridor bp_march[3][33];
+static void bpl_reset(void);
 #include "siege.inc"
+#include "lane_learning.inc"
 #endif
 static float bp_front_value(BPFront z,float deficit,float distance,int taking,
                             int contested,int engineer,int mobile,int prior,unsigned age){
@@ -35,27 +43,116 @@ static int bp_strategy_goal(int team,int sq){
     return k;
 }
 #ifdef BF_FIELD
+/* Keep the axis anchored to actual flags instead of turning it with the
+   soldiers. For a deep order, route through the first intervening sector
+   without changing the capture objective. Never invent a waypoint. */
+static BPCorridor bp_march_leg(float x,float z,int goal){
+    BPCorridor m={.from=-1,.to=goal,.goal=goal};
+    if(goal<0 || !bp_flags[goal].valid)return m;
+    const float *end=bp_flags[goal].pos;
+    float dx=end[0]-x,dz=end[2]-z,dist=hypotf(dx,dz);
+    if(dist<24)return m;
+    float best=170;
+    for(int k=0;k<32;k++)if(k!=goal && bp_flags[k].valid){
+        const float *p=bp_flags[k].pos;
+        float u=p[0]-x,v=p[2]-z;
+        float across=fabsf(u*dz-v*dx)/dist,along=(u*dx+v*dz)/dist;
+        if(across>48 || along>fminf(96,dist*.56f))continue;
+        float cost=hypotf(u,v)+.6f*across;
+        if(cost<best){best=cost;m.from=k;}
+    }
+    if(m.from<0)return m;
+    const float *p=bp_flags[m.from].pos;
+    dx=end[0]-p[0];dz=end[2]-p[2];best=dist=hypotf(dx,dz);
+    if(dist<40){m.from=-1;return m;}
+    float here=((x-p[0])*dx+(z-p[2])*dz)/dist;
+    for(int k=0;k<32;k++)if(k!=goal && k!=m.from && bp_flags[k].valid){
+        float u=bp_flags[k].pos[0]-p[0],v=bp_flags[k].pos[2]-p[2];
+        float t=(u*dx+v*dz)/dist;
+        if(t>fmaxf(40,here+16) && t<best && fabsf(u*dz-v*dx)/dist<26){
+            best=t;m.to=k;
+        }
+    }
+    m.start=bp_flags[m.from].identity;m.end=bp_flags[m.to].identity;
+    return m;
+}
+static void bp_march_plan(int t){
+    BPCorridor legs[33]={0};BPWave squad[33]={0};float sx[33]={0},sz[33]={0};
+    float lateral[33]={0},context[33][BF_DIM]={{0}};
+    for(int i=0;i<H->botCount;i++){
+        BPTeam *s=bp_team+i;int q=s->squad;
+        if(!s->mobile || s->team!=t || q<1 || q>32 || DRIVE(i)->manual ||
+           player_vehicle(H->bots[i]) || bp_raid_goal(i)>=0)continue;
+        sx[q]+=s->position[0];sz[q]+=s->position[2];
+        squad[q].n++;squad[q].odds+=bf_unit(soldier_health(s->body)/100.f);
+        context[q][6]+=DRIVE(i)->enemy || bp_since_hit(i)<120;
+        context[q][7]+=s->medic!=0;
+    }
+    for(int q=1;q<=32;q++)if(squad[q].n){
+        int n=squad[q].n;
+        BPCorridor a=bp_march_leg(sx[q]/n,sz[q]/n,bp_strategy_goal(t,q));
+        if(!a.start || !a.end)continue;
+        legs[q]=a;
+        const float *p=bp_flags[a.from].pos,*g=bp_flags[a.to].pos;
+        float dx=g[0]-p[0],dz=g[2]-p[2];
+        lateral[q]=((sx[q]-n*p[0])*dz-(sz[q]-n*p[2])*dx)/fmaxf(1,hypotf(dx,dz));
+        float *x=context[q];
+        x[0]=1;x[1]=bf_unit(n*.2f);x[2]=squad[q].odds/n;
+        x[3]=fmaxf(-1,fminf(1,lateral[q]/(26*n)));
+        x[4]=fmaxf(-1,fminf(1,(g[1]-p[1])/9));
+        x[5]=bf_unit(hypotf(sx[q]/n-g[0],sz[q]/n-g[2])/180);
+        x[6]/=n;x[7]/=n;x[8]=bp_siege_level(t);
+        if(bp_siege_role(t,q)){
+            legs[q].sign=bp_breakout[t].wing[q];squad[q].n=0;continue;
+        }
+        BPLCoverage *c=&bpl_coverage[t][a.from][a.to];
+        for(int arm=0;arm<3;arm++){
+            float value=bpl_value(bpl_route+arm,x);
+            squad[q].value[arm]=.56f*value-.21f*bpl_covered(c,arm,H->frame);
+        }
+    }
+    for(int q=1;q<=32;q++)if(legs[q].start && squad[q].n){
+        signed char wing[33]={0};BPWave wave[33]={0};
+        for(int j=q;j<=32;j++)if(legs[j].start==legs[q].start && legs[j].end==legs[q].end){
+            BPCorridor old=bp_march[t][j];
+            if(old.start==legs[j].start && old.end==legs[j].end)wing[j]=(signed char)old.sign;
+            wave[j]=squad[j];squad[j].n=0;
+        }
+        bp_march_wings(wave,lateral,wing,1777u*t+409u*legs[q].from+89u*legs[q].to+H->frame/1800);
+        for(int j=q;j<=32;j++)if(wave[j].n)legs[j].sign=wing[j];
+    }
+    for(int q=1;q<=32;q++)if(legs[q].start)bpl_begin(t,q,legs+q,context[q]);
+    memcpy(bp_march[t],legs,sizeof legs);
+}
+static BPCorridor *bp_march_order(int t,int q,int goal){
+    if(t<1 || t>2 || q<1 || q>32 || goal<0 || bp_siege_role(t,q))return NULL;
+    BPCorridor *m=&bp_march[t][q];
+    return m->sign && m->goal==goal && m->start==bp_flags[m->from].identity &&
+        m->end==bp_flags[m->to].identity && bp_flags[m->from].valid && bp_flags[m->to].valid?m:NULL;
+}
 /* Keep a long, navigable destination for the attacking wave. Otherwise
    repeated short local decisions around our last flag can consume the
    entire order. Leave active fights, rescues and close approaches alone. */
 static int bp_break_march(int i,const float *p){
     int raid=bp_raid_goal(i);
     float push=raid>=0?1:bp_siege_push(i);
-    if(push<.24f || !g_nav || g_navBuilding)return 0;
+    if(!g_nav || g_navBuilding)return 0;
     BPTeam *s=bp_team+i;
     int t=s->team,q=s->squad,role=bp_siege_role(t,q);
+    int k=raid>=0?raid:bp_strategy_goal(t,q);
+    int march=raid<0 && bp_active && bp_march_order(t,q,k)!=NULL;
+    if(!march && (push<.24f || (!role && raid<0)))return 0;
     BPBreakout *b=bp_breakout+t;
-    if((!role && raid<0) || (s->medic && (s->human || (s->partner && raid<0))) || g_aimPtOn[i]>1 ||
+    if((s->medic && (s->human || (s->partner && raid<0))) || g_aimPtOn[i]>1 ||
        g_prone[i] || g_passive[i] || g_inject[i].n || g_repVeh[i] || g_hideVeh[i] ||
        g_rocketVeh[i] || g_gliding[i] || g_boardUntil[i] || g_inCover[i] ||
        g_giveOn[i] || g_placeAt[i] || g_reviving[i] || g_nadeAt[i] || bp_recall[i] ||
        DRIVE(i)->manual || DRIVE(i)->enemy || DRIVE(i)->nact || H->frame<DRIVE(i)->reloadUntil ||
        bp_since_hit(i)<105 || soldier_health(s->body)<45 || bf_exit[i].until)return 0;
-    int k=raid>=0?raid:bp_strategy_goal(t,q);
     if(k<0 || (raid<0 && bp_metres(p,bp_flags[k].pos)<32))return 0;
     float pGo=(role==BP_RAID?.74f:role==BP_FRONT?.48f:.35f)+.58f*push;
     if(role>=BP_SPLIT && b->wing[q])pGo=fmaxf(pGo,.76f+.23f*push);
-    if(raid<0 && (bf_mix(b->wave+373u*i)%1000)>=1000*pGo)return 0;
+    if(!march && raid<0 && (bf_mix(b->wave+373u*i)%1000)>=1000*pGo)return 0;
     if(g_secFlag[i]>=0 && g_secFlag[i]<32 && bp_flags[g_secFlag[i]].valid &&
         bp_flags[g_secFlag[i]].state[t]==BP_TAKING &&
         bp_metres(p,bp_flags[g_secFlag[i]].pos)<14)return 0;
@@ -75,20 +172,17 @@ static int bp_sector(const float *p,float radius){
 }
 static void bp_brief(int side,BPFront *z,int gap,float centreX,float centreZ,float *progress){
     BPCommand *c=bp_command+side;unsigned f=H->frame;
-    int who=-1;unsigned rank=0;
-    for(int i=0;i<H->botCount;i++){
-        char *p=H->bots[i];
-        if(!p || player_team(p)!=side)continue;
-        if(p==c->owner){who=i;break;}
-        unsigned r=bf_mix(i+side*997u);
-        if(who<0 || r>rank){who=i;rank=r;}
+    int native=bp_occupied(side);
+    if(!c->ready || c->native!=native || c->since>f){
+        *c=(BPCommand){.ready=1,.native=native,.main=-1,.other=-1,.rescue=-1};
+        bot_log("command: side=%d source=%s",side,native?"native":"planner");
     }
-    if(who<0){*c=(BPCommand){.slot=-1,.main=-1,.other=-1,.rescue=-1};return;}
-    if(c->owner!=H->bots[who] || c->since>f){
-        *c=(BPCommand){.owner=H->bots[who],.main=-1,.other=-1,.rescue=-1};
-        bot_log("command: side=%d chief=%d",side,who);
-    }
-    c->slot=who;
+    BPDirective *d=bp_directive+side;
+    int k0=d->slot;
+    if(d->holder && ((unsigned)k0>=32 || !bp_flags[k0].valid ||
+       !bp_directed(side,k0,bp_flags[k0].identity,d->defend,f) ||
+       !!(flag_ours(k0,side) || bp_guarded(k0,side))!=d->defend))
+        *d=(BPDirective){0};
     float score[32],danger=0;int rescue=-1;
     for(int k=0;k<32;k++){
         score[k]=-INFINITY;
@@ -113,16 +207,17 @@ static void bp_brief(int side,BPFront *z,int gap,float centreX,float centreZ,flo
             (gap>0?7/(1+z[k].opponents):2*fminf(3,z[k].opponents));
         score[k]+=bp_force_score(side,0,z[k],k,distance,gap);
     }
-    unsigned seed=f/540+side*1097u+who*413u;
-    int primary=bp_pick_front(score,-1,seed,3.1f);
+    unsigned seed=f/540+side*1097u;
+    int primary=native?(d->holder && !d->defend?d->slot:-1):bp_pick_front(score,-1,seed,3.1f);
+    if(native && d->holder && d->defend)rescue=d->slot;
     bp_force_sample(side,0,z,primary,primary<0?0:
         hypotf(bp_flags[primary].pos[0]-centreX,bp_flags[primary].pos[2]-centreZ),gap);
-    int other=bp_pick_front(score,primary,seed+43,2.6f);
+    int other=native?-1:bp_pick_front(score,primary,seed+43,2.6f);
     if(primary!=c->main || rescue!=c->rescue){
         if(primary!=c->main)c->since=f;
-        c->pending=1;
-        bot_log("command: side=%d chief=%d main=%d alternate=%d relief=%d predicted=%.3f",
-            side,who,primary,other,rescue,primary>=0?progress[primary]:0);
+        c->pending=!native;
+        bot_log("command: side=%d native=%d main=%d alternate=%d relief=%d predicted=%.3f",
+            side,native,primary,other,rescue,primary>=0?progress[primary]:0);
     }
     c->main=primary;c->other=other;c->rescue=rescue;
     c->objective=primary<0?NULL:bp_flags[primary].identity;
@@ -195,14 +290,20 @@ static void bp_strategy(void){
         }
         float deficit=(other-held)/(float)total;
 #ifdef BF_FIELD
+        bpl_review(side);
         bp_break_plan(side,total,held,other,z,cx/fmaxf(1,units),cz/fmaxf(1,units));
         bp_raid_update(side,z);
 #endif
-        if(!units)continue;
+        if(!units){
+#ifdef BF_FIELD
+            memset(bp_march[side],0,sizeof bp_march[side]);
+#endif
+            continue;
+        }
         bp_read_units(side);
         bf_logistics(side);
         bp_brief(side,z,other-held,cx/units,cz/units,progress);
-        BPCommand *chief=bp_command+side;
+        BPCommand *command=bp_command+side;
         for(int sq=1;sq<=32;sq++){
             BPIntent *o=&bp_orders[side][sq];int count=group[sq].count;
             if(!count){*o=(BPIntent){0};continue;}
@@ -216,7 +317,7 @@ static void bp_strategy(void){
                 float value=bp_front_value(z[k],deficit,d,a->state[side]==BP_TAKING,
                     a->state[side]==BP_CONTEST,group[sq].engineer,group[sq].ride,
                     a->identity==o->flag,f-o->since);
-                float direction=k==chief->main?22.f:k==chief->other?10.f:0;
+                float direction=k==command->main?(command->native?74.f:22.f):k==command->other?10.f:0;
                 value+=bp_force_score(side,sq,z[k],k,d,other-held);
 #ifdef BF_FIELD
                 value+=bp_siege_target(side,sq,k,z[k],o);
@@ -236,5 +337,8 @@ static void bp_strategy(void){
             }
             o->updated=f;a->assigned++;
         }
+#ifdef BF_FIELD
+        bp_march_plan(side);
+#endif
     }
 }

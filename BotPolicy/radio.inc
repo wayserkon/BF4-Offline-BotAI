@@ -8,6 +8,32 @@ static BRMove br_moves[MAX_BOTS];
 static unsigned br_team_msg[3],br_voice[3],br_next[3],br_human[3];
 static char *br_first[3];
 static int br_home[3];
+/* Metro's capture entities are interleaved with inactive slots. Identify
+   the three live flags by their recorded origins, not enumeration order. */
+static int br_label(int k){
+    if((unsigned)k>=32)return -1;
+#ifdef BF_FIELD
+    if(g_nav && !g_navBuilding && !strcmp(g_nav->level,"XP0_Metro_ConquestLarge0")){
+        static const float centres[][2]={{-197.793f,-528.641f},{-196.304f,-400.929f},{-184.620f,-283.316f}};
+        const float *p=bp_flags[k].pos;
+        for(int j=0;j<3;j++)if(hypotf(p[0]-centres[j][0],p[2]-centres[j][1])<6)return j;
+        return -1;
+    }
+#endif
+    return k<26?k:-1;
+}
+static char br_letter(int k){
+    int j=br_label(k);return j<0?'?':(char)('A'+j);
+}
+static int br_flag(int letter){
+    int found=-1;
+    for(int k=0;k<32 && k<g_flagN;k++)if(bp_flags[k].valid &&
+        g_flag[k]==bp_flags[k].identity && br_label(k)==letter){
+        if(found>=0)return -1;
+        found=k;
+    }
+    return found;
+}
 static void br_leaders(void){
     char *players[128];int n=all_players(players,128);
     if(n<0 || n>128)return;
@@ -28,7 +54,7 @@ static void br_leaders(void){
         for(int q=1;q<=32;q++)bp_captain[t][q]=br_squads[t][q].leader=pick[t][q];
     }
 }
-static int br_commander(char *p){
+static int br_captain(char *p){
     int side=player_team(p),sq=player_squad(p);
     return side>=1 && side<=2 && sq>0 && sq<=32 && br_squads[side][sq].leader==p;
 }
@@ -39,19 +65,18 @@ static int br_driver(char *p){
 /* This is the only route to visible AI messages. No global fallback.
    User-supplied chat text is never used as a command or echoed as a reply. */
 static void br_message(int team,int sq,int scope,int bot,const char *text,int reply){
-    if(team<1 || team>2 || scope==BR_DIRECT || sq<1 || sq>32)return;
+    if(team<1 || team>2 || scope==BR_DIRECT || (scope==BR_LOCAL && (sq<1 || sq>32)))return;
     if(bot>=0){
         if(bot>=H->botCount || player_team(H->bots[bot])!=team)return;
         if(scope==BR_LOCAL && player_squad(H->bots[bot])!=sq)return;
-        if(scope==BR_SIDE && bp_command[team].owner!=H->bots[bot] &&
-           !br_commander(H->bots[bot]) && !br_driver(H->bots[bot]))return;
+        if(scope==BR_SIDE && !br_captain(H->bots[bot]) && !br_driver(H->bots[bot]))return;
     }
     unsigned f=H->frame,*time=scope==BR_SIDE?br_team_msg+team:&br_squads[team][sq].spoken;
     if(*time && f-*time<(reply?65:scope==BR_SIDE?1080:480))return;
     *time=f;
     char line[120];
     if(bot>=0)snprintf(line,sizeof line,"[AI %d] %s",bot,text);
-    else snprintf(line,sizeof line,"[小队] %s",text);
+    else snprintf(line,sizeof line,scope==BR_SIDE?"[指挥官] %s":"[小队] %s",text);
     if(scope==BR_SIDE)chat_rcon("admin.say\t%s\tteam\t%d",line,team);
     else chat_rcon("admin.say\t%s\tsquad\t%d\t%d",line,team,sq);
 }
@@ -79,7 +104,7 @@ static int br_free(int i,int side){
 static int br_plan(char *p,BRCall c){
     int side=player_team(p),sq=player_squad(p),src=bot_index(p);
     if(side<1 || side>2 || sq<1 || sq>32 || !player_soldier(p))return 0;
-    int leader=br_commander(p),direct=c.scope==BR_DIRECT,support=c.action==BR_SUPPORT;
+    int leader=br_captain(p),direct=c.scope==BR_DIRECT,support=c.action==BR_SUPPORT;
     int rank=br_priority(src<0,leader,direct,support);
     if(src<0 && leader)rank+=4;
     c.scope=br_scope(direct,c.scope==BR_SIDE,leader,br_driver(p));
@@ -128,7 +153,7 @@ static int br_plan(char *p,BRCall c){
         if(src>=0){
             char line[92];
             if(support)snprintf(line,sizeof line,"交火吃紧，请求支援！");
-            else if(k>=0)snprintf(line,sizeof line,"一起进攻 %c 点！",'A'+k);
+            else if(k>=0)snprintf(line,sizeof line,"一起进攻 %c 点！",br_letter(k));
             else snprintf(line,sizeof line,"一起推进！");
             if(direct && player_squad(H->bots[first])==sq){
                 char mention[112];snprintf(mention,sizeof mention,"@%d %s",first,line);
@@ -136,7 +161,7 @@ static int br_plan(char *p,BRCall c){
             }else br_message(side,sq,c.scope,src,line,0);
             if(!support && !direct && f-br_voice[side]>240){bot_say(src,ORD_GO_GO_GO);br_voice[side]=f;}
         }else if(!support && k>=0 && !direct && player_squad(H->bots[first])==sq){
-            char line[90];snprintf(line,sizeof line,"收到，%d 人向 %c 点推进。",accepted,'A'+k);
+            char line[90];snprintf(line,sizeof line,"收到，%d 人向 %c 点推进。",accepted,br_letter(k));
             br_message(side,sq,BR_LOCAL,first,line,1);
         }
         br_ack(first,p,direct);

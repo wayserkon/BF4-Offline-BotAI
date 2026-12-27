@@ -389,7 +389,8 @@ static void br_ride_arrived(int,char *);""")
     before(4472,"        if(player_vehicle(H->bots[r->driver])==v && !r->leaveAt && coming)br_board_call(r->driver);")
     before(4736,"        if(br_only && H->bots[j]!=br_only)continue;")
     before(4743,"    if(best>=0)br_ack(best,caller,0);")
-    before(5817,"""    int byTeam=(unsigned char)*text==2;
+    before(5817,"""    int channel=(unsigned char)*text;
+    int byTeam=channel==3?1:channel==4?2:channel==2?-1:0;
     if(byTeam)text++;
     if(br_chat(who,text,byTeam) || text[0]=='@')return;""")
     before(2606,"""            int bf_kind=slot==0?2:1;

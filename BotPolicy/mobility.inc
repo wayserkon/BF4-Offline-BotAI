@@ -2,7 +2,8 @@
    successes and failures. No target is acquired by looking down a lane. */
 typedef struct {char *body;unsigned until;float goal,chosen,p[3];int ok,pose;} BPLane;
 static int bp_open_bearing(int i,char *so,float want,int guard,float *out){
-    static BPLane cache[2][MAX_BOTS];
+    static BPLane cache[3][MAX_BOTS];
+    if((unsigned)guard>2)return 0;
     BPLane *c=&cache[guard][i];
     float p[3];unsigned f=H->frame;
     if(!so || !safe_read(so+OFF_SOLDIER_POS,p,12) || !sane_pos(p) ||
@@ -10,13 +11,14 @@ static int bp_open_bearing(int i,char *so,float want,int guard,float *out){
     int pose=(int)rd32(so+OFF_SOLDIER_POSE);
     if(c->body==so && c->pose==pose && f<c->until && bp_metres(c->p,p)<1.2f &&
        fabsf(wrap_pi(c->goal-want))<.16f){*out=c->chosen;return c->ok;}
-    *c=(BPLane){.body=so,.pose=pose,.goal=want,.until=f+(guard?64:17)};
+    *c=(BPLane){.body=so,.pose=pose,.goal=want,.until=f+(guard==2?9:guard?64:17)};
     memcpy(c->p,p,12);
     float h=p[1]+(pose==2?.43f:pose==1?1.05f:1.55f);
-    for(int n=0;n<=(guard?8:4);n++){
+    for(int n=0;n<=(guard==2?0:guard?6:4);n++){
         float yaw=want+((n+1)/2)*.39f*((n+i)&1?1:-1);
-        float x=sinf(yaw),z=cosf(yaw),r=guard?10.f:5.f;
-        float a[]={p[0]+.35f*x,h,p[2]+.35f*z},b[]={p[0]+r*x,h,p[2]+r*z};
+        float x=sinf(yaw),z=cosf(yaw),r=guard==1?10.f:5.f;
+        /* A wall can be closer than the old 35 cm origin offset. */
+        float a[]={p[0],h,p[2]},b[]={p[0]+r*x,h,p[2]+r*z};
         if(ray_hit(a,b,NULL,NULL))continue;
         *out=c->chosen=yaw;c->ok=1;
         if(n && guard)bot_log("lane: redirect b=%d offset=%d",i,n);
@@ -27,8 +29,17 @@ static int bp_open_bearing(int i,char *so,float want,int guard,float *out){
 static void bp_guard_lane(int i,char *so,BotDrive *d,const float *pos){
     float *q=g_aimPt[i],dx=q[0]-pos[0],dz=q[2]-pos[2],yaw;
     unsigned f=H->frame;
-    int cover=bp_sheltered(i,pos,atan2f(dx,dz));
     BPReact *b=bp_react+i;
+    int risk=bp_since_hit(i)<110 || (b->dangerAt && f-b->dangerAt<120) ||
+        (b->heard && f-b->heard<65) || (bp_team[i].reported && f-bp_team[i].reported<100);
+    if(!risk && g_perchK[i]<0){
+        /* No contact at the capture spot. Let the sector picker advance
+           instead of aiming along a stale or random guard bearing. */
+        g_aimPtOn[i]=d->aimOn=0;
+        if(g_secUntil[i]>f+14)g_secUntil[i]=f+14;
+        return;
+    }
+    int cover=bp_sheltered(i,pos,atan2f(dx,dz));
     unsigned cap=bp_since_hit(i)<90?22:cover?144+13*(i%7):48+5*(i%6);
     if(!b->guardAt || f-b->guardAt>=25){
         b->guardAt=f;

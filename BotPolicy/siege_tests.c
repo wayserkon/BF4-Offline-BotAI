@@ -2,6 +2,41 @@
 #include <stdio.h>
 #define CHECK(test) do{if(!(test)){fprintf(stderr,"siege line %d: %s\n",__LINE__,#test);return 1;}}while(0)
 int main(void){
+    {
+        BPLCoverage c={0};
+        float p[]={30,0,15},q[]={45,0,16};
+        CHECK(bpl_passage(p,q,100)==5 && bpl_passage(q,p,100)<0);
+        CHECK(bpl_open(&c,5,180) && !bpl_open(&c,5,360));
+        CHECK(bpl_covered(&c,2,400) && !bpl_covered(&c,0,400));
+        CHECK(!bpl_covered(&c,2,1800) && bpl_open(&c,5,1800));
+        p[1]=q[1]=-4;CHECK(bpl_passage(p,q,100)==2);
+        p[1]=q[1]=4;CHECK(bpl_passage(p,q,100)==8);
+        p[2]=q[2]=-17;CHECK(bpl_passage(p,q,100)==6);
+        p[2]=q[2]=2;CHECK(bpl_passage(p,q,100)==7);
+        q[0]=81;CHECK(bpl_passage(p,q,100)<0);
+        CHECK(bpl_reward(.5f,1,.5f,1,1)>bpl_reward(.5f,1,.5f,1,0));
+        CHECK(bpl_reward(0,1,0,0,1)==bpl_reward(0,1,0,0,0));
+        CHECK(bpl_reward(1,1,1,0,0)>bpl_reward(.1f,.3f,.1f,1,1));
+        BFRouter arms[3];float x[BF_DIM]={1,.5f,.8f};
+        for(int j=0;j<3;j++)bf_router_reset(arms+j);
+        for(int j=0;j<24;j++)for(int k=0;k<3;k++)CHECK(bf_learn(arms+k,x,k==2?.89f:.13f));
+        int picked[3]={0};
+        for(int j=0;j<1000;j++)picked[bpl_draw(arms,3,x,bf_mix(j))]++;
+        CHECK(picked[0] && picked[1] && picked[2]>600);
+    }
+    {
+        BPWave groups[33]={0};signed char wing[33]={0};float lateral[33]={0};
+        groups[1]=groups[2]=groups[3]=(BPWave){.n=4,.odds=3};
+        lateral[2]=-40;lateral[3]=48;
+        bp_march_wings(groups,lateral,wing,10);
+        CHECK(!wing[1] && wing[2]==-1 && wing[3]==1);
+        bp_march_wings(groups,lateral,wing,99);
+        CHECK(!wing[1] && wing[2]==-1 && wing[3]==1);
+        groups[2].n=0;bp_march_wings(groups,lateral,wing,20);
+        CHECK(!wing[1] && !wing[2] && wing[3]==1);
+        groups[1].n=0;bp_march_wings(groups,lateral,wing,31);
+        CHECK(!wing[1] && !wing[2] && !wing[3]);
+    }
     CHECK(!bp_raid_sector(15,0,1) && !bp_raid_sector(4,3.5f,1));
     CHECK(!bp_raid_sector(10,1,0) && bp_raid_sector(10,1,1) && bp_raid_sector(4,1,0));
     CHECK(bp_raid_duration(50)==2160 && bp_raid_duration(215)>3600 && bp_raid_duration(450)==4800);
@@ -52,7 +87,7 @@ int main(void){
     float urgent=bp_advance_odds(95,0,0,90,1,3,0,2);
     CHECK(urgent>.55f && urgent<1 && urgent>bp_advance_odds(43,1,0,90,8,8,4,2));
     BPWave wave[33]={0};
-    for(int q=1;q<=7;q++)wave[q]=(BPWave){4,q==2,q==2?3.8f:1.5f};
+    for(int q=1;q<=7;q++)wave[q]=(BPWave){.n=4,.smoke=q==2,.odds=q==2?3.8f:1.5f};
     unsigned char roles[33]={0};
     for(unsigned seed=0;seed<80;seed++){
         bp_wave_roles(wave,roles,.96f,2,seed);

@@ -34,7 +34,7 @@ static void bf_backup(int t,int sq,BFShortage *gap){
         BPTeam *s=bp_team+i;BotDrive *d=DRIVE(i);
         if(!player_soldier(pl))return; /* wait for the next natural spawn */
         if(k!=3 || !s->mobile || s->body!=player_soldier(pl) || pl==bp_captain[t][sq] ||
-           pl==bp_command[t].owner || bf_owner_role[i]!=pl || f-bp_spawned[i]<1800 ||
+           bf_owner_role[i]!=pl || f-bp_spawned[i]<1800 ||
            f-bf_changed[i]<1800 || bp_since_hit(i)<900 || d->manual || d->enemy ||
            g_reviving[i] || g_boardUntil[i] || g_giveOn[i] || g_placeAt[i] || g_gliding[i] ||
            g_pickPack[i] || g_hold[i] || player_vehicle(pl))continue;

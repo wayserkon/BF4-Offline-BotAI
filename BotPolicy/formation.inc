@@ -30,6 +30,13 @@ static BPChoice bpf_context(int i,int j,const float *p,float hp,float height,flo
     float x[]={c.x[1],c.x[2],c.x[3],c.x[4],c.x[5],c.x[6],c.x[7],c.x[8],
         bf_unit(nearby/4.f),a->medic || b->medic,bf_unit(1-fabsf(height)*.045f),split};
     c.prior=bpf_prior(x);
+#if defined(BP_ADVISOR) && defined(BF_FIELD)
+    if(a->team==b->team && a->squad==b->squad && (unsigned)(a->team-1)<2 && (unsigned)(a->squad-1)<32){
+        BPCorridor *leg=&bp_march[a->team][a->squad];
+        if(leg->epoch && H->frame-leg->epoch<=540 && leg->goal==bp_strategy_goal(a->team,a->squad))
+            c.prior+=.15f*leg->join;
+    }
+#endif
 #if BPF_PAIRED
     c.prior+=.4f*(BPF_RETURN(join,c.x)-BPF_RETURN(split,c.x));
 #endif

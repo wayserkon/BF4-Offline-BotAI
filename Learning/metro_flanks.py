@@ -179,7 +179,7 @@ def events(lines, offset, duration, limit=None):
     return windows, lanes, pitch, supplies
 
 
-def crossings(tracks, team, periods, first=.38, second=.58):
+def crossings(tracks, team, periods, first=.38, second=.58, on_cut=None):
     _, x0, z0 = HOME[team]
     dx, dz = B[0]-x0, B[2]-z0
     length = math.hypot(dx, dz)
@@ -189,6 +189,15 @@ def crossings(tracks, team, periods, first=.38, second=.58):
     def record(side, stage, slot):
         totals[side][stage] += 1
         unique[side, stage].add(slot)
+
+    # Optional observer for metro_coverage. Report the actual band at this
+    # cut, while the original totals below remain grouped by the first cut.
+    def observe(stage, at, cut):
+        fraction = (at-old)/(along-old)
+        when = prev[2]+(sec-prev[2])*fraction
+        height = prev[3][1]+(y-prev[3][1])*fraction
+        lane = SIDES[2 if cut >= width else 0 if cut <= -width else 1]
+        on_cut(stage, slot, life, when, lane, cut, height)
 
     for slot, rows in tracks.items():
         prev = None
@@ -211,6 +220,8 @@ def crossings(tracks, team, periods, first=.38, second=.58):
                     sign = 1 if cut >= width else -1 if cut <= -width else 0
                     side = SIDES[sign+1]
                     record(side, 'first', slot)
+                    if on_cut:
+                        observe('first', first, cut)
                     stage = 1
                 if stage == 1 and old < second <= along:
                     cut = edge+(lateral-edge)*(second-old)/(along-old)
@@ -218,6 +229,8 @@ def crossings(tracks, team, periods, first=.38, second=.58):
                     record(side, 'advance', slot)
                     if same:
                         record(side, 'same', slot)
+                    if on_cut:
+                        observe('second', second, cut)
                     stage = 2
                 if stage == 2 and math.hypot(x-B[0], z-B[2]) <= 30 and abs(y-B[1]) <= 2.5:
                     record(side, 'B', slot)

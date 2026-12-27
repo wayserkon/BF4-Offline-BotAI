@@ -4,6 +4,7 @@
 #include "siege_weights.h"
 
 #include "siege_roles.h"
+#include "lane_policy.h"
 typedef struct {unsigned last, since; float level;} BPSiege;
 
 /* A different floor can be within the same horizontal capture radius. */
@@ -103,7 +104,7 @@ static inline int bp_pass_contact(float drive,float distance,float alignment,int
     return draw%1000<1000*pass;
 }
 
-typedef struct {int n,smoke;float odds;} BPWave;
+typedef struct {int n,smoke;float odds,value[3];} BPWave;
 /* Select a mobile squad for each side before balancing the remaining headcount.
    Existing orders and physical position discourage mid-wave crossings. */
 static inline void bp_wave_wings(const BPWave *wave,const unsigned char *roles,
@@ -118,7 +119,7 @@ static inline void bp_wave_wings(const BPWave *wave,const unsigned char *roles,
         for(int q=1;q<=32;q++)if(!done[q] && wave[q].n && roles[q]>=BP_SPLIT){
             float reach=wave[q].odds/wave[q].n;
             float loc=fmaxf(-1,fminf(1,lateral[q]/(18*wave[q].n)));
-            float score=sign*(.82f*loc+.38f*old[q])+.32f*reach+
+            float score=sign*(.82f*loc+.38f*old[q])+.32f*reach+wave[q].value[sign+1]+
                 .058f*fminf(wave[q].n,4)+.08f*(roles[q]==BP_RAID)+
                 .15f*(bf_mix(seed+q*331u)%1000)*.001f;
             if(score>merit){merit=score;best=q;}
@@ -127,6 +128,38 @@ static inline void bp_wave_wings(const BPWave *wave,const unsigned char *roles,
         if(j>=2 && lateral[best]*sign< -14*wave[best].n){side^=1;sign=-sign;}
         wing[best]=(signed char)sign;done[best]=1;count[side]+=wave[best].n;
     }
+}
+/* Ordinary approaches share one physical leg, even if some squads are
+   heading for the next flag beyond it. Retain the centre and both wings
+   without giving healthy teams any of the siege bonuses. */
+static inline void bp_march_wings(const BPWave *wave,const float *lateral,
+                                  signed char *wing,unsigned seed){
+    unsigned char roles[33]={0};
+    int n=0;
+    for(int q=1;q<=32;q++)if(wave[q].n){roles[q]=BP_SPLIT;n++;}
+    int centre=n?(n+2)/3:0;
+    for(int j=0;j<centre;j++){
+        float best=-INFINITY;int anchor=0;
+        for(int q=1;q<=32;q++)if(roles[q]){
+            float score=wave[q].value[1]+.08f*fminf(5,wave[q].n)-fabsf(lateral[q]/wave[q].n)*.05f
+                      -.76f*!!wing[q]+.12f*(bf_mix(seed+q*131u)%1000)*.001f;
+            if(score>best){anchor=q;best=score;}
+        }
+        roles[anchor]=0;
+    }
+    /* If only one flank is available, keep it on its current side. */
+    if(n-centre==1){
+        for(int q=1;q<=32;q++)if(roles[q]){
+            int sign=wing[q];
+            if(fabsf(lateral[q])>5*wave[q].n)sign=lateral[q]>0?1:-1;
+            if(!sign){
+                float prob=bf_unit(.5f+.65f*(wave[q].value[2]-wave[q].value[0]));
+                sign=bf_mix(seed+q)%1000<1000*prob?1:-1;
+            }
+            memset(wing,0,33);wing[q]=(signed char)sign;return;
+        }
+    }
+    bp_wave_wings(wave,roles,lateral,wing,seed);
 }
 /* Keep one squad on the front. Rank mobile squads once per wave. */
 static inline void bp_wave_roles(const BPWave *wave,unsigned char *roles,float level,

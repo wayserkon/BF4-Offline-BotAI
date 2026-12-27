@@ -2,7 +2,7 @@
 typedef struct {
     BPSiege pressure;
     unsigned wave;
-    int front,deep;
+    int front,deep,isolated;
     float origin[3];
     unsigned char role[33];
     signed char wing[33];
@@ -22,6 +22,10 @@ static void bp_siege_reset(void){
     memset(bp_rush,0,sizeof bp_rush);
     memset(bp_raids,0,sizeof bp_raids);
     memset(bp_orders,0,sizeof bp_orders);
+    memset(bp_march,0,sizeof bp_march);
+    bpl_reset();
+    memset(bp_command,0,sizeof bp_command);
+    memset(bp_directive,0,sizeof bp_directive);
 }
 static float bp_siege_level(int team){
     if(team<1 || team>2 || !g_brain || g_flagN<2)return 0;
@@ -233,7 +237,7 @@ static void bp_break_plan(int t,int total,int held,int enemy,BPFront *z,float cx
                -6*z[k].opponents-10*z[k].armor-3*z[k].infantry;
         if(v>value){value=v;deep=k;}
     }
-    int fresh=!b->wave || f-b->wave>=1080 || old<.18f || (old<.55f && level>=.55f) ||
+    int fresh=!b->wave || f-b->wave>=1080 || b->isolated!=(!held) || old<.18f || (old<.55f && level>=.55f) ||
         !(valid&(1u<<b->front)) ||
         (b->deep>=0?!(valid&(1u<<b->deep)):deep>=0);
     int anchor=0,port=0,star=0,groups=0;
@@ -241,15 +245,30 @@ static void bp_break_plan(int t,int total,int held,int enemy,BPFront *z,float cx
         anchor+=b->role[q]==BP_FRONT;port+=b->wing[q]<0;star+=b->wing[q]>0;groups++;
     }
     if(fresh || !anchor || (groups>=3 && (!port || !star))){
-        if(!b->wave){
+        if(!b->wave || b->front!=front || b->isolated!=(!held)){
             b->origin[0]=cx;b->origin[1]=bp_flags[front].pos[1];b->origin[2]=cz;
             int most=0;
             for(int k=0;k<32;k++)if(bp_flags[k].valid && !(valid&(1u<<k)) &&
                 bp_flags[k].friends[t]>most){
                 most=bp_flags[k].friends[t];memcpy(b->origin,bp_flags[k].pos,12);
             }
+            /* Once the last flag changes hands the centroid may sit
+               inside its capture radius. Recover a usable approach axis
+               from the rear group on our side of the contested flag. */
+            if(!held && deep>=0){
+                const float *p=bp_flags[front].pos,*g=bp_flags[deep].pos;
+                float dx=g[0]-p[0],dz=g[2]-p[2],len=fmaxf(1,hypotf(dx,dz));
+                int n=0;float rear[3]={0};
+                for(int i=0;i<H->botCount;i++)if(next[i]==front){
+                    const float *a=bp_team[i].position;
+                    float x=a[0]-p[0],z=a[2]-p[2],d=-(x*dx+z*dz)/len;
+                    if(d<39 || d>160 || fabsf(x*dz-z*dx)>len*48)continue;
+                    n++;for(int j=0;j<3;j++)rear[j]+=a[j];
+                }
+                if(n>=2)for(int j=0;j<3;j++)b->origin[j]=rear[j]/n;
+            }
         }
-        b->wave=f;b->front=front;b->deep=deep;
+        b->wave=f;b->front=front;b->deep=deep;b->isolated=!held;
         bp_wave_roles(squads,b->role,level,targets,f+t*379u);
         float lateral[33]={0};
         const float *goal=bp_flags[front].pos;
@@ -286,6 +305,10 @@ static float bp_siege_target(int t,int sq,int k,BPFront z,const BPIntent *o){
     BPBreakout *b=bp_breakout+t;
     int goal=role==BP_RAID?b->deep:b->front;
     float bias=role==BP_SPLIT?14:role==BP_RAID?66:55;
+    /* Support the first foothold until it actually changes hands.
+       Leave raiders free to create a second front. */
+    if(b->isolated && role==BP_SPLIT && k==b->front)
+        bias+=fmaxf(0,38.f-8*z.assigned-2*z.infantry);
     float prior=o->flag==g_flag[k] && o->since>=b->wave?18:0;
     /* Reserve enough pressure on the near point despite the normal penalty
        for several squads attacking the same flag. Side routes remain free. */

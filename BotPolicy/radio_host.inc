@@ -26,9 +26,32 @@ static void br_cancel(char *p,int target){
     for(int k=1;k<=2;k++)if(bf_ticket[k].client==p &&
        (target<0 || bf_ticket[k].last==target))bf_ticket[k]=(BFTicket){0};
 }
+/* Only the server's team channel plus a fresh role and matching sender
+   can originate a strategic order. A commander need not have a soldier. */
+static int br_directive(const char *who,const char *text,int t){
+    if(!bp_occupied(t) || !bp_holder[t] || bp_holder[t]!=bp_call_sign(who))return 0;
+    BRCall c={.scope=BR_SIDE,.target=-1};
+    if(!br_parse(text,&c))return 0;
+    if(c.action==ORD_NEGATIVE){
+        bp_directive[t]=(BPDirective){0};
+        br_message(t,0,BR_SIDE,-1,"已取消队伍指令。",1);return 1;
+    }
+    if(c.action!=ORD_GO_GO_GO && c.action!=BR_DEFEND)return 0;
+    int k=c.flag<0?-1:br_flag(c.flag),defend=c.action==BR_DEFEND;
+    if(k<0 || !!(flag_ours(k,t) || bp_guarded(k,t))!=defend){
+        br_message(t,0,BR_SIDE,-1,"请指定可攻占的目标或需要回防的己方据点。",1);return 1;
+    }
+    bp_directive[t]=(BPDirective){bp_holder[t],H->frame+1800,bp_flags[k].identity,k,defend};
+    char line[96];
+    snprintf(line,sizeof line,"%c 点%s。",br_letter(k),defend?"受威胁时优先回援":"列为主攻方向");
+    br_message(t,0,BR_SIDE,-1,line,1);
+    bot_log("command: directive team=%d flag=%d defend=%d",t,k,defend);
+    return 1;
+}
 static int br_chat(const char *who,const char *text,int teamChannel){
     if(!text || (*text!='!' && *text!='@'))return 0;
     const char *arg=br_spaces(text+(*text=='!'));
+    if(*text=='!' && br_directive(who,arg,teamChannel))return 1;
     char *p=find_player_by_name(who);
     if(!p || bot_index(p)>=0)return *arg=='@';
     int side=player_team(p),sq=player_squad(p);
@@ -40,12 +63,14 @@ static int br_chat(const char *who,const char *text,int teamChannel){
         if(c.target<0){br_message(side,sq,BR_LOCAL,-1,"未找到指定友军，请用 !sq 查看编号。",1);return 1;}
     }
     if(!br_parse(arg,&c))return c.scope==BR_DIRECT;
+    if(c.action==BR_DEFEND)return 1;
+    if(c.flag>=0 && (c.flag=br_flag(c.flag))<0)return 1;
     if(c.action==BR_LIST){
         char list[110]="小队成员";int n=(int)strlen(list);
         for(int j=0;j<H->botCount && n<87;j++)if(player_team(H->bots[j])==side &&
            player_squad(H->bots[j])==sq)
             n+=snprintf(list+n,sizeof list-n," @%d%s%s",j,
-                (const char *[]){"医","工","援","侦"}[BOT_CLASS(j)&3],br_commander(H->bots[j])?"*":"");
+                (const char *[]){"医","工","援","侦"}[BOT_CLASS(j)&3],br_captain(H->bots[j])?"*":"");
         br_message(side,sq,BR_LOCAL,-1,list,1);return 1;
     }
     if(c.action==ORD_NEGATIVE){br_cancel(p,c.target);return 1;}
@@ -87,11 +112,11 @@ static int br_order(int k){
     int i=e->to?bot_index(e->to):-1,t=player_team(p);
     if(t<1 || t>2)return 1;
     int player=bot_index(p)<0;
-    if(player && br_commander(p) && (e->type==ORD_GO_GO_GO || e->type==ORD_NEGATIVE))i=-1;
+    if(player && br_captain(p) && (e->type==ORD_GO_GO_GO || e->type==ORD_NEGATIVE))i=-1;
     if(i>=0 && player_team(e->to)!=t)return 1;
     if(i>=0)br_only=e->to;
     if(e->type==ORD_GO_GO_GO){
-        int goal=player && br_commander(p)?br_facing(p):-1;
+        int goal=player && br_captain(p)?br_facing(p):-1;
         int count=br_plan(p,(BRCall){ORD_GO_GO_GO,i>=0?BR_DIRECT:BR_LOCAL,goal,i});
         if(player && !count)br_message(t,player_squad(p),BR_LOCAL,-1,"队友暂时无法转进。",1);
         return 1;
@@ -124,7 +149,7 @@ static void br_ride_arrived(int i,char *caller){
 static void br_player_support(int t){
     static char *body[3];static float previous[3];static unsigned after[3];
     char *p=br_first[t];
-    if(!p || !bf_member(p) || !br_commander(p) || player_vehicle(p)){body[t]=NULL;return;}
+    if(!p || !bf_member(p) || !br_captain(p) || player_vehicle(p)){body[t]=NULL;return;}
     char *so=player_soldier(p);
     if(!so){body[t]=NULL;return;}
     float hp=soldier_health(so);
@@ -138,18 +163,17 @@ static void br_tick(void){
     if(f%15 || !g_brain)return;
     for(int t=1;t<=2;t++){
         BPCommand *c=bp_command+t;
-        if(!c->pending || !c->owner || c->slot<0 || c->slot>=H->botCount ||
-           H->bots[c->slot]!=c->owner || player_team(c->owner)!=t || !player_soldier(c->owner) ||
+        if(!c->pending || !c->ready || c->native || bp_occupied(t) ||
            (c->announced && f-c->announced<1800) || (br_team_msg[t] && f-br_team_msg[t]<1080))continue;
         char line[100];
         if(c->rescue>=0 && c->main>=0)
-            snprintf(line,sizeof line,"主帅：主攻 %c，附近友军回援 %c。",'A'+c->main,'A'+c->rescue);
+            snprintf(line,sizeof line,"主攻 %c，附近友军回援 %c。",br_letter(c->main),br_letter(c->rescue));
         else if(c->main>=0 && c->other>=0)
-            snprintf(line,sizeof line,"主帅：主攻 %c，分兵牵制 %c。",'A'+c->main,'A'+c->other);
-        else if(c->main>=0)snprintf(line,sizeof line,"主帅：集中进攻 %c 点。",'A'+c->main);
-        else if(c->rescue>=0)snprintf(line,sizeof line,"主帅：就近回援 %c 点。",'A'+c->rescue);
+            snprintf(line,sizeof line,"主攻 %c，分兵牵制 %c。",br_letter(c->main),br_letter(c->other));
+        else if(c->main>=0)snprintf(line,sizeof line,"集中进攻 %c 点。",br_letter(c->main));
+        else if(c->rescue>=0)snprintf(line,sizeof line,"就近回援 %c 点。",br_letter(c->rescue));
         else {c->pending=0;continue;}
-        br_message(t,player_squad(c->owner),BR_SIDE,c->slot,line,0);
+        br_message(t,0,BR_SIDE,-1,line,0);
         if(br_team_msg[t]==f){c->announced=f;c->pending=0;}
     }
     br_player_support(1);br_player_support(2);

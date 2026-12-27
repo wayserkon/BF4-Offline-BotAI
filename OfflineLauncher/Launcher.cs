@@ -379,10 +379,12 @@ internal sealed class Launcher : Form
     }
     void UpdateSide(){
         bool ready=match!=null && match.Ready;
-        swap.Visible=ready;sideNote.Visible=!ready;
-        side.Enabled=match==null || (ready && !match.Changing);
+        bool commander=ready && match.Side.Commanders.Local;
+        swap.Visible=ready && !commander;sideNote.Visible=!ready || commander;
+        sideNote.Text=commander?"指挥期间暂停选边":"入服后自动应用";
+        side.Enabled=match==null || (ready && !match.Changing && !commander);
         int team=ready?match.Side.Current:0, target=side.SelectedIndex;
-        sideTitle.Text=team==0?"玩家选边":"当前 "+team+" 队";
+        sideTitle.Text=commander?team+" 队指挥官":team==0?"玩家选边":"当前 "+team+" 队";
         if(!ready)return;
         bool same=match.Side.Wanted==target;
         swap.Enabled=side.Enabled && !(same && (target==0 || target==team || match.Side.Moving));

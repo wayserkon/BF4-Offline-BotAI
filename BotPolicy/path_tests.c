@@ -21,16 +21,33 @@ static int trial(const char *path){
     }
     if(!strcmp(g->level,"XP0_Metro_ConquestLarge0")){
         const float flags[][3]={{-197.79f,64.69f,-528.64f},{-196.30f,64.62f,-400.93f},{-184.62f,59.26f,-283.32f}};
-        for(int i=0;i<=2;i+=2)for(int sign=-1;sign<=1;sign+=2){
-            const float *from=flags[i],*to=flags[1];
+        for(int dir=0;dir<4;dir++)for(int sign=-1;sign<=1;sign+=2){
+            int i=dir%2?1:dir,j=dir%2?dir-1:1;
+            const float *from=flags[i],*to=flags[j];
             BPNPath route={.start=nav_nearest_node(g,from[0],from[1],from[2]),
                            .end=nav_nearest_node(g,to[0],to[1],to[2])};
-            BPAFront assault={.enabled=1,.role=BP_SPLIT,.siege=1,.wing=bpn_wing(from,to,sign)};
+            BPAFront assault={.enabled=1,.wing=bpn_wing(from,to,sign)};
             int count=bpa_plan(&m,&route,&assault,&scratch);
-            printf("Metro from %d wing %d used %d steps %d gate %.1f %.1f %.1f\n",i,sign,assault.wingUsed,count,
+            printf("Metro %c->%c wing %d used %d steps %d gate %.1f %.1f %.1f\n",'A'+i,'A'+j,sign,assault.wingUsed,count,
                    assault.point[0],assault.point[1],assault.point[2]);
             REQUIRE(count>5 && route.nodes[count-1]==route.end && !route.leg && !route.swam);
             REQUIRE(assault.wingUsed==sign && bpn_lateral(&assault.wing,assault.point)>9);
+            /* Replan at the first fork with the original squad axis. */
+            BPNPath renewed={.start=route.nodes[count/3],.end=route.end};
+            int length=bpa_plan(&m,&renewed,&assault,&scratch);
+            REQUIRE(length>4 && renewed.nodes[length-1]==route.end && assault.wingUsed==sign);
+            if(i==1 && j==2 && sign==1 && bpn_metro_grid(g)){
+                /* The outer stair descends from B. Check this direction
+                   independently; the reverse links are not equivalent. */
+                assault.roll=85;
+                int outer=bpa_plan(&m,&route,&assault,&scratch),lower=0;
+                REQUIRE(outer>4 && route.nodes[outer-1]==route.end && assault.wingUsed==sign);
+                for(int k=0;k<outer;k++){
+                    float p[3];bpn_pos(&m,route.nodes[k],p);
+                    lower+=p[0]>-172 && p[1]<61 && p[2]>-381 && p[2]<-325;
+                }
+                REQUIRE(lower>=16);
+            }
         }
     }
     int lower=0,up=0,escape=0;
@@ -166,6 +183,17 @@ static int test_low_lips(void){
     return 0;
 }
 int main(int argc,char **argv){
+    {
+        float home[]={0,0,-60},front[]={0,0,0},deep[]={0,0,125};
+        float entry[]={8,0,-48},past[]={11,0,15},exit[]={6,0,111};
+        BPNWing a=bpn_wing(home,front,1),b=bpn_wing(front,deep,1);
+        REQUIRE(!bpn_next_leg(&a,&b,entry));
+        REQUIRE(bpn_next_leg(&a,&b,front) && bpn_next_leg(&a,&b,past));
+        REQUIRE(!bpn_next_leg(&a,&b,exit));
+        BPNWing empty={0};REQUIRE(bpn_next_leg(&empty,&b,past));
+        b.sign=-1;REQUIRE(!bpn_next_leg(&a,&b,front));
+        b=bpn_wing(front,home,1);REQUIRE(!bpn_next_leg(&a,&b,front));
+    }
     REQUIRE(!test_low_lips());
     REQUIRE(!test_crossings());
     BPNCell road[17*5*6]={0};
@@ -248,6 +276,15 @@ int main(int argc,char **argv){
         split.role=BP_FRONT;
         REQUIRE(bpa_plan(&hub,&ar,&split,&scratch)==17 && !split.wingUsed);
     }
+    /* A brief sideways jog followed by the original central lane is not
+       a flank, even when three consecutive nodes were outside the gate. */
+    BPNPath early={.nodes={408,306,204,102,0,6,12,114,216,318,420,426,432,438,444,450,
+                            456,462,468,474,480,486,492,498,504}};
+    BPNWing axis=bpn_wing((float[]){0,0,8},(float[]){32,0,8},1);
+    REQUIRE(!bpa_wing_gate(&hub,&early,25,&axis,0,32));
+    BPAFront regular={.enabled=1,.wing=axis};
+    ar=(BPNPath){.start=408,.end=504,.count=1,.blocks={{16,0,0,1}}};
+    REQUIRE(bpa_plan(&hub,&ar,&regular,&scratch)==17 && !regular.wingUsed);
     BPLTrail circle={0},run={0},stairs={0},guard={0};
     BPNWatch watch={0},climb={0};
     float low[]={0,0,0},high[]={2,1.7f,0};

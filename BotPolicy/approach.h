@@ -11,7 +11,7 @@ typedef struct {
        as well as its own entrance, not a fixed world-space steering order. */
     float siege,blocked[3];
     int role,side,squad,goal;
-    unsigned keepUntil;
+    unsigned keepUntil,epoch;
     BPNWing wing;
     int wingUsed;
 } BPAFront;
@@ -86,31 +86,49 @@ static int bpa_turnback(const BPNMap *m,const BPNPath *path,int count){
     }
     return 0;
 }
-/* Try the squad's side before the short local detour. A point six metres
-   from a crowded gate may lead right back into the same line of fire.
-   Require several connected steps on the intended side before accepting. */
+/* Count forward distance, not nodes: a staircase, sideways walk or loop
+   beside the first fork must not qualify as a sustained flank. Evaluate
+   only the remaining leg when a path is refreshed halfway through. */
+static int bpa_wing_gate(const BPNMap *m,const BPNPath *path,int count,
+                         const BPNWing *axis,float here,float end){
+    float begin=fmaxf(0,here),finish=fminf(axis->length,end);
+    if(finish-begin<8)return 0;
+    float limit=finish-fminf(16,.22f*(finish-begin));
+    float target=begin+.38f*(limit-begin),progress=begin,covered=0,last=begin;
+    float best=INFINITY;
+    int run=0,gate=0;
+    for(int k=1;k<count-1;k++){
+        float p[3];bpn_pos(m,path->nodes[k],p);
+        float along=bpn_forward(axis,p),side=bpn_lateral(axis,p);
+        float next=fminf(limit,along),gain=fmaxf(0,next-progress);
+        progress=fmaxf(progress,next);
+        if(side<axis->width*.30f || along<begin || along>finish-3){run=0;continue;}
+        if(gain>0){covered+=gain;last=next;}
+        if(++run<3 || side<axis->width*.38f)continue;
+        float score=fabsf(along-target)+.18f*fabsf(side-axis->width);
+        if(score<best){best=score;gate=k;}
+    }
+    if(covered<.42f*(limit-begin) || last<begin+.74f*(limit-begin))return 0;
+    return gate;
+}
+/* Try the squad's side before the short local detour. Role zero is an
+   ordinary march. A front squad keeps the centre during a breakout. */
 static int bpa_wing_path(const BPNMap *m,BPNPath *a,int n,BPAFront *s,BPNWork *w){
     const BPNWing *axis=&s->wing;
-    if(!axis->sign || s->role<BP_SPLIT || n<8)return 0;
+    if(!axis->sign || (s->role && s->role<BP_SPLIT) || n<8)return 0;
     float start[3],end[3];
     bpn_pos(m,a->start,start);bpn_pos(m,a->end,end);
     float here=bpn_forward(axis,start);
     if(here>axis->length-12 || bpn_forward(axis,end)<here+9 ||
        (here>8 && bpn_lateral(axis,start)<-.48f*axis->width))return 0;
     BPNPath path=*a;
-    int count=bpn_search(m,&path,w,axis);
-    if(count<5 || path.swam || path.leg || count>n+34 || count>n*1.65f+4 ||
+    BPNWing route=*axis;
+    route.outside=!s->role && !s->anchor && s->roll>=75 && axis->length>=80 &&
+                  here>=-8 && start[1]-end[1]>=3;
+    int count=bpn_search(m,&path,w,&route);
+    if(count<5 || path.swam || path.leg || count>n+(route.outside?40:34) || count>n*1.65f+4 ||
        bpa_turnback(m,&path,count))return 0;
-    int run=0,gate=0;
-    float best=INFINITY;
-    for(int k=1;k<count-1;k++){
-        float p[3];bpn_pos(m,path.nodes[k],p);
-        float along=bpn_forward(axis,p),side=bpn_lateral(axis,p);
-        if(side<axis->width*.38f || along<0 || along>axis->length-4){run=0;continue;}
-        if(++run<3)continue;
-        float score=fabsf(along-fmaxf(.38f*axis->length,here+9))+.18f*fabsf(side-axis->width);
-        if(score<best){best=score;gate=k;}
-    }
+    int gate=bpa_wing_gate(m,&path,count,axis,here,bpn_forward(axis,end));
     if(!gate)return 0;
     BPAGate chosen=bpa_sample(m,path.nodes[gate],gate,s,end[1]);
     if(chosen.risk>=2.7f && s->risk<.5f && chosen.allies>=3)return 0;

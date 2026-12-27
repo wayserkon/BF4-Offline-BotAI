@@ -1,12 +1,32 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
+
+// Only valid after a complete two-team RCON roster. Never retain the names.
+internal struct CommanderSeats {
+    internal int Mask;
+    internal uint First,Second;
+    internal bool Local;
+
+    // chat.c queues who[64]. A truncated or undecodable name cannot identify a sender.
+    internal static uint NameHash(string name){
+        if(String.IsNullOrWhiteSpace(name) || name.Length>63 || name.IndexOf('\0')>=0 ||
+           name.IndexOf('\ufffd')>=0)return 0;
+        var bytes=Encoding.UTF8.GetBytes(name);
+        if(bytes.Length>63)return 0;
+        uint hash=2166136261u;
+        foreach(byte b in bytes)hash=unchecked((hash^b)*16777619u);
+        return hash;
+    }
+}
 
 // Match the launcher's nickname, never the first player or a bot's faction suffix.
 internal sealed class TeamChoice {
     public int Wanted {get;private set;}
     public int Current {get;private set;}
     public bool Pending {get;private set;}
+    internal CommanderSeats Commanders {get;private set;}
     public bool Moving {get{return Pending && Current!=0;}}
     string player,round;
     bool manual,submitted;
@@ -31,6 +51,7 @@ internal sealed class TeamChoice {
     }
     public void Select(string name,int side,bool immediate){
         if(!Client.Valid(name) || side<0 || side>2)throw new ArgumentException("选边参数无效。");
+        if(Commanders.Local)return;
         int known=player==name?Current:0;
         player=name;Wanted=side;
         Reset();
@@ -38,6 +59,7 @@ internal sealed class TeamChoice {
     }
     public void Reset(){
         Current=0;manual=submitted=false;Pending=Wanted>0;
+        Commanders=default(CommanderSeats);
         deadline=DateTime.MinValue;Notice=null;
     }
     public string TakeNotice(){string n=Notice;Notice=null;return n;}
@@ -46,31 +68,61 @@ internal sealed class TeamChoice {
     }
 
     // BF4 returns a column dictionary, then a count and fixed-width rows.
-    internal static bool Read(string[] r,string name,int target,out int current,out int size,out int squad){
+    static int Field(string[] r,int width,string key){
+        int i=Array.IndexOf(r,key,2,width);
+        return i<0 || Array.LastIndexOf(r,key,width+1,width)!=i?-1:i-2;
+    }
+    internal static bool Read(string[] r,string name,int target,out int current,out int size,out int squad,
+                              out CommanderSeats commanders){
         current=size=squad=0;
+        commanders=default(CommanderSeats);
         int width,n;
         if(r==null || r.Length<4 || r[0]!="OK" || !int.TryParse(r[1],out width) ||
            width<2 || width>64 || r.Length<width+3 || !int.TryParse(r[width+2],out n) ||
            n<0 || n>128 || r.Length!=3+(n+1)*width)return false;
-        int nick=Array.IndexOf(r,"name",2,width)-2,side=Array.IndexOf(r,"teamId",2,width)-2,
-            type=Array.IndexOf(r,"type",2,width)-2;
-        if(nick<0 || side<0)return false;
-        int sq=Array.IndexOf(r,"squadId",2,width)-2;
+        int nick=Field(r,width,"name"),side=Field(r,width,"teamId"),type=Field(r,width,"type");
+        if(nick<0 || side<0 || type<0)return false;
+        int sq=Field(r,width,"squadId");
         int[] slots=new int[33];
         bool seen=false;
+        var seats=new CommanderSeats{Mask=4};
         for(int i=3+width;i<r.Length;i+=width){
             int t;
             if(!int.TryParse(r[i+side],out t) || t<0 || t>2)return false;
-            if(type>=0 && r[i+type]!="0")continue;
+            bool local=name!=null && String.Equals(name,r[i+nick],StringComparison.Ordinal);
+            if(local && seen)return false;
+            seen|=local;
+            // RCON player types: soldier, spectator, PC commander, mobile commander.
+            string role=r[i+type];
+            if(role=="1")continue;
+            if(role=="2" || role=="3"){
+                if(t==0)return false;
+                uint id=(seats.Mask&t)==0?CommanderSeats.NameHash(r[i+nick]):0;
+                if(t==1)seats.First=id;else seats.Second=id;
+                seats.Mask|=t;
+                if(local){current=t;seats.Local=true;}
+                continue;
+            }
+            if(role!="0")return false;
             if(t==target){
                 size++;
                 int id;
                 if(sq>=0 && int.TryParse(r[i+sq],out id) && id>0 && id<slots.Length)slots[id]++;
             }
-            if(!String.Equals(name,r[i+nick],StringComparison.Ordinal))continue;
-            if(seen)return false;
-            current=t;seen=true;
+            if(local)current=t;
         }
+        // Suppress ambiguous chat identities, including a collision with a soldier.
+        if(seats.First!=0 || seats.Second!=0){
+            int first=0,second=0;
+            for(int i=3+width;i<r.Length;i+=width){
+                uint id=CommanderSeats.NameHash(r[i+nick]);
+                if(id==seats.First)first++;
+                if(id==seats.Second)second++;
+            }
+            if(first!=1)seats.First=0;
+            if(second!=1)seats.Second=0;
+        }
+        commanders=seats;
         // Prefer a nearly full squad. Its remaining seats are handled by the usual squad fill.
         if(sq>=0)for(int id=1;id<slots.Length;id++)
             if(slots[id]<5 && (squad==0 || slots[id]>slots[squad]))squad=id;
@@ -86,18 +138,26 @@ internal sealed class TeamChoice {
             round=key;
         }
         int team,size,squad;
-        if(!Read(roster,player,Wanted,out team,out size,out squad)){
+        CommanderSeats seats;
+        bool valid=Read(roster,player,Wanted,out team,out size,out squad,out seats);
+        Commanders=seats;
+        if(!valid){
             if(reserve!=null)reserve(0);
             Current=0;
             if(Pending)Finish("名单格式异常或有同名玩家，未继续换边。");
             return;
         }
         if(team==0){
-            if(Current!=0)Reset();
+            if(Current!=0){Reset();Commanders=seats;}
             if(reserve!=null)reserve(0);
             return;
         }
         Current=team;
+        if(seats.Local){
+            if(reserve!=null)reserve(0);
+            Finish(null);
+            return;
+        }
         if(!Pending)return;
         if(team==Wanted){
             if(reserve!=null)reserve(0);

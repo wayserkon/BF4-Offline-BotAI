@@ -49,7 +49,43 @@ static int ray_hit(const float *a,const float *b,float *hit,float *normal){
 #include "wall_pass.inc"
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"pool failure %d\n",__LINE__);return 1;}}while(0)
 static DWORD owner;
+static int metro_bend_tests(void){
+    NavGrid grid={.level="XP0_Metro_ConquestLarge0",.w=156,.h=272,.cell=2,
+                  .x0=-346.79254f,.z0=-677.64093f};
+    /* Both the usual approaches and soldiers already pressed up against
+       either obstruction must cross the observed gaps before rejoining. */
+    float starts[][3]={{-164.7f,58.8f,-213.5f},{-164.8f,58.7f,-220.04f},
+                       {-165.4f,58.7f,-219.1f},{-169.78f,59.3f,-226.28f}};
+    float x,z;
+    for(unsigned i=0;i<sizeof starts/sizeof *starts;i++){
+        BPLState a={0};
+        float *p=starts[i];
+        for(unsigned f=1;f<480 && p[2]>-230;f++){
+            REQUIRE(bpl_metro_bends(&a,&grid,f,p,-184,-283,&x,&z));
+            float scale=.065f/hypotf(x-p[0],z-p[2]);
+            float prior=p[2];p[0]+=(x-p[0])*scale;p[2]+=(z-p[2])*scale;
+            if(prior>-220 && p[2]<=-220)REQUIRE(p[0]<=-167.14f);
+            if(prior>-226.5f && p[2]<=-226.5f)REQUIRE(p[0]<=-171.04f);
+        }
+        REQUIRE(p[2]<=-230 && !bpl_metro_bends(&a,&grid,481,p,-184,-283,&x,&z));
+    }
+    BPLState stalled={0};
+    float p[]={-164.7f,58.8f,-216};
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,p,-120,-160,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,p,-168,-224,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,(float[]){-140,58,-216},-184,-283,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,(float[]){-164,64,-216},-184,-283,&x,&z));
+    grid.z0+=1;
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,p,-184,-283,&x,&z));
+    grid.z0-=1;
+    REQUIRE(bpl_metro_bends(&stalled,&grid,1,p,-184,-283,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,50,p,-184,-283,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,185,p,-184,-283,&x,&z));
+    REQUIRE(bpl_metro_bends(&stalled,&grid,215,p,-184,-283,&x,&z));
+    return 0;
+}
 static int corner_tests(void){
+    REQUIRE(!metro_bend_tests());
     const float p[]={4,0,5};
     float top[]={4,1.35f,3};
     REQUIRE(bpl_descent(top,p));
@@ -177,6 +213,35 @@ static int drain(void){
     }
     return 1;
 }
+/* Exercise the shipping string puller as well as the worker's raw path.
+   A wing must remain on its own side at both cuts, even with a clear ray. */
+static int metro_wing(BPNWork *work,const float *from,const float *to,int sign){
+    BPNPath path={.start=nav_nearest_node(g_nav,from[0],from[1],from[2]),
+                  .end=nav_nearest_node(g_nav,to[0],to[1],to[2])};
+    BPAFront front={.enabled=1,.wing=bpn_wing(from,to,sign)};
+    int n=bpa_plan(&bpn_map,&path,&front,work);
+    REQUIRE(n>4 && front.wingUsed==sign && path.nodes[n-1]==path.end);
+    float route[3*BOT_PATH_MAX];
+    int count=bp_nav_smooth(g_nav,bpn_path_ray(),from[0],from[1],from[2],path.nodes,n,
+                            route,BOT_PATH_MAX,path.first);
+    int passed=0;
+    const float *a=from;
+    for(int j=0;j<count;j++){
+        float *b=route+3*j;
+        float u=bpn_forward(&front.wing,a),v=bpn_forward(&front.wing,b);
+        for(int cut=0;cut<2;cut++){
+            float at=(cut?.70f:.38f)*front.wing.length;
+            if(u>=at || v<at)continue;
+            float side=bpn_lateral(&front.wing,a);
+            side+=(bpn_lateral(&front.wing,b)-side)*(at-u)/(v-u);
+            REQUIRE(side>7);
+            passed|=1<<cut;
+        }
+        a=b;
+    }
+    REQUIRE(passed==3 && fabsf(a[1]-to[1])<1.5f);
+    return 0;
+}
 static int metro_paths(void){
     if(!bpn_metro_grid(g_nav))return 0;
     static BPNWork work;
@@ -186,6 +251,11 @@ static int metro_paths(void){
     other=*g_nav;other.x0+=2;
     REQUIRE(!bpn_metro_grid(&other));
     const float home[]={-197.79f,64.69f,-528.64f},goal[]={-196.3f,64.62f,-400.93f};
+    const float otherEnd[]={-184.62f,59.26f,-283.32f};
+    for(int sign=-1;sign<=1;sign+=2){
+        REQUIRE(!metro_wing(&work,home,goal,sign) && !metro_wing(&work,goal,home,sign));
+        REQUIRE(!metro_wing(&work,otherEnd,goal,sign) && !metro_wing(&work,goal,otherEnd,sign));
+    }
     const float from[][3]={{-165,64.45f,-514.90f},{-157,64.45f,-515.10f},
         {-168,64.45f,-515.40f},{-161,64.45f,-519.50f},{-140,64.4f,-524.4f},
         {-161,64.4f,-531.6f},{-161,64.4f,-540.4f},{-169.1f,64.4f,-515.4f},{-154.6f,64.4f,-515.2f}};

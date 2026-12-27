@@ -38,7 +38,7 @@ static char *gunner_target(int i,const float *gp,float *tp){return host.bots[6];
 #include "strategy.inc"
 #include "station.inc"
 #include "crew.inc"
-#ifndef BP_STRANDED_TEST
+#if !defined(BP_STRANDED_TEST) && !defined(BP_LANE_TEST)
 int main(void){
     CHECK(bp_armed_boat("RCB") && bp_armed_boat("DV15") && !bp_armed_boat("RIB") && !bp_armed_boat("PWC"));
     CHECK(bp_fit_driver(1,0,0,0,0,1,60)>bp_fit_driver(0,0,1,1,0,1,5));
@@ -57,13 +57,20 @@ int main(void){
     }
     bp_flag_update();bp_strategy();
     CHECK(bp_strategy_goal(1,1)==1);
-    CHECK(bp_command[1].owner && bp_command[2].owner && bp_command[1].owner!=bp_command[2].owner);
+    CHECK(bp_command[1].ready && bp_command[2].ready && !bp_command[1].native && !bp_command[2].native);
     CHECK(bp_command[1].main==1 && bp_command[2].main==0);
     CHECK(bp_command[1].other==-1);
     CHECK(bp_authority(4,95,0,1)>bp_authority(2,45,.8f,1));
     CHECK(bp_authority(4,95,0,1)>bp_authority(4,95,0,0));
-    char *leader=bp_command[1].owner;
-    host.frame+=181;bp_strategy();CHECK(bp_command[1].owner==leader);
+    bp_roster(5,120,19,0);
+    host.frame+=181;bp_strategy();
+    CHECK(bp_command[1].native && !bp_command[1].pending && bp_command[1].main<0);
+    CHECK(!bp_command[2].native && bp_command[2].main==0);
+    bp_directive[1]=(BPDirective){19,host.frame+200,g_flag[1],1,0};
+    host.frame+=181;bp_strategy();CHECK(bp_command[1].main==1 && !bp_command[1].pending);
+    host.frame+=181;bp_strategy();CHECK(bp_command[1].main<0);
+    bp_roster(5,15500,19,0);
+    host.frame+=181;bp_strategy();CHECK(!bp_command[1].native && bp_command[1].main==1);
     float weights[32];for(int i=0;i<32;i++)weights[i]=-INFINITY;
     CHECK(bp_pick_front(weights,-1,33,3)==-1);
     weights[0]=0;weights[1]=10;weights[2]=11;

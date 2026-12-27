@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <ctype.h>
 enum {BR_LOCAL,BR_SIDE,BR_DIRECT};
-enum {BR_SUPPORT=30,BR_LIST};
+enum {BR_SUPPORT=30,BR_LIST,BR_DEFEND};
 typedef struct {int action,scope,flag,target;} BRCall;
 static inline int br_scope(int direct,int asked,int captain,int driver){
     return direct?BR_DIRECT:(asked && (captain || driver))?BR_SIDE:BR_LOCAL;
@@ -20,6 +20,7 @@ static inline int br_word(const char *p,const char *word){
 static inline int br_parse(const char *p,BRCall *c){
     static const struct {const char *word;int code;} words[]={
         {"进攻",ORD_GO_GO_GO},{"一起进攻",ORD_GO_GO_GO},{"go",ORD_GO_GO_GO},
+        {"防守",BR_DEFEND},{"defend",BR_DEFEND},
         {"支援",BR_SUPPORT},{"请求支援",BR_SUPPORT},{"sos",BR_SUPPORT},
         {"上车",ORD_GET_IN},{"in",ORD_GET_IN},{"下车",ORD_GET_OUT},{"out",ORD_GET_OUT},
         {"搭车",ORD_NEED_RIDE},{"顺风车",ORD_NEED_RIDE},{"ride",ORD_NEED_RIDE},
@@ -38,7 +39,7 @@ static inline int br_parse(const char *p,BRCall *c){
         if(!br_word(p,words[j].word))continue;
         p=br_spaces(p+strlen(words[j].word));
         int code=words[j].code;
-        if(*p && code==ORD_GO_GO_GO){
+        if(*p && (code==ORD_GO_GO_GO || code==BR_DEFEND)){
             int k=toupper((unsigned char)*p++)-'A';
             if(k<0 || k>25)return 0;
             c->flag=k;p=br_spaces(p);

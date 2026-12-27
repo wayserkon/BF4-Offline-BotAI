@@ -65,6 +65,10 @@
 模式	航母突袭相关 Titan 组件	BotPolicy/strategy.inc	XP2/Gameplay/GameModes/Titan/Components/Titan
 模式	连线模式管理与计分	BotPolicy/strategy.inc	XP3/Gameplay/GameModes/Chainlink/Components/Chainlink
 模式	指挥官队伍大厅	BotPolicy/command.h	gameplay/GameModes/CommonComponents/MP_CommanderTeamLobby
+模式	两队原生指挥官、下令与军备	Learning/原生指挥官.md	gameplay/GameModes/CommonComponents/Commander/Commander
+模式	地铁征服的指挥官步兵扫描	Learning/原生指挥官.md	XP0/Levels/MP_Subway/Conquest_Common_Schematic
+界面	申请指挥官与辞职	Learning/原生指挥官.md	UI/CppScreens/FlowTeamSetupScreen
+界面	指挥官状态和小队指令显示	Learning/原生指挥官.md	UI/UIComponents/UICommanderComp
 界面	快捷消息轮盘	BotPolicy/radio_host.inc	UI/CppScreens/CommoRoseScreenData
 界面	观众镜头输入与跟随	Learning/观战录制.md	gameplay/GameModes/CommonComponents/SpectatorMode
 界面	观众选项	Learning/观战录制.md	UI/CppScreens/Spectator/SpectatorOptionsScreen

@@ -99,10 +99,26 @@ static int bf_throw_plan(int i,const float *p){
 static void bf_wave(int i,BotDrive *d,const float *leg,const BFScreen *s,int learned){
     unsigned f=H->frame;BPTeam *m=bp_team+i;
     int clear=!s->cloud && !s->fire && !s->flash && !s->pending;
+    int gather=0;
+    if(clear && !learned && !d->sprint && d->mode==3 && !d->enemy && !d->manual &&
+       (unsigned)(m->team-1)<2 && (unsigned)(m->squad-1)<32 && bpa_pushing(i)){
+        BPCorridor *a=&bp_march[m->team][m->squad];
+        if(a->join>0 && a->epoch && f-a->epoch<=540 && a->goal==bp_strategy_goal(m->team,m->squad)){
+            BPLRun *run=&bpl_runs[m->team][m->squad];
+            for(int j=0;j<run->count;j++){
+                BPLRunner *peer=run->runner+j;
+                BPTeam *other=bp_team+peer->slot;
+                if(peer->slot==i || !peer->body || peer->body!=other->body || !other->mobile ||
+                   other->team!=m->team || other->squad!=m->squad)continue;
+                if(bp_metres(m->position,other->position)<14 &&
+                   fabsf(m->position[1]-other->position[1])<2.5f){gather=1;break;}
+            }
+        }
+    }
     if(clear && (learned || d->sprint || d->fwd<.87f || d->mode!=3 || d->manual ||
-       d->enemy || d->nact || d->aimOn || bp_since_hit(i)<105 || f-g_trapAt[i]>110 ||
+       d->enemy || d->nact || d->aimOn || bp_since_hit(i)<105 ||
        bp_react[i].stage || bp_reinforce[i] || bp_rotate[i].phase || !m->mobile ||
-       !(bp_siege_push(i)>.12f)))return;
+       (!gather && (f-g_trapAt[i]>110 || !(bp_siege_push(i)>.12f)))))return;
     if(d->fwd<=0 || g_hold[i] ||
        g_inCover[i] || g_giveOn[i] || g_boardUntil[i] || g_gliding[i] || g_placeAt[i] ||
        g_reviving[i] || g_repVeh[i] || g_rocketVeh[i] || g_hideVeh[i] || g_prone[i] ||
@@ -115,7 +131,8 @@ static void bf_wave(int i,BotDrive *d,const float *leg,const BFScreen *s,int lea
         if(fabsf(d->turn)>.15f || fabsf(d->strafe)>.12f || !bf_screen_leg(i,d,m->position,q) ||
            bp_metres(q,m->position)<4 || fabsf(q[1]-m->position[1])>1.4f ||
            (m->reported && f-m->reported<120))return;
-        if(bf_open_rush(-1,bp_siege_push(i),soldier_health(m->body),0,36,
+        if((gather && soldier_health(m->body)>=45 && (!bp_react[i].dangerAt || f-bp_react[i].dangerAt>120)) ||
+           bf_open_rush(-1,bp_siege_push(i),soldier_health(m->body),0,36,
                         bf_mix((f/72)*1259u+i*3617u))){
             d->fwd=1;d->sprint=1;
         }

@@ -2,7 +2,7 @@
 
 2026-12-27 · 本机客户端 179857 · 公开 EBX 176744 · 仅针对本机离线测试环境
 
-[按功能查 75 个入口](topics.tsv) · [索引生成器](catalog.py) · [三维轨迹核验](layers.py) · [离线浏览器生成器](browser.py)
+[按功能查 79 个入口](topics.tsv) · [索引生成器](catalog.py) · [三维轨迹核验](layers.py) · [离线浏览器生成器](browser.py)
 
 ## 范围与使用
 
@@ -159,3 +159,7 @@ python .\Learning\research\test_research.py
 
 - 本机原版服地铁 20 人。普通请求移动存活的测试人机被拒，允许重部署时名单从 10/10 变成 9/11。第二次直接使用 [TeamChoice](../../OfflineLauncher/TeamChoice.cs) 和原版测试人机，服务端名单确认 1 队 → 2 队 → 1 队，地图仍为地铁。
 - 战术服地铁 64 人。通过本机共享内存临时保留 2 队席位，名单从 32/32 到 32/31。测试人机名被服务器拒绝（`InvalidPlayerName`），取消后恢复 32/32。此试验没有真人连接，战术人机与真人的会话不同。还需真人验证预选、存活时主动换边、小队归属、原版满员和重连。战术服空位请求最长 5 秒不刷新即失效，不改人数配置。
+
+## 原生指挥官
+
+2026-12-28 · C01、C03、C04、P01、P03、P04、T05 · [申请条件、角色编号、命令与实测边界](../原生指挥官.md)。[EA PC 手册第 31–38 页](https://eaassets-a.akamaihd.net/eahelp/manuals/battlefield-4-manuals--traditional-chinese_PC.pdf#page=31)说明入席与下令流程。[R55 176744 协议](https://eaassets-a.akamaihd.net/dice-games/BF4/ServerDocumentation/BF4_PC_Server_R55_176744_Docs_ServerAdministrator.zip)只提供房间开关、名单和常规事件，角色编号另由 [PRoCon](https://github.com/AdKats/Procon-1/blob/b0d3c070a2938aacc3f940facabc4b7c1bec5e39/src/PRoCon.Core/Players/CPlayerInfo.cs#L71-L73) 与 [E4GLAdKats](https://raw.githubusercontent.com/Hedius/E4GLAdKats/858a6d3186f500e3f8906bf813e438f93303feb7/AdKats.cs) 核对。已有玩家局日志中，战术服设置的指挥官容量为 2，原包服为 0。公开 EBX 176744 列出申请、下令和军备数据。仍待验证离线会话入席、原生攻守命令的传递、接受和军备效果。上游 Battl4Bots 09e4418 未见人机申请入口。

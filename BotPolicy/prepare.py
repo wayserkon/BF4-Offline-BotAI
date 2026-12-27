@@ -27,7 +27,10 @@ def render(source):
 
     lines[681-1:689]=['#include "bearing.h"\nstatic BPTurn bp_nav_turn[MAX_BOTS],bp_sight_turn[MAX_BOTS];\n']+[""]*8
     lines[834-1:836]=[""]*3
-    lines[843-1:847]=["    float err=bp_arc(bp_nav_turn+i,so,H->frame,want,yaw,1);\n"]+[""]*4
+    before(809,"static BPScanMove bp_scan_move[MAX_BOTS];")
+    lines[843-1:847]=["""    float err=bp_scan_arc(bp_scan_move+i,bp_nav_turn+i,so,H->frame,want,yaw,dx*dx+dz*dz,
+        d->mode==3 && !d->manual && !d->enemy && !fine && !g_gliding[i] && !g_inCover[i] && !bf_exiting(i));
+"""]+[""]*4
     lines[1063-1:1066]=["        float err=bp_arc(bp_sight_turn+i,so,H->frame,wy,yaw,d->manual || !g_hold[i]);\n"]+[""]*3
     before(1028, """
 static unsigned char g_hold[MAX_BOTS];
@@ -370,7 +373,8 @@ static void bp_look_drive(int i,BotDrive *d);
 """)
     lines[858-1]="    d->sprint=bp_run(dist,a,g_inCover[i]) && (g_inCover[i] || H->frame>=d->reloadUntil);\n"
     before(1089,"        if(!d->manual && !d->mode && !d->enemy)d->turn=0;")
-    before(1079,"static void bp_ledge(int,BotDrive *);")
+    before(1079,"static void bp_ledge(int,BotDrive *);\nstatic void bp_release_guard(int,BotDrive *);")
+    before(1091,"        bp_release_guard(i,d);")
     before(1092,"        bp_ledge(i,d);\n        bp_look_drive(i,d);")
     # Bound each infantry search and resume from a partial route. The vehicle
     # planner has its own search limits; restore them after each call.
@@ -887,7 +891,7 @@ def main():
     src=bridge.read_text(encoding="utf-8")
     edits=[
         ("w[2][0] == '!'", "(w[2][0] == '!' || w[2][0] == '@')"),
-        ('sizeof g_in[g_inHead].text, "%s", w[2]', r'sizeof g_in[g_inHead].text, "%s%s", nw>3 && !strcmp(w[3],"team")?"\002":"", w[2]'),
+        ('sizeof g_in[g_inHead].text, "%s", w[2]', r'sizeof g_in[g_inHead].text, "%s%s", nw>3 && !strcmp(w[3],"team")?(nw>4 && !strcmp(w[4],"1")?"\003":nw>4 && !strcmp(w[4],"2")?"\004":"\002"):"", w[2]'),
         ('            request(n, words);','''            if(n>=4 && !strcmp(words[0],"admin.say") &&
                (!strcmp(words[2],"team") || !strcmp(words[2],"squad"))){
                 char answer[2048],*parts[12];
@@ -934,11 +938,11 @@ def main():
                  "siege.h","siege.inc","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
                  "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc","pass_trace.h",
                  "wall_pass.inc","wall_pass_host.inc","lip.h","lip.inc",
-                 "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc",
+                 "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc","lane_policy.h","lane_learning.inc",
                  "pursuit.h","pursuit.inc","pursuit_weights.h",
                  "gap.h","gap_scan.h","gap.inc","gap_weights.h","formation_weights.h","field_returns.h"):
         shutil.copyfile(ROOT/file,args.output/file)
-    for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):
+    for file in ("engagement.h","balance.h","advisor_host.inc","movement_host.inc","weapons.h","handling.h","medic.h","medic_host.inc","gun_host.inc","response.h","response_host.inc","march.inc","gear_host.inc","squad_host.inc","map_host.inc","objective_host.inc","tempo.h","deploy_host.inc"):
         shutil.copyfile(ROOT/file,args.output/file)
     shutil.copyfile(ROOT/"layer.h",args.output/"layer.h")
     shutil.copyfile(ROOT/"recall_weights.h",args.output/"recall_weights.h")

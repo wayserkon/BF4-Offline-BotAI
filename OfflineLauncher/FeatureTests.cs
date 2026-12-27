@@ -22,10 +22,32 @@ internal static class FeatureTests {
         var absent=(string[])before.Clone();absent[13]="玩家乙";
         var observer=(string[])before.Clone();observer[14]="1";
         int t,n,q;
-        Verify(TeamChoice.Read(before,"玩家甲",2,out t,out n,out q) && t==1 && n==2 && q==6,"roster columns and squad");
-        Verify(!TeamChoice.Read(new[]{"OK","3","name","teamId","type","64"},"玩家甲",1,out t,out n,out q),"short roster");
+        CommanderSeats seats;
+        Verify(TeamChoice.Read(before,"玩家甲",2,out t,out n,out q,out seats) && t==1 && n==2 && q==6 && seats.Mask==4,"roster columns and squad");
+        Verify(!TeamChoice.Read(new[]{"OK","3","name","teamId","type","64"},"玩家甲",1,out t,out n,out q,out seats) && seats.Mask==0,"short roster");
         var repeated=(string[])before.Clone();repeated[9]="玩家甲";
-        Verify(!TeamChoice.Read(repeated,"玩家甲",2,out t,out n,out q),"ambiguous nickname");
+        Verify(!TeamChoice.Read(repeated,"玩家甲",2,out t,out n,out q,out seats),"ambiguous nickname");
+        Verify(TeamChoice.Read(new[]{"OK","3","teamId","type","name","0"},"玩家甲",1,out t,out n,out q,out seats) &&
+            seats.Mask==4 && !seats.Local && seats.First==0 && seats.Second==0,"empty roster confirmed");
+        Verify(!TeamChoice.Read(new[]{"OK","2","teamId","name","0"},null,1,out t,out n,out q,out seats) &&
+            seats.Mask==0,"unknown without role field");
+        var command=(string[])before.Clone();command[14]="2";
+        Verify(TeamChoice.Read(command,"玩家甲",1,out t,out n,out q,out seats) &&
+            seats.Local && seats.Mask==5 && seats.First==0xcb0b37f5u && seats.Second==0 && n==0,"native commander never fills a squad");
+        var mixed=(string[])command.Clone();mixed[9]="ChiefB";mixed[10]="3";
+        Verify(TeamChoice.Read(mixed,null,2,out t,out n,out q,out seats) &&
+            seats.Mask==7 && seats.Second==0x1961bf50u && !seats.Local && n==1,"two commanders, UTF-8 and case preserved");
+        mixed[18]="2";
+        Verify(TeamChoice.Read(mixed,null,2,out t,out n,out q,out seats) &&
+            seats.Mask==7 && seats.First==0xcb0b37f5u && seats.Second==0,"duplicate commanders have no chat identity");
+        mixed[18]="0";mixed[17]="ChiefB";
+        Verify(TeamChoice.Read(mixed,null,2,out t,out n,out q,out seats) &&
+            seats.Mask==7 && seats.Second==0,"nickname also used by soldier");
+        mixed[18]="9";
+        Verify(!TeamChoice.Read(mixed,null,2,out t,out n,out q,out seats) &&
+            seats.Mask==0 && seats.First==0 && seats.Second==0,"partial invalid roles cannot confirm a commander");
+        Verify(CommanderSeats.NameHash("")==0 && CommanderSeats.NameHash(new string('甲',22))==0 &&
+            CommanderSeats.NameHash("a\0b")==0 && CommanderSeats.NameHash("A\ufffd")==0,"invalid and truncated chat names");
         var s=new TeamChoice();
         var now=DateTime.UtcNow;
         int req=0,lease=0;
@@ -68,6 +90,14 @@ internal static class FeatureTests {
         s.Observe("b",4,before,now,seat,move);
         s.Observe("b",4,before,now.AddSeconds(31),seat,move);
         Verify(!s.Pending && req==2 && lease==0,"release expired reservation");
+        s.Select("玩家甲",2,true);
+        s.Observe("b",4,before,now,seat,move);
+        Verify(lease==2,"existing reservation before commander role");
+        s.Observe("b",64,command,now,seat,move);
+        Verify(!s.Pending && req==2 && lease==0 && s.Commanders.Local && s.Current==1,"release seat, never move a commander");
+        s.Select("玩家甲",2,true);
+        s.Observe("b",64,before,now,seat,move);
+        Verify(!s.Commanders.Local && !s.Pending && req==2,"no deferred forced move when returning to infantry");
     }
     static void TestMedics(string root){
         string dir=Path.Combine(root,@"OfflineAI\Server");
@@ -127,8 +157,18 @@ internal static class FeatureTests {
             advisor.Observe(info,new[]{"OK","false"});
             Verify(box.ReadInt32(56)==2,"server verified no friendly fire");
             Verify(box.ReadInt32(8)==1 && box.ReadInt32(12)==1234 && box.ReadInt32(16)==1510,"score publisher");
+            var seats=new CommanderSeats {Mask=7,First=0xcb0b37f5u,Second=0x1961bf50u};
+            advisor.Observe(info,null,seats);
+            int at=box.ReadInt32(3140);
+            Verify(box.ReadInt32(3136)==7 && unchecked((uint)(Environment.TickCount-at))<2000 &&
+                box.ReadUInt32(3144)==seats.First && box.ReadUInt32(3148)==seats.Second,"two native command identities");
             info[5]="MP_Abandoned";advisor.Observe(info);
             Verify(box.ReadInt32(8)==2 && box.ReadInt32(56)==0,"new round clears unverified mode");
+            Verify(box.ReadInt32(3136)==0 && box.ReadInt32(3140)==0 && box.ReadInt64(3144)==0,"new round clears commander identities");
+            advisor.ObserveRoster(seats);
+            at=box.ReadInt32(3140);
+            advisor.Observe(info);
+            Verify(box.ReadInt32(3136)==7 && box.ReadInt32(3140)==at && (box.ReadInt32(0)&1)==0,"trial score does not renew roster age");
             var x=new float[512];var y=new float[256];var actual=new float[256];
             for(int i=0;i<x.Length;i++)x[i]=(i%17)/16f;
             for(int i=7;i<x.Length;i+=16)x[i]=-1-x[i];
@@ -147,12 +187,15 @@ internal static class FeatureTests {
             Verify(box.ReadInt32(28)==4,"inference response");
             box.ReadArray(2112,actual,0,actual.Length);
             for(int i=0;i<y.Length;i++)Verify(y[i]==actual[i],"CPU result");
-            advisor.Observe(null,new[]{"OK","false"});Verify(box.ReadInt32(8)==0 && box.ReadInt32(56)==0,"invalidate round");
+            Verify(box.ReadInt32(3136)==7 && box.ReadUInt32(3144)==seats.First,"inference result never overwrites commander data");
+            advisor.Observe(null,new[]{"OK","false"});Verify(box.ReadInt32(8)==0 && box.ReadInt32(56)==0 &&
+                box.ReadInt32(3136)==0 && box.ReadInt64(3144)==0,"invalidate round");
         }
         using(var advisor=new Advisor(pid,0,false))
         using(var shared=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(@"Local\BF4Coach1_"+pid))
         using(var box=shared.CreateViewAccessor()){
-            advisor.Observe(info,new[]{"OK","true"});
+            advisor.Observe(info,new[]{"OK","true"},new CommanderSeats{Mask=4});
+            Verify(box.ReadInt32(3136)==4 && box.ReadInt64(3144)==0,"confirmed empty with inference disabled");
             Verify(box.ReadInt32(56)==1,"fire mode independent of inference and balance");
             Verify(box.ReadInt32(12)==0 && box.ReadInt32(16)==0 && box.ReadInt32(20)==0,"all disabled");
         }

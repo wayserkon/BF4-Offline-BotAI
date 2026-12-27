@@ -1,15 +1,44 @@
 #pragma once
 #include "field.h"
 #include "command_weights.h"
-/* A commander persists across deaths. Its direction is a score bonus,
-   never a forced waypoint or a replacement for a player's command. */
+/* An occupied game seat takes precedence. The fallback is an off-field
+   planner, never a soldier, and cannot grant or spend game assets. */
 typedef struct {
-    char *owner,*objective;
-    int slot,main,other,rescue;
+    char *objective;
+    int ready,native,main,other,rescue;
     unsigned since,announced;
     int pending;
 } BPCommand;
 static BPCommand bp_command[3];
+typedef struct {
+    unsigned holder,until;
+    char *objective;
+    int slot,defend;
+} BPDirective;
+static BPDirective bp_directive[3];
+static unsigned bp_seats,bp_holder[3];
+static inline unsigned bp_call_sign(const char *name){
+    if(!name || !*name)return 0;
+    unsigned h=2166136261u;
+    for(;*name;name++)h=(h^(unsigned char)*name)*16777619u;
+    return h;
+}
+static inline int bp_occupied(int team){
+    return team>=1 && team<=2 && (bp_seats&(1u<<(team-1)))!=0;
+}
+static inline void bp_roster(unsigned bits,unsigned age,unsigned a,unsigned b){
+    bp_seats=bits>=4 && bits<=7 && age<15000?bits:0;
+    for(int t=1;t<=2;t++){
+        unsigned token=bp_occupied(t)?(t==1?a:b):0;
+        if(bp_holder[t]!=token || !token)bp_directive[t]=(BPDirective){0};
+        bp_holder[t]=token;
+    }
+}
+static inline int bp_directed(int t,int k,const char *flag,int defend,unsigned frame){
+    BPDirective *d=bp_directive+t;
+    return d->holder && d->holder==bp_holder[t] && d->slot==k && d->defend==defend &&
+        d->until>frame && d->until-frame<=1800 && d->objective==flag;
+}
 static char *bp_captain[3][33];
 static inline float bp_progress(float foot,float seen,float vehicles,float armor,
                                 int gap,int taking,int contested){

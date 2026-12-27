@@ -62,12 +62,28 @@ internal sealed class Advisor : IDisposable {
         if(team<0 || team>2)throw new ArgumentOutOfRangeException("team");
         box.Write(60,team==0?0:(Environment.TickCount & ~3) | team);
     }
-    public void Observe(string[] info,string[] fire=null){
+    // The previous 256-float inference result ends at byte 3135. Keep the
+    // roster and its timestamp under the same publication counter as scores.
+    void WriteCommanders(CommanderSeats seats){
+        box.Write(3136,seats.Mask);
+        box.Write(3140,seats.Mask==0?0:Environment.TickCount);
+        box.Write(3144,seats.First);
+        box.Write(3148,seats.Second);
+    }
+    public void ObserveRoster(CommanderSeats seats){
+        box.Write(0,++serial);
+        Thread.MemoryBarrier();
+        WriteCommanders(seats);
+        Thread.MemoryBarrier();
+        box.Write(0,++serial);
+    }
+    public void Observe(string[] info,string[] fire=null,CommanderSeats? seats=null){
         int a,b;
-        bool valid=ReadScore(info,out a,out b);
+        bool valid=ReadScore(info,out a,out b),roundChanged=false;
         if(valid){
             string key=info[5]+"/"+info[6];
-            if(key!=map || (a>lastA+30 && b>lastB+30))round++;
+            roundChanged=key!=map || (a>lastA+30 && b>lastB+30);
+            if(roundChanged)round++;
             map=key;lastA=a;lastB=b;
         }else map=null;
         box.Write(0,++serial);
@@ -78,6 +94,10 @@ internal sealed class Advisor : IDisposable {
         box.Write(16,valid && balance?b:0);
         box.Write(20,worker==null?0:1);
         box.Write(56,valid?FireMode(fire):0);
+        // Unattended tests read rosters separately. A score read alone must
+        // not renew stale roster data, especially across a round boundary.
+        if(valid && seats.HasValue)WriteCommanders(seats.Value);
+        else if(!valid || roundChanged)WriteCommanders(default(CommanderSeats));
         Thread.MemoryBarrier();
         box.Write(0,++serial);
     }

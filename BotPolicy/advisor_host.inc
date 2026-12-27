@@ -1,6 +1,7 @@
 /* Local 4 KiB mailbox. One producer per direction, 4 Hz, never wait for
    the launcher. Only normalized features go outside the server process. */
 #include "siege.h"
+#include "command.h"
 #include <stddef.h>
 static float bp_siege_level(int);
 static void bp_siege_reset(void);
@@ -14,8 +15,10 @@ typedef struct {
     LONG friendlyFire;
     volatile LONG seat;
     float in[64][8],out[64][4];
+    volatile DWORD commanders,rosterAt,holder[2];
 } BPBox;
-_Static_assert(sizeof(BPBox)==3136,"mailbox layout");
+_Static_assert(offsetof(BPBox,commanders)==3136 && offsetof(BPBox,rosterAt)==3140 &&
+               offsetof(BPBox,holder)==3144 && sizeof(BPBox)==3152,"mailbox layout");
 _Static_assert(offsetof(BPBox,friendlyFire)==56 && offsetof(BPBox,seat)==60 && offsetof(BPBox,in)==64,"launcher offsets");
 typedef struct {char *body,*contact;int team,report;float x[8];} BPQuery;
 static BPQuery bp_prev[64],bp_next[64];
@@ -41,11 +44,14 @@ static void bp_ff_observe(int value){
 
 static void bp_disconnect(void){
     bp_advice_reset();bp_ff_mode=0;
+    bp_roster(0,0,0,0);
     if(bp_box)UnmapViewOfFile(bp_box);
     bp_box=NULL;
 }
 static void bp_advisor_tick(void){
     DWORD now=GetTickCount();
+    static DWORD lastRoster;
+    if(bp_seats && now-lastRoster>=15000)bp_roster(0,0,0,0);
     static int prevTeams[64];static DWORD seed;
     int teams[64]={0};
     for(int i=0;i<H->botCount && i<64;i++)teams[i]=player_team(H->bots[i]);
@@ -74,14 +80,24 @@ static void bp_advisor_tick(void){
         }
     }
     BPBox *q=bp_box;
-    if(!q){bp_ff_observe(0);if(previous)bp_advice_reset();return;}
+    if(!q){bp_roster(0,0,0,0);bp_ff_observe(0);if(previous)bp_advice_reset();return;}
     LONG version=q->config;
     MemoryBarrier();
     DWORD at=q->time,round=q->round;
     int a=q->a,b=q->b,model=q->model,fire=q->friendlyFire;
+    DWORD roles=q->commanders,rosterAt=q->rosterAt,first=q->holder[0],second=q->holder[1];
     MemoryBarrier();
     if((version&1) || version!=q->config){bp_ff_observe(0);if(previous)bp_advice_reset();return;}
     int fresh=version && now-at<15000;
+    /* Old launchers leave this extension zeroed. A transient writer in
+       the seqlock must not make an occupied seat appear vacant. */
+    unsigned before=bp_seats;
+    DWORD age=now-rosterAt;
+    /* A writer may have sampled its clock a millisecond after this tick began. */
+    if(age>0xffffff00u)age=0;
+    bp_roster(fresh && round && g_brain?roles:0,age,first,second);
+    if(bp_seats)lastRoster=now-age;
+    if(before!=bp_seats)bot_log("command: roster=%u team1=%d team2=%d",bp_seats,bp_occupied(1),bp_occupied(2));
     bp_ff_observe(fresh && round && g_brain?fire:0);
     if(!fresh || !g_brain){
         bp_balance=(BPBalance){0};bp_seen=0;
