@@ -254,10 +254,10 @@ static int bpw_pass(int,char *,BotDrive *,const float *,float *,float *);
     before(2333,"        bpcg_scan(n);")
     before(2823,"static void bpcg_place(int,char *,int,int,int);")
     before(2831,"static int bpd_managed(int);")
-    before(2831,"static int bpd_release(int,char *);")
+    before(2831,"static int bpd_release(int,char *);\nstatic int bps_release(int,char *);")
     before(2831,"static int bc_restored(int,char *,unsigned);")
     before(2833,"    if(bpd_managed(i))return;")
-    lines[2868-1]=lines[2868-1].replace("t >= 50 && t < 70","t >= 50 && t < 70 && bpd_release(i,so)")
+    lines[2868-1]=lines[2868-1].replace("t >= 50 && t < 70","t >= 50 && t < 70 && bps_release(i,so) && bpd_release(i,so)")
     before(2872,"            if(t>=130 && t<=360 && bc_restored(i,so,t)){g_placeAt[i]=0;continue;}")
     before(2849,"    if(kind==1 || kind==2)bpcg_place(i,so,kind,act,team);")
     before(2559,"""#include "stock.inc"
@@ -322,11 +322,13 @@ static void orders_tick(void)""")
     before(1114,"""#include "smoke.h"
 static int bf_kit_grenade(char *);
 static int bc_gear_variant(int,int,int);
+static int player_squad(char *);
+static int bf_want_beacon(int,int,int);
 static float bp_siege_level(int);
 static unsigned bf_smoke_kit_at[MAX_BOTS];""")
     before(1280,"""    int kitVariant=bc_gear_variant(b,team,gearRow);
     if(kitVariant==1)gearRow=1;""")
-    before(1281,"""    int wantBeacon=gearRow==3 && ((unsigned)b+H->frame/1800)%5!=0;
+    before(1281,"""    int wantBeacon=gearRow==3 && bf_want_beacon(b,team,player_squad(pl));
     if(kitVariant==2)keepKit=g_kitOkFor[b]==pl && gear_entry(pl,kClassGear[2][0]) &&
         kit_gadget_action(pl,"/u_mp_aps");
     if(wantBeacon)keepKit=g_kitOkFor[b]==pl && kit_gadget_action(pl,"beacon");

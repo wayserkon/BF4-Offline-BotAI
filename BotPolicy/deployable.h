@@ -1,5 +1,34 @@
 #pragma once
 #include <math.h>
+/* The legal squad candidate remains the anchor. A live, squad-associated
+   beacon near it adds confidence, never a new entry to the deploy menu. */
+static inline void bpd_reinforce(float *drive,float *cost,float depth,int beacon){
+    if(!(depth>0 && depth<=1 && *drive>=0 && *drive<=1 && *cost>=0 && *cost<1e6f))return;
+    *drive+=(1-*drive)*depth*(beacon?.98f:.83f);
+    *cost*=1-depth*(beacon?.54f:.32f);
+}
+/* P(usable infantry at 9s) is a proxy, not a guarantee of survival.
+   Avoid transferring a whole squad into a nearby firefight. */
+static inline float bpd_priority(float drive,float odds,float stall,float pressure,
+                                 int friends,int busy,int beacon){
+    if(!(drive>0 && drive<=1 && odds>=0 && odds<=1 &&
+         stall>=0 && stall<=1 && pressure>=0 && pressure<=1))return 0;
+    float urge=.17f+.24f*stall+.18f*pressure+.13f*beacon+.64f*odds;
+    float crowd=.09f*fmaxf(0,friends-3)+.17f*busy;
+    return fminf(1, (.36f+.64f*drive)*urge/(1+crowd));
+}
+/* Preserve the original boarding checks and the gain required to leave a
+   safe bridgehead. A trip away from the objective never earns a bonus. */
+static inline float bpd_transit(float from,float to,float gain,int same){
+    if(!(from>=0 && from<=1 && to>=0 && to<=1 && isfinite(gain)))return 0;
+    if(from>to)return -85.f*(from-to);
+    if(gain<8)return 0;
+    return (same?35.f:26.f)*(to-from);
+}
+static inline int bpd_local(const float *p,const float *q,float distance){
+    return fabsf(p[1]-q[1])<=2.5f && hypotf(p[0]-q[0],p[2]-q[2])<=distance;
+}
+
 /* Local deployment decisions use the committed outputs of the siege and
    route policies. These weights are heuristics, not a new trained model.
    Use a separate mine ID: countergear's value 3 means a radio beacon. */

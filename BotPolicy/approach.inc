@@ -35,7 +35,7 @@ static void bpa_capture(int i,const float *p,BPAFront *s){
         if(away+5<hypotf(p[0]-goal[0],p[2]-goal[2]))
             s->role=bp_siege_role(self->team,sq);
         BPCorridor *march=bp_march_order(self->team,sq,flag);
-        if(march && !d->manual && away<24 && bp_raid_goal(i)<0 &&
+        if(march && !d->manual && away<24 &&
            bp_metres(p,bp_flags[march->to].pos)>17 && away+5<bp_metres(p,goal))
             s->wing=bpn_wing(bp_flags[march->from].pos,bp_flags[march->to].pos,march->sign);
         BPBreakout *b=bp_breakout+self->team;
@@ -55,7 +55,7 @@ static void bpa_capture(int i,const float *p,BPAFront *s){
             }
         }
         if(s->wing.sign && s->wing.sign==leg.sign && leg.epoch && leg.goal==flag &&
-           (!s->role || relay || b->front==leg.to) && bp_raid_goal(i)<0){
+           (!s->role || relay || b->front==leg.to)){
             s->epoch=leg.epoch;
             s->wing.altitude=leg.altitude;
             s->wing.baseY=s->role && !relay?b->origin[1]:bp_flags[leg.from].pos[1];

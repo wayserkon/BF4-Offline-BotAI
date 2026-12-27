@@ -22,7 +22,7 @@ static void bp_take_lift(int i,int mate){
        is_pilot_bot(i) || player_vehicle(pl) || g_boardUntil[i] || g_exitUntil[i] ||
        !safe_read(so+OFF_SOLDIER_POS,me,12) || !sane_pos(me))return;
     int best=-1,goal=-1,air=0;char *ride=NULL;
-    float score=mate>=0?95:32;
+    float score=mate>=0?95:32,from=bp_foothold(side,me);
     for(int j=0;j<H->botCount;j++){
         char *driver=H->bots[j],*v;
         if(i==j || player_team(driver)!=side || !player_soldier(driver) ||
@@ -39,7 +39,13 @@ static void bp_take_lift(int i,int mate){
         if(k<0 || defend || flag_ours(k,side) || !flag_pos(k,fp) ||
            !vehicle_pos(v,vp) || !sane_pos(vp) || !(hp>=.45f))continue;
         float dist=hypotf(vp[0]-fp[0],vp[2]-fp[2]),walk=hypotf(me[0]-fp[0],me[2]-fp[2]);
-        float value=walk-dist+(heli?18:0)+(same?24:0);
+        float to=bp_foothold(side,vp);
+        if(from>0 && to<from*.5f)continue;
+        float value=walk-dist+(heli?18:0)+(same?24:0)+bpd_transit(from,to,walk-dist,same);
+        if(to>from && walk-dist>=12){
+            unsigned draw=bf_mix(i*3511u+j*131u+bp_spawned[i]);
+            if(draw%1000<1000*to)value+=32*(to-from);
+        }
         if(!(dist>12 && value>score && walk>65) || !vehicle_free_seats(v,pl))continue;
         best=j;score=value;goal=k;air=heli;ride=v;
     }

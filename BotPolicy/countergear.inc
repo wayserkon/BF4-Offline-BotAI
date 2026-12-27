@@ -2,11 +2,12 @@
    to the vehicle registry. No additional scans or entity writes. */
 #include "countergear.h"
 
-typedef struct { char *life; unsigned start; int kind,act,team,before; } BPCGPending;
+typedef struct { char *life; unsigned start; int kind,act,team,before,squad; } BPCGPending;
 typedef struct { char *object; int kind; float p[3]; } BPCGObject;
 typedef struct {
     BPCGObject object;
-    unsigned lock,shots;
+    unsigned lock,shots,serial;
+    int squad;
 } BPCGTrack;
 typedef struct {
     char *life;
@@ -45,6 +46,25 @@ static int bpcg_same(const BPCGObject *a,const BPCGObject *b){
 static int bpcg_current(BPCGTrack *t){
     BPCGObject live;
     return t->object.object && bpcg_entity(t->object.object,&live) && bpcg_same(&live,&t->object);
+}
+/* A friendly landmark, never a spawn handle. Match the placement-time
+   squad, inventory debit, unique scan and still-live entity together. */
+static int bpcg_friendly_radio(int team,int sq,const float *p,float radius){
+    if(!bpcg_live || !bp_active || !g_nav || g_navBuilding || is_rush_mode() ||
+       team<1 || team>2 || sq<1 || sq>32 || !p || !sane_pos(p))return 0;
+    for(int k=BPCG_BEACON-1;k<BPCG_CAP;k+=3){
+        BPCGDrop *a=bpcg_drops+k;BPCGTrack *t=bpcg_tracks+k;
+        if(a->team!=team || a->kind!=BPCG_BEACON || t->squad!=sq || !a->lastSeen ||
+           t->serial!=g_nav->serial ||
+           !bpcg_fresh(a,H->frame) || !t->object.object ||
+           fabsf(p[1]-t->object.p[1])>2.4f || bp_metres(p,t->object.p)>radius)continue;
+        if(bpcg_owner(bpcg_drops,BPCG_CAP,BPCG_BEACON,t->object.p,H->frame)==k &&
+           bpcg_current(t))return 1;
+    }
+    return 0;
+}
+static int bp_live_beacon(int team,int sq,const float *p){
+    return bpcg_friendly_radio(team,sq,p,18.f);
 }
 static void bpcg_scan(int n){
     if(!bp_active || !g_nav || g_navBuilding || is_rush_mode() || n<0 || n>VREG_MAX)return;
@@ -85,7 +105,8 @@ static void bpcg_place(int i,char *so,int kind,int act,int team){
     if(!bp_active || is_rush_mode() || (team!=1 && team!=2) || !so ||
        kind<1 || kind>3 || (act!=13 && act!=14))return;
     int stock=bf_gadget_count(H->bots[i],act);
-    if(stock>0)bpcg_pending[i]=(BPCGPending){so,H->frame,kind,act,team,stock};
+    if(stock>0)bpcg_pending[i]=(BPCGPending){so,H->frame,kind,act,team,stock,
+                                              kind==BPCG_BEACON?bps_nodes[i].sq:0};
 }
 static void bpcg_observe(int i){
     BPCGPending *b=bpcg_pending+i;unsigned f=H->frame;
@@ -99,7 +120,7 @@ static void bpcg_observe(int i){
     int ix=i*3+b->kind-1;
     BPCGDrop a={.kind=b->kind,.team=b->team,.at=f};
     if(!safe_read(b->life+OFF_SOLDIER_POS,a.p,12) || !sane_pos(a.p))return;
-    bpcg_tracks[ix]=(BPCGTrack){0};bpcg_drops[ix]=a;
+    bpcg_tracks[ix]=(BPCGTrack){.squad=b->squad,.serial=g_nav->serial};bpcg_drops[ix]=a;
     bot_log("countergear: debit drop=%u owner=%d team=%d kind=%s before=%d left=%d",f,i,
             b->team,bpcg_name[b->kind],b->before,left);
 }

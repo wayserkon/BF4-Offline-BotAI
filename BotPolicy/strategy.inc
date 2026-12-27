@@ -21,6 +21,9 @@ typedef struct {
 static BPCorridor bp_march[3][33];
 static void bpl_reset(void);
 #include "siege.inc"
+#ifdef BF_FIELD
+#include "relay.inc"
+#endif
 #include "lane_learning.inc"
 #endif
 static float bp_front_value(BPFront z,float deficit,float distance,int taking,
@@ -82,7 +85,7 @@ static void bp_march_plan(int t){
     for(int i=0;i<H->botCount;i++){
         BPTeam *s=bp_team+i;int q=s->squad;
         if(!s->mobile || s->team!=t || q<1 || q>32 || DRIVE(i)->manual ||
-           player_vehicle(H->bots[i]) || bp_raid_goal(i)>=0)continue;
+           player_vehicle(H->bots[i]))continue;
         sx[q]+=s->position[0];sz[q]+=s->position[2];
         squad[q].n++;squad[q].odds+=bf_unit(soldier_health(s->body)/100.f);
         context[q][6]+=DRIVE(i)->enemy || bp_since_hit(i)<120;

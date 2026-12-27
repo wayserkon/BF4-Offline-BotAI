@@ -46,3 +46,23 @@ static inline float bps_raid_chance(float desire,float distance,float dy,float c
     float reach=bps_raid_reach(distance,gain);
     return fminf(.97f,(.24f+.86f*desire)*quality*reach);
 }
+/* A teammate joining a breakout can be deep behind the line without
+   having a personal raid order. Require both location and intent. */
+static inline float bps_rear(float foothold,float squad,float raid){
+    if(!(foothold>0 && foothold<=1))return 0;
+    return foothold*fmaxf(squad>0 && squad<=1?squad:0,raid>0 && raid<=1?raid:0);
+}
+static inline float bps_rear_chance(float rear,float base,float distance,float dy,
+                                    int shield,int walls,int crowd,int threat,int front){
+    if(!(rear>0 && rear<=1))return base;
+    if(!isfinite(distance+dy) || distance<9 || distance>180 || fabsf(dy)>14 ||
+       !shield || walls<1 || walls>=4 || crowd>2 || threat || front)return 0;
+    /* Make a genuinely screened approach attractive even for a fresh
+       arrival with no recorded progress on the original raid. */
+    float range=distance<=76?1.f:fmaxf(.42f,1-(distance-76)*.006f);
+    float conceal=(walls>=2?.95f:.81f)-.11f*crowd;
+    return fminf(.97f,base+(1-base)*rear*range*conceal);
+}
+static inline int bps_overlap(int squad,int other,float dy,float range,int rear){
+    return fabsf(dy)<2.4f && range<(squad==other?(rear?44.f:29.f):11.f);
+}

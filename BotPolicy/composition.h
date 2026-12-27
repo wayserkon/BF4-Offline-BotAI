@@ -58,4 +58,24 @@ static inline int bf_role(int current,const int *count,const int *ready,const in
     }
     return best;
 }
+/* An isolated squad benefits from one radio carrier. Draw once at
+   redeployment, after the regular staffing policy has priced shortages.
+   Never trade away its only medic, engineer or supplier. */
+static inline int bf_relay_role(int current,int choice,const int *count,const int *ready,
+                                const int *squad,const BFNeeds *need,unsigned f,
+                                float intent,unsigned roll){
+    int n=count[0]+count[1]+count[2]+count[3];
+    if(!(intent>0 && intent<=1) || n<8 || (unsigned)current>3 ||
+       (unsigned)choice>3 || roll%1000>=intent*930.f)return choice;
+    int minimum[]={(n+3)/4,(n+5)/6,(n+5)/6};
+    for(int k=0;k<3;k++){
+        int demand=bf_count_need(need,k,f);
+        if(count[k]<minimum[k] || (k==0 && (!squad[0] || ready[0]*6<n)) ||
+           (demand && (current==k || choice==k || count[k]<n/4+1)))return choice;
+    }
+    if(current==3)return squad[3]==1?3:choice;
+    if(squad[3] || squad[current]<2 || count[current]<=minimum[current] ||
+       count[3]*4>=n || (current==0 && ready[0]*6<=n))return choice;
+    return 3;
+}
 #endif

@@ -100,7 +100,7 @@ static void bpl_begin(int t,int q,BPCorridor *leg,const float *x){
     for(int i=0;i<H->botCount && r->count<5;i++){
         BPTeam *s=bp_team+i;
         if(!s->mobile || s->team!=t || s->squad!=q || DRIVE(i)->manual ||
-           player_vehicle(H->bots[i]) || bp_raid_goal(i)>=0)continue;
+           player_vehicle(H->bots[i]))continue;
         BPLRunner *m=&r->runner[r->count];
         float length=bpl_project(*leg,s->position,m->p);
         if(m->p[0]< -30 || m->p[0]>length-16 || fabsf(m->p[2])>48)continue;

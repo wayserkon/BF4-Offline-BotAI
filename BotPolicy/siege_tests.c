@@ -129,5 +129,21 @@ int main(void){
     CHECK(!bp_pass_contact(.9f,35,.4f,1,0) && !bp_pass_contact(.9f,25,.94f,0,0));
     CHECK(!bp_pass_contact(.9f,15,.3f,0,0) && bp_pass_contact(.9f,35,.3f,0,500));
     CHECK(!bp_pass_contact(.25f,35,.3f,0,500));
+    {
+        float easy=bp_stall_odds(.75f,.06f,.20f,.5f,.96f,.4f,.4f);
+        float stuck=bp_stall_odds(.08f,.55f,0,.5f,.62f,.4f,.4f);
+        float normal,locked,home;
+        float options[32];for(int k=0;k<32;k++)options[k]=-INFINITY;
+        options[5]=1.3f;
+        bp_raid_sample(options,bp_stay_cost(easy,0,0),9,&normal);
+        bp_raid_sample(options,bp_stay_cost(stuck,0,0),9,&locked);
+        bp_raid_sample(options,bp_stay_cost(stuck,1,BP_RAID),9,&home);
+        CHECK(stuck>easy && normal>0 && normal<locked && locked<home && home<1);
+        float start[3]={0},goal[]={0,0,200};
+        CHECK(!bp_depth(start,goal,(float[]){80,0,-20},20));
+        CHECK(!bp_depth(start,goal,(float[]){0,0,115},110));
+        CHECK(!bp_depth(start,goal,(float[]){0,20,168},98));
+        CHECK(bp_depth(start,goal,(float[]){20,3,142},110)>.5f);
+    }
     puts("siege: pressure, recovery, sides, roster, model and role bounds OK");
 }

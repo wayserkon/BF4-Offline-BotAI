@@ -3,6 +3,7 @@
 #include <string.h>
 #include "response.h"
 #include "countergear.h"
+#include "placement.h"
 #define MAX_BOTS 3
 #define OFF_SOLDIER_POS 0
 #define OFF_SOLDIER_YAW 12
@@ -10,14 +11,16 @@
 static int tests;
 #define CHECK(v) do{tests++;if(!(v)){fprintf(stderr,"deployable %d: %s\n",__LINE__,#v);return 1;}}while(0)
 typedef struct {int team,squad,mobile;char *body;unsigned reported;float position[3],contact[3];} BPTeam;
-typedef struct {int mode,nact,act[4],manual;char *enemy;unsigned swapAt,sideUntil,backUntil;} BotDrive;
+typedef struct {int mode,nact,act[4],manual;char *enemy;unsigned swapAt,sideUntil,backUntil;float tx,tz;} BotDrive;
 typedef struct {int team,armor;unsigned recorded,until;float pos[3];} BPMarker;
 typedef struct {int team;char *who;float pos[3];} BPWalker;
-typedef struct {int state[3];float pos[3];} BPFlag;
+typedef struct {int state[3];float pos[3];int valid;} BPFlag;
 static struct {unsigned frame;int botCount;char *bots[MAX_BOTS];} h;
 static struct {unsigned serial;} nav,*g_nav=&nav;
 static struct {unsigned hash[2];int val[2],n;} g_inject[MAX_BOTS];
-static struct {unsigned until;char *life;int waiting;} bps_nodes[MAX_BOTS];
+static float bp_raid_origin(int i){return i?0:120.f;}
+static int g_inCover[MAX_BOTS],g_flagN=1,screened,existing;
+static float foothold,health=100,landed;
 static BPMarker bp_marks[4];
 static BPTeam bp_team[MAX_BOTS];
 static BPWalker bp_walk[MAX_BOTS];
@@ -37,6 +40,14 @@ static const char *kit="/u_ugs";
 #define DRIVE(i) (&dlist[i])
 #define H (&h)
 #define player_team(pl) ((pl)?1:0)
+#define player_squad(pl) 1
+#define BOT_CLASS(i) 3
+#define bp_foothold(t,p) foothold
+#define bp_infiltration(t,sq) foothold
+#define bp_relay(i) landed
+#define soldier_health(so) health
+#define bp_guarded(k,t) 0
+#define flag_ours(k,t) (bp_flags[k].state[t]==BP_OWN)
 #define player_soldier(pl) (pl)
 #define player_vehicle(pl) NULL
 #define is_rush_mode() rush
@@ -50,8 +61,7 @@ static float bp_raid_drive(int i){return !i?raid:0;}
 #define bf_giver(i) 1
 #define bf_exiting(i) 0
 #define bf_site(i,p) clear
-#define bf_line_open(a,b) (isfinite((a)[1]+(b)[1]) && clear)
-#define bps_clear_drop(body,p) clear
+#define bf_line_open(a,b) (isfinite((a)[1]+(b)[1]) && clear && (!screened || (b)[2]-(a)[2]<2))
 #define nav_is_water(...) water
 #define nav_mask_nearest(nav,mask,x,z,r,q) ((q)[0]=(x),(q)[1]=dy,(q)[2]=(z),road)
 #define safe_read(p,out,n) (memcpy(out,p,n)!=NULL)
@@ -76,6 +86,13 @@ static unsigned bf_mix(unsigned seed){return seed&127u;}
 static float bp_metres(const float *p,const float *q){
     return hypotf(hypotf(p[0]-q[0],p[2]-q[2]),p[1]-q[1]);
 }
+static int ray_hit(const float *a,const float *b,float *hit,float *normal){
+    hit[0]=a[0];hit[1]=0;hit[2]=a[2];normal[1]=1;return b[1]<a[1];
+}
+static int bpcg_friendly_radio(int team,int squad,const float *p,float radius){
+    return team==1 && squad==1 && p && radius>=29 && existing;
+}
+#include "beacon.inc"
 #include "deployable.inc"
 static void reset(const char *name){
     kit=name;key=13;rounds=1;rush=water=calls=recorded=radio=0;held=-1;
@@ -89,9 +106,57 @@ static void reset(const char *name){
         bp_team[j]=(BPTeam){.team=1,.squad=1,.mobile=1,.body=h.bots[j],.position={j*8.f,0,0}};
         dlist[j]=(BotDrive){.mode=3};
     }
-    bp_flags[0]=(BPFlag){.pos={0,0,19},.state={0,BP_CONTEST,0}};
+    bp_flags[0]=(BPFlag){.pos={0,0,19},.state={0,BP_CONTEST,0},.valid=1};
+}
+static int beacon_cases(void){
+    /* Newly joined scout, no personal raid. A screened spot behind the
+       enemy line qualifies only if it is safe and not already covered. */
+    reset("beacon");bp_flags[0].pos[2]=95;screened=1;
+    bps_beacons();CHECK(!g_placeAt[0]);
+    foothold=1;existing=1;bps_beacons();CHECK(!g_placeAt[0]);
+    existing=0;health=36;bps_beacons();CHECK(!g_placeAt[0]);
+    health=100;screened=0;bps_beacons();CHECK(!g_placeAt[0]);
+    screened=1;rounds=0;bps_beacons();CHECK(!g_placeAt[0]);
+    rounds=1;bp_mark_count=1;
+    bp_marks[0]=(BPMarker){.team=1,.recorded=890,.until=1100,.pos={0,0,22}};
+    bps_beacons();CHECK(!g_placeAt[0]);
+    bp_mark_count=0;bps_beacons();CHECK(g_placeAt[0]==900 && bps_nodes[0].raid);
+    h.frame=935;bps_beacons();CHECK(!g_placeAt[1]); /* incoming same-squad attempt */
+    h.frame=950;held=1;CHECK(!bps_release(0,h.bots[0]));
+    h.frame=954;held=2;CHECK(bps_release(0,h.bots[0]));
+    dlist[0].nact=1;dlist[0].act[0]=ACT_FIRE;dlist[0].enemy=h.bots[1];
+    h.frame++;CHECK(!bps_release(0,h.bots[0]) && !dlist[0].nact && !bps_brace[0]);
+    dlist[0].enemy=NULL;h.frame++;CHECK(!bps_release(0,h.bots[0]));
+    h.frame=998;bps_beacons();CHECK(!bps_nodes[0].until && !spentCalls);
+    reset("beacon");bps_beacons();CHECK(g_placeAt[0]);
+    h.frame=950;held=2;CHECK(bps_release(0,h.bots[0]));
+    rounds=0;h.frame++;CHECK(!bps_release(0,h.bots[0]));
+    h.frame=998;bps_beacons();CHECK(bps_nodes[0].until>h.frame && spentCalls==1);
+    reset("beacon");bps_beacons();CHECK(g_placeAt[0]);
+    h.frame=950;held=2;CHECK(bps_release(0,h.bots[0]));
+    h.frame++;nav.serial++;bps_beacons();CHECK(!bps_release(0,h.bots[0]));
+    screened=0;foothold=0;return 0;
 }
 int main(void){
+    CHECK(!beacon_cases());
+    float plain=0,linked=0,cost=95,radioCost=95;
+    bpd_reinforce(&plain,&cost,.8f,0);bpd_reinforce(&linked,&radioCost,.8f,1);
+    CHECK(plain>0 && linked>plain && linked<=1 && radioCost<cost && cost<95);
+    float rating=bpd_priority(plain,.74f,.41f,0,1,0,0);
+    CHECK(rating>0 && rating<bpd_priority(plain,.74f,.70f,.80f,1,0,0));
+    CHECK(rating<bpd_priority(plain,.92f,.41f,0,1,0,0));
+    CHECK(rating>bpd_priority(plain,.74f,.41f,0,7,2,0));
+    CHECK(rating<bpd_priority(plain,.74f,.41f,0,1,0,1));
+    CHECK(!bpd_priority(0,.74f,.41f,1,1,0,1) && !bpd_priority(plain,NAN,.41f,0,1,0,1));
+    float rescued=-4,priority=.6f;
+    bpd_reinforce(&priority,&rescued,1,1);
+    CHECK(rescued==-4 && priority==.6f);
+    float invalid=10;
+    bpd_reinforce(&priority,&invalid,NAN,1);bpd_reinforce(&priority,&invalid,0,1);
+    CHECK(priority==.6f && invalid==10);
+    CHECK(bpd_transit(0,1,45,1)>bpd_transit(0,1,45,0) &&
+          bpd_transit(0,1,45,0)>0 && bpd_transit(1,0,45,1)<0);
+    CHECK(!bpd_transit(0,0,35,1) && !bpd_transit(0,1,-1,1) && !bpd_transit(NAN,1,20,1));
     BPDScene s={.range=26,.drive=.7f,.facing=1,.squad=1};
     float base=bpd_chance(BPD_SENSOR,&s);
     s.walls=2;s.shield=1;

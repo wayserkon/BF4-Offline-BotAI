@@ -22,7 +22,7 @@ typedef struct {
     unsigned reloadUntil,sideUntil,vaultUntil,jumpUntil,backUntil;
     float turn,strafe,fwd;
 } BotDrive;
-typedef struct { int waiting,action,team; char *life; unsigned at; } BPSBeacon;
+typedef struct { int waiting,action,team; char *life; unsigned at; int sq; } BPSBeacon;
 static struct { unsigned frame; int botCount; char *bots[MAX_BOTS]; } host,*H=&host;
 static struct { unsigned serial; } level,*g_nav=&level;
 static BPSBeacon bps_nodes[MAX_BOTS];
@@ -106,7 +106,7 @@ static void begin(void){
     memcpy(copy,vehicle,sizeof copy);g_vscanOut[0]=vehicle;g_vscanOut[1]=copy;
     level.serial++;advance(180);
     stock=1;g_placeAt[0]=180;
-    bps_nodes[0]=(BPSBeacon){1,13,1,H->bots[0],180};
+    bps_nodes[0]=(BPSBeacon){1,13,1,H->bots[0],180,3};
     advance(180);
 }
 static int prefire(void){
@@ -149,6 +149,7 @@ int main(void){
 
     begin();advance(282); /* unchanged inventory, entity alone cannot identify a team */
     bpcg_scan(1);advance(286);assert(!bpcg_live);
+    assert(!bp_live_beacon(1,3,location));
     begin();stock=0;team[0]=2;advance(234);team[0]=1;bpcg_scan(1);advance(235);
     assert(!bpcg_live); /* no evidence transfers across team switches */
     begin();stock=0;H->bots[0]=(char *)soldiers[1];advance(234);
@@ -164,6 +165,14 @@ int main(void){
     bpcg_scan(2);advance(236);assert(!bpcg_live); /* later ambiguity also retires it */
     begin();stock=0;advance(234);bpcg_scan(1);advance(235);
     assert(bpcg_live==1);
+    assert(bp_live_beacon(1,3,location));
+    assert(!bp_live_beacon(1,1,location) && !bp_live_beacon(2,3,location));
+    assert(!bp_live_beacon(1,3,(float[]){10,3,10}));
+    assert(!bp_live_beacon(1,3,(float[]){10,0,29}));
+    level.serial++;assert(!bp_live_beacon(1,3,location));level.serial--;
+    bps_nodes[0].sq=2;
+    assert(bp_live_beacon(1,3,location) && !bp_live_beacon(1,2,location));
+    location[2]+=2;assert(!bp_live_beacon(1,3,location));location[2]-=2;
     BotDrive d=walking();
     ffOff=1;advance(245);assert(!bpcg_drive(3,&d)); /* same team */
     advance(255);smoke=1;assert(!bpcg_drive(1,&d));smoke=0;

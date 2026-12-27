@@ -80,6 +80,46 @@ static inline float bp_raid_logit(float hp,int enemy,int around,int engaged,floa
     return score;
 }
 
+/* Expected share failing to gain 12 m or reach the target within nine
+   seconds. Each strategic snapshot represents a whole team. */
+static inline float bp_stall_odds(float recent,float contact,float nearFlag,float distance,
+                                  float health,float held,float enemy){
+    float x[]={1,recent,contact,nearFlag,distance,health,held,enemy},y=0;
+    for(int j=0;j<8;j++)y+=bp_stall_w[j]*x[j];
+    return 1.f/(1.f+expf(-y));
+}
+/* Stay is the other action. Squad budget and this prior limit simultaneous
+   departures even if several equally good distant flags exist. */
+static inline float bp_stay_cost(float stall,float level,int role){
+    return 4.85f-3.95f*bf_unit((stall-.36f)/.42f)-1.65f*level-(role==BP_RAID?.8f:0);
+}
+static inline float bp_depth(const float *start,const float *goal,const float *p,float front){
+    float dx=goal[0]-start[0],dz=goal[2]-start[2],length=hypotf(dx,dz);
+    if(length<55 || fabsf(p[1]-goal[1])>14)return 0;
+    float along=((p[0]-start[0])*dx+(p[2]-start[2])*dz)/length;
+    float gap=hypotf(goal[0]-p[0],goal[2]-p[2]);
+    if(along<fmaxf(front+10,.48f*length) || gap>fminf(94,length-32))return 0;
+    return .5f+.5f*bf_unit(1-gap/94);
+}
+
+/* A raid can start without an order. Measure progress along the axis
+   from the home sector through the observed front, not distance from HQ.
+   A flank still has to be beyond the line, not just off to the side. */
+typedef struct {
+    char *home,*target;
+    unsigned last;
+    int start,goal;
+    float origin[3],dx,dz,front,length,confidence;
+} BPContactLine;
+static inline float bp_behind(const BPContactLine *line,const float *p,unsigned f){
+    if(!line->last || f-line->last>540 || !(line->confidence>0))return 0;
+    float x=p[0]-line->origin[0],z=p[2]-line->origin[2];
+    float along=x*line->dx+z*line->dz,across=fabsf(x*line->dz-z*line->dx);
+    if(!isfinite(along+across) || along>line->length+36 ||
+       across>fminf(120,.45f*line->length+20) || along<38 || along<line->front+13)return 0;
+    return (.55f+.45f*bf_unit((along-line->front-13)/40))*line->confidence;
+}
+
 /* The last action is staying with the current orders. Normalise the flag
    family so adding an equally good flag does not multiply the raid odds. */
 static inline int bp_raid_sample(const float score[32],float stay,unsigned seed,float *mass){

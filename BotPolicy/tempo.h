@@ -13,7 +13,7 @@ static inline float bp_return_cost(float objective,float distance,float height,i
 }
 
 /* Weighted reservoir over the already legal squadmates. Only a living
-   squadmate's own breakout progress can raise its weight. Do not give a
+   squadmate behind the observed front or on a deep approach qualifies. Do not give a
    random advantage to missing objective data or a stale model result. */
 typedef struct {float sum,drive,cost;int slot;} BPRaidPool;
 static inline void bp_raid_offer(BPRaidPool *r,int slot,float drive,float cost,unsigned roll){
@@ -24,12 +24,15 @@ static inline void bp_raid_offer(BPRaidPool *r,int slot,float drive,float cost,u
         r->slot=slot;r->drive=drive;r->cost=cost;
     }
 }
-static inline int bp_raid_pick(const BPRaidPool *r,int nearest,float best,unsigned roll){
+static inline float bp_raid_chance(const BPRaidPool *r,int nearest,float best){
     /* A recent rescue has negative cost and always keeps priority. */
-    if(!(r->sum>0) || nearest<0 || !(best>=0 && best<1e6f))return nearest;
+    if(!(r->sum>0) || nearest<0 || !(best>=0 && best<1e6f))return 0;
+    if(nearest==r->slot)return 1;
     float extra=fmaxf(0,r->cost-best-40.f);
-    float chance=.90f*r->drive/(1+extra/160.f);
-    return (roll&65535u)<65536.f*chance?r->slot:nearest;
+    return .90f*r->drive/(1+extra/160.f);
+}
+static inline int bp_raid_pick(const BPRaidPool *r,int nearest,float best,unsigned roll){
+    return (roll&65535u)<65536.f*bp_raid_chance(r,nearest,best)?r->slot:nearest;
 }
 
 /* Only the engine can grant deployment. A failed request must not hold up

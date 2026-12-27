@@ -144,9 +144,17 @@ static unsigned bp_spawned[MAX_BOTS];
     before(1313,"    if(player_soldier(pl))bp_spawned[b]=H->frame;")
     before(2128, """
 #include "tempo.h"
+#include "deployable.h"
 static int flag_ours(int k,int team);
 static float bp_return_score(int i,char *so,const float *p,float score);
 static float bp_raid_drive(int i);
+static float bp_foothold(int team,const float *pos);
+static float bp_infiltration(int team,int squad);
+static float bp_disengage(int i);
+static float bp_relay_value(int i,int j,int t,int sq,const float *p,float *cost);
+static int bp_live_beacon(int team,int sq,const float *pos);
+static int is_pilot_bot(int i);
+static float bp_relay_offer(int i);
 """)
     before(2133,"""
     int pick=-1;
@@ -168,15 +176,22 @@ static float bp_raid_drive(int i);
         }
         score=bp_return_score(i,so,p,score);
         if(score<best){best=score;pick=j;}
-        bp_raid_offer(&raid,j,bp_raid_drive(j),score,bf_mix(seed+7919u*(j+1u)));
+        /* All upstream team, squad, navigation, combat and reuse checks
+           have passed. Never pass a gadget pointer as a spawn point. */
+        float drive=0,cost=score;
+        if(score>=0 && score<1e6f && !DRIVE(i)->manual && !mate->manual &&
+           !is_pilot_bot(i) && !is_pilot_bot(j)){
+            drive=bp_relay_value(i,j,team,sq,p,&cost);
+        }
+        bp_raid_offer(&raid,j,drive,cost,bf_mix(seed+7919u*(j+1u)));
 """
     lines[2146-1]="""
     int chosen=bp_raid_pick(&raid,pick,best,bf_mix(seed));
     /* The synchronous dispatcher logs the result as "policy: deploy".
        A different mate or a failed request is not a confirmed squad spawn. */
     if(raid.sum>0)
-        bot_log("policy: raid_request bot=%d team=%d mate=%d squad=%d frame=%u candidate=%d drive=%.2f nearest=%d",
-                i,team,chosen,sq,H->frame,raid.slot,raid.drive,pick);
+        bot_log("policy: raid_request bot=%d team=%d mate=%d squad=%d frame=%u candidate=%d drive=%.2f nearest=%d chance=%.3f",
+                i,team,chosen,sq,H->frame,raid.slot,raid.drive,pick,bp_raid_chance(&raid,pick,best));
     return chosen;
 """
     before(2148,'#include "roster.inc"\n#include "deploy_host.inc"')
@@ -935,7 +950,7 @@ def main():
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("advice_policy.h","deployable.h","deployable.inc","close_arms.h","close_arms.inc","close_weights.h",
                  "path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
-                 "siege.h","siege.inc","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
+                 "siege.h","siege.inc","guerrilla.inc","relay.inc","relay_weights.h","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
                  "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc","pass_trace.h",
                  "wall_pass.inc","wall_pass_host.inc","lip.h","lip.inc",
                  "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc","lane_policy.h","lane_learning.inc",

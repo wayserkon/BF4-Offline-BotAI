@@ -346,7 +346,11 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
             bp_threat[i]=sh && !player_vehicle(sh)?sh:NULL;bp_owner[i]=b->body;bp_hit_time[i]=GetTickCount();
         }
         int found=0,plan=-1;
-        if(known && !b->stage && (hp<75 || burst) && f>=b->avoidAfter){
+        float evade=0;
+#ifdef BF_FIELD
+        if(known && !b->stage && bp_metres(me,b->source)>16)evade=bp_disengage(i);
+#endif
+        if(known && !b->stage && (hp<75 || burst || evade>.42f) && f>=b->avoidAfter){
             found=bp_escape_goal(i,me,b,sh && sh==bp_threat[i]?2:1);
             plan=bp_trade(i,me,hp,b,found && b->covered,burst);
             if(found){
@@ -374,6 +378,11 @@ static void bp_cover_tick(int i,const float *me,float hp,int hit,int onPanel){
                 if(bpg_trial)bot_log("zone: avoid b=%d choice=%d wait=%.2f cover=%d",i,dodge,x[8],b->covered);
             }
             if(found && b->motion>=BPE_RUN)plan=BP_BREAK_CONTACT;
+            if(evade>0 && found && b->covered &&
+               (bf_mix(i*757u+f/60)%1000)<1000*evade){
+                b->motion=BPE_RUN;
+                b->withdraw=1;plan=BP_BREAK_CONTACT;
+            }
             if(found && sh && b->motion==BPE_SLIDE && hp>32 && f>=d->reloadUntil){
                 b->withdraw=0;
                 if(!d->enemy)g_fightStart[i]=f;
