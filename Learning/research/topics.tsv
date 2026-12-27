@@ -41,7 +41,7 @@
 兵种	修理工具与开火路径	BotPolicy/combined.inc	gameplay/Gadgets/Repairtool/Repairtool
 兵种	反载武器与弹药	BotPolicy/logistics.inc	gameplay/Gadgets/SMAW/SMAW
 兵种	无线电信标实体、部署和伞降	BotPolicy/beacon.inc	gameplay/Gadgets/RadioBeacon/RadioBeacon_Projectile
-兵种	T-UGS 传感器实体和阵营	BotPolicy/intel.inc	gameplay/Gadgets/T-UGS/T-UGS_Vehicle
+兵种	T-UGS 传感器实体和阵营	BotPolicy/countergear.inc	gameplay/Gadgets/T-UGS/T-UGS_Vehicle
 兵种	绊雷爆炸物实体、引信和碰撞	BotPolicy/ordnance.inc	gameplay/Gadgets/Claymore/Claymore_projectile
 兵种	遥控侦察机及标记组件	BotPolicy/intel.inc	gameplay/Gadgets/MAV/MAV
 兵种	M18 烟雾弹武器与弹体引用	BotPolicy/ordnance.inc	gameplay/Gadgets/M18/M18

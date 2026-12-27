@@ -22,9 +22,29 @@ int main(int argc,char **argv){
     CHECK(safe>0 && risk>safe && risk<1);
     CHECK(bpu_reward(0,1,1,0,10)>bpu_reward(1,1,1,1,0));
     float here[]={0,0,0},via[]={0,0,80};
+    float behind[]={0,0,-29},beside[]={30,0,0},closeGun[]={0,0,-15},steps[]={-7,0,0};
+    float along[]={1,0,21},upstairs[]={1,6,2},roof[]={2,10,4};
+    float wounded=bpu_probability(cue),off=bpu_detour(1,BPU_SIGHT,here,behind,via);
+    CHECK(off==1 && bpu_detour(0,BPU_SIGHT,here,behind,via)==0);
+    CHECK(!bpu_detour(1,BPU_GUN,here,closeGun,via));
+    CHECK(!bpu_detour(1,BPU_STEP,here,steps,via));
+    CHECK(!bpu_detour(1,BPU_RADAR,here,along,via));
+    CHECK(!bpu_detour(1,BPU_STEP,here,upstairs,roof));
+    CHECK(bpu_detour(1,BPU_STEP,here,upstairs,via)>.5f);
+    CHECK(bpu_detour(.5f,BPU_RADAR,here,beside,via)==.5f);
+    CHECK(bpu_start_chance(wounded,0)==wounded && bpu_cancel_chance(safe,0)==safe);
+    CHECK(bpu_start_chance(wounded,off)<healthy && bpu_start_chance(wounded,off)>.09f);
+    CHECK(bpu_cancel_chance(safe,off)>.8f && bpu_cancel_chance(risk,off)<.99f);
     CHECK(bpr_aligned(here,via,15,110));
     CHECK(!bpr_aligned(here,via,0,30));
     CHECK(!bpr_aligned(here,via,0,-90));
+    /* With a 63-unit hazard adjustment, three soldiers from another
+       squad can justify a second approach, unlike one's own fireteam. */
+    int normal=bpr_lane_price(800,1,40,0,0,0);
+    int split=bpr_lane_price(800,1,40,0,0,1);
+    CHECK(bpr_lane_price(863,0,40,3,0,0)<normal);
+    CHECK(bpr_lane_price(863,0,40,3,0,1)>split);
+    CHECK(bpr_lane_price(863,0,40,0,3,1)<split);
     BPRGrid g={0};
     BPRHeader h={"BFR1","fixture",0,0,.5f,{1,4,1},3,3,1,3};
     CHECK(argc==2);

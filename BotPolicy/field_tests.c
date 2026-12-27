@@ -5,9 +5,34 @@
 #include "pace.h"
 #include "composition.h"
 #include "route_model.h"
+#include "placement.h"
 static int n;
 #define CHECK(expr) do{n++;if(!(expr)){fprintf(stderr,"field %d %s\n",__LINE__,#expr);return 1;}}while(0)
 int main(void){
+    float hidden=bps_raid_chance(.80f,35,0,-.4f,1,2,0,0,0,0);
+    float relay=bps_raid_chance(.80f,95,0,-.4f,1,2,0,0,0,0);
+    CHECK(hidden>.55f && hidden<1 && relay>0 && relay<hidden);
+    CHECK(hidden>bps_raid_chance(.24f,35,0,-.4f,1,2,0,0,0,0));
+    CHECK(hidden>bps_raid_chance(.80f,35,0,.88f,1,2,2,0,0,0));
+    CHECK(!bps_raid_chance(0,35,0,-.4f,1,2,0,0,0,0));
+    CHECK(!bps_raid_chance(1,35,0,-.4f,0,0,0,0,0,0));
+    CHECK(!bps_raid_chance(1,35,0,-.4f,1,4,0,0,0,0));
+    CHECK(!bps_raid_chance(1,35,0,-.4f,1,1,0,1,0,0));
+    CHECK(!bps_raid_chance(1,35,0,-.4f,1,1,0,0,1,0));
+    CHECK(!bps_raid_chance(1,35,15,-.4f,1,1,0,0,0,0));
+    CHECK(!bps_raid_chance(1,95,0,-.4f,1,0,0,0,0,0));
+    CHECK(!bps_raid_chance(1,95,0,-.4f,0,2,0,0,0,0));
+    CHECK(!bps_raid_chance(1,140,0,-.4f,1,2,0,0,0,0));
+    CHECK(!bps_raid_chance(1,8,0,-.4f,1,2,0,0,0,0));
+    float away=bps_raid_chance(.8f,205,3,.80f,1,1,0,0,0,40);
+    CHECK(away>0 && away<relay && !bps_raid_reach(205,30) && !bps_raid_reach(205,NAN));
+    CHECK(bps_raid_chance(.8f,205,3,.8f,1,1,0,0,0,65)>away);
+    CHECK(!bps_raid_chance(.8f,205,3,.8f,1,1,0,0,1,65));
+    CHECK(!bps_raid_chance(.8f,205,3,.8f,1,0,0,0,0,65));
+    CHECK(bps_relay_ready(.8f,1,1400,45,28));
+    CHECK(!bps_relay_ready(.8f,0,1400,45,28) && !bps_relay_ready(.8f,-1,1400,45,28));
+    CHECK(!bps_relay_ready(.8f,1,400,45,28) && !bps_relay_ready(.8f,1,1400,45,-8));
+    CHECK(!bps_relay_ready(.8f,1,1400,32,26));
     CHECK(bf_accept_kit(0,1,1,BF_SMOKE,1));
     CHECK(bf_accept_kit(0,0,1,BF_SMOKE,10));
     CHECK(!bf_accept_kit(0,1,1,BF_FRAG,119));

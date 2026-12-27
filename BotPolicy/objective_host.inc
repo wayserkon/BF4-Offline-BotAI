@@ -213,6 +213,11 @@ static void bp_flag_update(void){
                     if(DRIVE(j)->enemy && (dist<22 || bp_metres(p->position,a->pos)<15))engaged++;
                     if(!bp_can_rotate(j) || bp_reinforce[j] || bp_rotate[j].phase ||
                        soldier_health(p->body)<40 || g_aimPtOn[j]>1)continue;
+#ifdef BP_ADVISOR
+                    /* Don't pull a breakaway soldier back through the same
+                       choke if there are enough local defenders. */
+                    if(dist>28 && a->friends[side]>=4 && bp_raid_drive(j)>0)continue;
+#endif
                     if(!recall && (dist<24 || dist>=(under?82:52)))continue;
                     int pinned=0;
                     for(int q=0;q<32;q++){

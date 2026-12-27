@@ -132,10 +132,13 @@ static unsigned bp_spawned[MAX_BOTS];
 #include "tempo.h"
 static int flag_ours(int k,int team);
 static float bp_return_score(int i,char *so,const float *p,float score);
+static float bp_raid_drive(int i);
 """)
     before(2133,"""
     int pick=-1;
     float best=1e9f;
+    BPRaidPool raid={0};
+    unsigned seed=bf_mix((i+1u)*0x85ebca6bu+H->frame/120u);
 """)
     before(2139,"""
         BotDrive *mate=DRIVE(j);
@@ -151,8 +154,17 @@ static float bp_return_score(int i,char *so,const float *p,float score);
         }
         score=bp_return_score(i,so,p,score);
         if(score<best){best=score;pick=j;}
+        bp_raid_offer(&raid,j,bp_raid_drive(j),score,bf_mix(seed+7919u*(j+1u)));
 """
-    lines[2146-1]="    return pick;\n"
+    lines[2146-1]="""
+    int chosen=bp_raid_pick(&raid,pick,best,bf_mix(seed));
+    /* The synchronous dispatcher logs the result as "policy: deploy".
+       A different mate or a failed request is not a confirmed squad spawn. */
+    if(raid.sum>0)
+        bot_log("policy: raid_request bot=%d team=%d mate=%d squad=%d frame=%u candidate=%d drive=%.2f nearest=%d",
+                i,team,chosen,sq,H->frame,raid.slot,raid.drive,pick);
+    return chosen;
+"""
     before(2148,'#include "roster.inc"\n#include "deploy_host.inc"')
     # Interleave first deployment and roster creation. Don't change player
     # timers, revive eligibility, or the steady-state request budget.
@@ -672,6 +684,9 @@ static int bp_falling_clear(const float *p){
     lines[5666-1]="""
                 int bp_ret=bp_returning(i,so,pl[k],bp_now);
                 if(!bp_ret && (dd>=bd || bp_priority))continue;
+#ifdef BP_ADVISOR
+                if(!bp_ret && !hunted && bp_raid_pass(i,pl[k],dd,dx,dz,me))continue;
+#endif
 """
     lines[5670-1]=lines[5670-1].replace("toFlag &&","!bp_ret && toFlag &&")
     lines[5674-1]=lines[5674-1].replace("if (H->frame","if (!bp_ret && H->frame")
@@ -898,6 +913,7 @@ def main():
     nav_path.write_bytes((nav+"\nint bp_nav_previous_limit(void){return s_maxExpanded;}\n").encode("utf8"))
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
+                 "siege.h","siege.inc","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
                  "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc","pass_trace.h",
                  "wall_pass.inc","wall_pass_host.inc","lip.h","lip.inc",
                  "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc",

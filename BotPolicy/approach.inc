@@ -1,17 +1,44 @@
 /* Main-thread observations, immutable after submission. Reserve one
    active squad on each objective before other squads consider a detour. */
-typedef struct {char *body;unsigned until;float p[3];int choice,side,squad,goal;} BPAMove;
+typedef struct {
+    char *body;unsigned until,serial;
+    float p[3],blocked[3];
+    int choice,side,squad,goal,role;
+} BPAMove;
 static BPAMove bpa_move[MAX_BOTS];
+static int bpa_objective(int i,const BPTeam *m){
+    int k=bp_raid_goal(i);
+    return k>=0?k:bp_strategy_goal(m->team,m->squad);
+}
+static int bpa_current(const BPAMove *r,const BPTeam *m){
+    return r->until>H->frame && r->until-H->frame<=330 && r->serial==bpn_map.serial &&
+           r->body==m->body && r->side==m->team && r->squad==m->squad &&
+           r->goal==bpa_objective((int)(m-bp_team),m);
+}
 static void bpa_capture(int i,const float *p,BPAFront *s){
     *s=(BPAFront){0};
     BPTeam *self=bp_team+i;
     if(!bp_active || !self->mobile || self->team<1 || self->team>2 ||
        g_giveOn[i] || g_reviving[i] || g_repVeh[i] || g_boardUntil[i] || g_hold[i])return;
     unsigned f=H->frame;
-    int sq=self->squad,flag=bp_strategy_goal(self->team,sq);
+    int sq=self->squad,flag=bpa_objective(i,self);
     int anchor=sq;unsigned priority=~0u;
     unsigned seed=(f/900)*1249u+431u*self->team+71u*(flag+1);
     s->enabled=1;s->roll=bf_mix(seed+1723u*(sq?sq:i+43))%100;
+    s->side=self->team;s->squad=sq;s->goal=flag;
+    s->siege=bp_siege_level(self->team);
+    if(s->siege>0 && sq>0 && flag>=0 && bp_flags[flag].valid){
+        BotDrive *d=DRIVE(i);
+        float *goal=bp_flags[flag].pos;
+        /* Do not redirect a nearby emergency action or a retreat. */
+        if(hypotf(d->tx-goal[0],d->tz-goal[2])+5<hypotf(p[0]-goal[0],p[2]-goal[2]))
+            s->role=bp_siege_role(self->team,sq);
+        BPAMove *r=bpa_move+i;
+        if(s->role>=BP_SPLIT && r->role==s->role && r->choice==BPA_DIVERT && bpa_current(r,self)){
+            s->keepUntil=r->until;
+            memcpy(s->blocked,r->blocked,12);memcpy(s->point,r->p,12);
+        }
+    }
     for(int j=0;j<H->botCount;j++){
         BPTeam *m=bp_team+j;
         if(m->team!=self->team || !m->mobile)continue;
@@ -21,11 +48,12 @@ static void bpa_capture(int i,const float *p,BPAFront *s){
             if(rank<priority){priority=rank;anchor=m->squad;}
         }
         float range=bp_metres(p,m->position);
-        if(j!=i && range<55 && s->allies<40){
+        if(j!=i && range<55 && s->allies<40 && !(s->role>=BP_SPLIT && m->squad==sq)){
             memcpy(s->ally[s->allies++],m->position,12);
             BPAMove *r=bpa_move+j;
-            if(r->body==m->body && r->side==m->team && r->until>f && r->choice==BPA_DIVERT &&
-               r->squad!=sq && s->allies<40)memcpy(s->ally[s->allies++],r->p,12);
+            if(r->squad!=sq && s->allies<40 && bpa_current(r,m) &&
+               (r->choice==BPA_DIVERT || (s->role && r->role && r->choice)))
+                memcpy(s->ally[s->allies++],r->p,12);
         }
         if(s->fires<24 && range<52 && (bp_since_hit(j)<145 || DRIVE(j)->enemy))
             memcpy(s->fire[s->fires++],m->position,12);
@@ -41,16 +69,21 @@ static void bpa_capture(int i,const float *p,BPAFront *s){
 }
 static void bpa_commit(int i,const BPAFront *s){
     BPTeam *m=bp_team+i;BPAMove *r=bpa_move+i;
-    if(!s->enabled || !s->choice){r->until=0;return;}
+    if(!s->enabled || !s->choice || s->side!=m->team || s->squad!=m->squad ||
+       s->goal!=bpa_objective(i,m) ||
+       (s->role && bp_siege_role(m->team,m->squad)!=s->role)){r->until=0;return;}
+    int divert=s->role && s->choice==BPA_DIVERT;
     *r=(BPAMove){.body=m->body,.side=m->team,.squad=m->squad,.choice=s->choice,
-                  .until=H->frame+188,.goal=bp_strategy_goal(m->team,m->squad)};
-    memcpy(r->p,s->point,12);
-    if(bpg_trial)bot_log("lanes: choice=%d b=%d team=%d squad=%d flag=%d empty=%d risk=%.2f",
-                        r->choice,i,r->side,r->squad,r->goal,s->unused,s->risk);
+                  .until=divert?(s->keepUntil?s->keepUntil:H->frame+330):H->frame+188,
+                  .serial=bpn_map.serial,.goal=s->goal,.role=s->role};
+    memcpy(r->p,s->point,12);memcpy(r->blocked,s->blocked,12);
+    if(bpg_trial || (s->role && !s->keepUntil))
+        bot_log("lanes: choice=%d b=%d team=%d squad=%d flag=%d empty=%d risk=%.2f role=%d kept=%d gate=%.1f,%.1f,%.1f",
+                r->choice,i,r->side,r->squad,r->goal,s->unused,s->risk,r->role,
+                !!s->keepUntil,r->p[0],r->p[1],r->p[2]);
 }
 static int bpa_pushing(int i){
     BPAMove *r=bpa_move+i;BPTeam *s=bp_team+i;
-    return r->until>H->frame && (r->choice==BPA_PUSH || r->choice==BPA_KEEP) &&
-        r->body==s->body && r->side==s->team && r->squad==s->squad &&
-        r->goal==bp_strategy_goal(s->team,s->squad) && !g_hold[i] && !DRIVE(i)->manual;
+    return (r->choice==BPA_PUSH || r->choice==BPA_KEEP) && bpa_current(r,s) &&
+           !g_hold[i] && !DRIVE(i)->manual;
 }

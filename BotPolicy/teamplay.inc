@@ -4,6 +4,7 @@
 #else
 #define bpa_pushing(i) 0
 #endif
+#include "smoke.inc"
 /* Put smoke between the push and a dated hostile sighting. Delay a nearby
    wave only briefly, never take over a rescue, a duel or a manual order. */
 static int bf_throw_plan(int i,const float *p){
@@ -11,11 +12,14 @@ static int bf_throw_plan(int i,const float *p){
     if(!s->mobile || g_nadeLife[i]>=2 || H->frame<bp_throw_after[i] ||
        (kind!=BF_SMOKE && kind!=BF_FIRE && kind!=BF_FLASH && kind!=BF_FLARE))return 0;
     BotDrive *d=DRIVE(i);unsigned f=H->frame;
-    int allies=0;float best=1e5f;const float *target=NULL;
+    int allies=0,pressure=0;float best=1e5f;const float *target=NULL;
     for(int j=0;j<H->botCount;j++){
         BPTeam *m=bp_team+j;
         if(!m->mobile || m->team!=s->team)continue;
-        if(i!=j && bp_metres(m->position,p)<16 && fabsf(p[1]-m->position[1])<3)allies++;
+        if(i!=j && bp_metres(m->position,p)<16 && fabsf(p[1]-m->position[1])<3){
+            allies++;
+            if(bp_since_hit(j)<150 || DRIVE(j)->enemy)pressure=1;
+        }
         if(!m->reported || f-m->reported>154)continue;
         float r=bp_metres(m->contact,p);
         if(!(r>10 && r<47) || fabsf(p[1]-m->contact[1])>3)continue;
@@ -33,11 +37,16 @@ static int bf_throw_plan(int i,const float *p){
             float *q=bpa_move[j].p;
             if(bp_metres(p,q)>11 && bp_metres(p,q)<38 && fabsf(p[1]-q[1])<2.2f &&
                !bf_near_cloud(s->team,q)){
-                target=q;screen=1;if(i==j)break;
+                target=q;screen=3;if(i==j)break;
             }
         }
     }
 #endif
+    float relay[3];
+    if(kind==BF_SMOKE){
+        int reason=bf_relay(i,p,allies,pressure || target,relay);
+        if(reason){screen=reason;target=relay;}
+    }
     if(!target || (kind!=BF_SMOKE && !allies))return 0;
     int wounded=soldier_health(s->body)<44;
     if(kind==BF_SMOKE && !allies && !s->front && !wounded && !screen && !bpa_pushing(i))return 0;
@@ -49,7 +58,7 @@ static int bf_throw_plan(int i,const float *p){
     float dist=fminf(23,r-1);
     switch(kind){
         case BF_SMOKE:
-            dist=fmaxf(10.6f,fminf(22,r*.70f));break;
+            dist=screen>=4?r:fmaxf(10.6f,fminf(22,r*.70f));break;
         case BF_FIRE:
             if(r>25 || f-s->reported>110 || d->sprint)return 0;
             dist=r;break;
@@ -61,7 +70,7 @@ static int bf_throw_plan(int i,const float *p){
             break;
     }
     float ground[3],gx=p[0]+dx*dist/r,gz=p[2]+dz*dist/r;
-    int reason=screen?3:0;
+    int reason=screen;
     if(kind==BF_SMOKE){
         if(wounded){gx=p[0]+dx*11/r;gz=p[2]+dz*11/r;reason=1;}
         /* Screen the danger side of a nearby casualty. The medic still
@@ -83,38 +92,65 @@ static int bf_throw_plan(int i,const float *p){
        fabsf(ground[1]-p[1])>2.2f || hypotf(ground[0]-gx,ground[2]-gz)>2.4f)return 0;
     if(kind==BF_FIRE && d->mode==3 && bf_cloud(p,(float[]){d->tx,p[1],d->tz},ground,3.5f))return 0;
     if(!bp_start_throw(i,p,ground,1))return 0;
-    if(kind==BF_SMOKE)bot_log("field: screen_plan b=%d reason=%d",i,reason);
+    if(kind==BF_SMOKE)bot_log("field: screen_plan b=%d reason=%d team=%d",i,reason,s->team);
     return 1;
 }
 #include "sequence.inc"
-static void bf_wave(int i,BotDrive *d,const float *p,int learned){
-    if(!bf_ring || !bp_team[i].front || d->mode!=3 || d->manual || d->enemy || d->nact ||
-       g_inCover[i] || g_giveOn[i] || g_boardUntil[i] || g_gliding[i] || g_hold[i] ||
-       H->frame<d->reloadUntil || H->frame<d->sideUntil || H->frame<d->vaultUntil)return;
-    unsigned f=H->frame;
-    for(int j=0;j<16;j++){
-        BFArea *z=bf_zones+j;
-        if(!z->end || f>=z->end || z->team!=bp_team[i].team ||
-           fabsf(p[1]-z->p[1])>3 || bp_metres(p,z->p)>23)continue;
-        float goal[]={d->tx,p[1],d->tz};
-        if(!bf_cloud(p,goal,z->p,6.f))continue;
-        if(z->kind==BF_FIRE){
-            if(f>=z->start && bp_metres(p,z->p)<9 && bp_metres(p,z->p)>4){
-                d->fwd=0;d->sprint=0;return;
-            }
-        }else if((!learned && z->kind==BF_SMOKE) || z->kind==BF_FLASH){
-            if(f<z->start && z->start-f<49 && bp_metres(p,z->p)>7 && bp_since_hit(i)>140){
-                d->sprint=0;d->fwd=fminf(d->fwd,.22f);
-            }else if(f>=z->start && d->fwd>.85f && fabsf(d->turn)<.26f && soldier_health(bp_team[i].body)>=44){
-                d->fwd=1;d->sprint=1;
-            }
+static void bf_wave(int i,BotDrive *d,const float *leg,const BFScreen *s,int learned){
+    unsigned f=H->frame;BPTeam *m=bp_team+i;
+    int clear=!s->cloud && !s->fire && !s->flash && !s->pending;
+    if(clear && (learned || d->sprint || d->fwd<.87f || d->mode!=3 || d->manual ||
+       d->enemy || d->nact || d->aimOn || bp_since_hit(i)<105 || f-g_trapAt[i]>110 ||
+       bp_react[i].stage || bp_reinforce[i] || bp_rotate[i].phase || !m->mobile ||
+       !(bp_siege_push(i)>.12f)))return;
+    if(d->fwd<=0 || g_hold[i] ||
+       g_inCover[i] || g_giveOn[i] || g_boardUntil[i] || g_gliding[i] || g_placeAt[i] ||
+       g_reviving[i] || g_repVeh[i] || g_rocketVeh[i] || g_hideVeh[i] || g_prone[i] ||
+       g_aimPtOn[i] || g_nadeAt[i] || g_inject[i].n || g_passive[i] || bf_exiting(i) ||
+       f<d->reloadUntil || f<d->sideUntil || f<d->vaultUntil || f<d->nudgeUntil ||
+       f<d->backUntil || f<d->jumpUntil || m->body!=player_soldier(H->bots[i]) ||
+       player_vehicle(H->bots[i]))return;
+    if(clear){
+        float q[3];
+        if(fabsf(d->turn)>.15f || fabsf(d->strafe)>.12f || !bf_screen_leg(i,d,m->position,q) ||
+           bp_metres(q,m->position)<4 || fabsf(q[1]-m->position[1])>1.4f ||
+           (m->reported && f-m->reported<120))return;
+        if(bf_open_rush(-1,bp_siege_push(i),soldier_health(m->body),0,36,
+                        bf_mix((f/72)*1259u+i*3617u))){
+            d->fwd=1;d->sprint=1;
         }
+        return;
     }
+    if(s->fire){d->fwd=0;d->sprint=0;return;}
+    if(!s->cloud && !s->flash){
+        if(!learned && m->front && s->pending<34 && bp_since_hit(i)>140){
+            d->sprint=0;d->fwd=fminf(d->fwd,.53f);
+        }
+        return;
+    }
+    if((!learned && d->fwd<.87f) || fabsf(d->turn)>.23f ||
+       fabsf(d->strafe)>.25f || !(soldier_health(m->body)>=44))return;
+    if(!s->cloud){if(m->front){d->fwd=1;d->sprint=1;}return;}
+#if BF_LEAGUE
+    /* Do not label a sampled training action with a different movement. */
+    if(learned && bf_recording)return;
+#endif
+    float push=bp_siege_push(i);
+    if(!bf_screen_rush(s,i,learned?bf_pace[i].action:-1,push,bpa_pushing(i)))return;
+    bf_run_start(i,m,s,leg,push,!d->sprint || d->fwd<.91f);
+    d->fwd=1;d->sprint=1;
 }
 static void bf_team_drive(int i,BotDrive *d){
     bf_review_route(i,d);
-    int learned=bf_advance(i,d,bp_team+i);
-    if(bp_team[i].mobile)bf_wave(i,d,bp_team[i].position,learned);
+    BPTeam *m=bp_team+i;
+    bf_run_review(i,m);
+    BFScreen scan={0};float leg[3]={0};
+    if(g_brain && bf_ring && m->mobile && d->mode==3 && !d->manual && !d->enemy && !d->nact){
+        bf_screen_leg(i,d,m->position,leg);
+        scan=bf_screen_scan(bf_zones,16,H->frame,m->team,m->position,leg);
+    }
+    int learned=bf_advance(i,d,m,&scan);
+    bf_wave(i,d,leg,&scan,learned);
     bf_outcome(i,bp_team+i,d);
     static unsigned eligible,fast,at;
     if(d->mode==3 && !d->manual && !d->enemy && !g_hold[i] && bp_team[i].mobile){

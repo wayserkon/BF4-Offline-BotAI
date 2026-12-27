@@ -34,6 +34,9 @@ static BPToss bp_tosses[MAX_BOTS];
 static float bp_intended[MAX_BOTS][3];
 static void bp_cancel_throw(int i){
     BotDrive *d=DRIVE(i);
+#ifdef BF_FIELD
+    if(H->frame-g_nadeAt[i]<=30)bf_screens[i].end=0;
+#endif
     g_nadeAt[i]=0;d->nact=d->manual=d->aimOn=0;g_aimPtOn[i]=0;
     bp_throw_after[i]=H->frame+240;
 }
@@ -42,7 +45,8 @@ static int bp_start_throw(int i,const float *me,const float *goal,int infantry){
     int team=player_team(H->bots[i]);
 #ifdef BF_FIELD
     int kind=bf_grenade[i],stock,reserve;
-    if(!kind || (!infantry && kind!=BF_FRAG) || (kind==BF_SMOKE && bf_near_cloud(team,goal)))return 0;
+    if(!kind || (!infantry && kind!=BF_FRAG) ||
+       (kind==BF_SMOKE && (bf_near_cloud(team,goal) || bf_screen_reserved(team,goal))))return 0;
     if(bf_stock(player_soldier(H->bots[i]),6,&stock,&reserve) && stock+reserve==0)return 0;
 #endif
     float dist=bp_metres(me,goal);
@@ -63,7 +67,13 @@ static int bp_start_throw(int i,const float *me,const float *goal,int infantry){
     float planned=bp_metres(me,offset);
     if(planned<9 || planned>29 || !bf_throw_clear(i,from,offset))return 0;
     bp_tosses[i]=t;memcpy(bp_intended[i],goal,12);
-    bp_team_throw[team]=f;memcpy(bp_team_pos[team],goal,12);
+#ifdef BF_FIELD
+    if(kind==BF_SMOKE){
+        bf_screens[i]=(BFArea){.start=f,.end=f+112,.team=team,.kind=kind};
+        memcpy(bf_screens[i].p,goal,12);
+    }else
+#endif
+    {bp_team_throw[team]=f;memcpy(bp_team_pos[team],goal,12);}
     memcpy(bp_throw_pos[i],offset,12);bp_frag[i]=infantry;
     g_nadeAt[i]=f;d->enemy=NULL;d->on=d->manual=d->aimOn=1;d->nact=d->mode=d->sprint=0;
     d->fwd=d->strafe=0;d->aimAt[0]=0;

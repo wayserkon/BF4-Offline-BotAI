@@ -1,5 +1,8 @@
 /* Local 4 KiB mailbox. One producer per direction, 4 Hz, never wait for
    the launcher. Only normalized features go outside the server process. */
+#include "siege.h"
+static float bp_siege_level(int);
+static void bp_siege_reset(void);
 typedef struct {
     volatile LONG config;
     DWORD time,round;
@@ -62,14 +65,17 @@ static void bp_advisor_tick(void){
     if(!fresh || !g_brain){
         bp_balance=(BPBalance){0};bp_seen=0;
     }else if(version!=bp_seen){
-        if(round!=bp_balance.round)bp_sent=0;
+        if(round!=bp_balance.round){bp_sent=0;bp_siege_reset();}
         if(a==0 && b==0)bp_balance=(BPBalance){.round=round};
         else bp_score(&bp_balance,round,at,a,b);
         bp_seen=version;
     }
-    int n=bp_select(&bp_balance,teams,H->botCount);
-    if(n!=q->selected)bot_log("policy: balance side=%d count=%d",n?bp_balance.side:0,n);
-    q->selected=n;q->side=n?bp_balance.side:0;q->percent=(LONG)(bp_balance.level*100+.5f);
+    BPBalance effective=bp_siege_balance(bp_balance,a,b,bp_siege_level(1),bp_siege_level(2));
+    int n=bp_select(&effective,teams,H->botCount);
+    if(n!=q->selected || (n && effective.side!=q->side))
+        bot_log("policy: balance side=%d count=%d tickets=%.2f siege=%.2f",n?effective.side:0,n,
+                bp_balance.level,bp_siege_level(effective.side));
+    q->selected=n;q->side=n?effective.side:0;q->percent=(LONG)(effective.level*100+.5f);
     bp_active=fresh && round && model && g_brain;
     if(!bp_active){bp_sent=0;return;}
     bp_ready=bp_sent && now-bp_sent<500 && q->reply==bp_seq;

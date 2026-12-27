@@ -154,6 +154,9 @@ static int br_move(int i,const float *p){
        (m->flag>=0 && (m->flag>=g_flagN || flag_ours(m->flag,m->side))) ||
        bp_metres(m->goal,p)<4){m->until=0;return 0;}
     if(!br_free(i,m->side) || DRIVE(i)->nact || g_aimPtOn[i]>1)return 0;
+#ifdef BP_ADVISOR
+    if(bot_index(m->sender)>=0 && bp_raid_drive(i)>0 && m->flag!=bp_raid_goal(i))return 0;
+#endif
 #ifdef BP_ROUTE_FIELD
     if(m->flag>=0 && bpr_order(i,p,m->flag))return 1;
 #endif

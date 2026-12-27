@@ -134,6 +134,13 @@ static int bf_pressure(int i,BotDrive *d){
         if(!bf_usable(f,b->at,b->source) || f-b->at<7 || b->previous==b->at)return 0;
         int mag,res,smoke=0;float r;
         if(!bf_primary(pl,&mag,&res)||mag<7||res<5||!bf_edge(b,eye,yaw,&smoke,&r))return 0;
+#ifdef BP_ADVISOR
+        int goal=bp_raid_goal(i);
+        if(goal>=0 && r>15 && bp_since_hit(i)>110 &&
+           bp_metres(b->point,bp_flags[goal].pos)>bp_metres(p,bp_flags[goal].pos)-5){
+            b->previous=b->at;return 0;
+        }
+#endif
         int style=bf_style(i,team),support=(BOT_CLASS(i)&3)==2;
         unsigned seed=bf_mix(i*237u+f);
         float age=(float)(f-b->at)/bf_age(b->source);

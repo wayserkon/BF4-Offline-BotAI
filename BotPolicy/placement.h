@@ -17,3 +17,32 @@ static inline float bps_score(float distance,float dy,float cosine,int shield,in
     float level=fabsf(dy)>2.4f?.095f:0;
     return hidden+approach+range+level-.045f*fminf(5,crowd)+.08f*roll;
 }
+
+/* Use the learned continuation of the raid, not simply the team's ticket
+   deficit. Far from the flag, keep the radio for a quieter screened corner.
+   A radio already spent this life may be replaced only after real resupply
+   and substantial progress. The location cache does not prove destruction. */
+static inline int bps_relay_ready(float desire,int stock,unsigned age,float moved,float gain){
+    return desire>0 && desire<=1 && stock>0 && age>=1200 && moved>=36 && gain>=24;
+}
+/* A useful stop on a long route is defined by ground gained past the
+   bottleneck. A fixed radius around the far flag excludes the whole exit. */
+static inline float bps_raid_reach(float distance,float gain){
+    if(!isfinite(distance+gain) || distance<9)return 0;
+    if(distance<=76)return 1-.008f*fabsf(distance-29);
+    float proximity=distance<=132?.20f-.002f*(distance-76):0;
+    float progress=fminf(1,fmaxf(0,(gain-32)/45));
+    return fmaxf(proximity,.24f*progress);
+}
+static inline float bps_raid_chance(float desire,float distance,float dy,float cosine,
+                                    int shield,int walls,int crowd,int threat,int front,float gain){
+    if(!(desire>0 && desire<=1) || !isfinite(distance+dy+cosine) || distance<9 ||
+       fabsf(dy)>14 || threat || front || walls>=4 || crowd>2 ||
+       (!shield && walls<2))return 0;
+    int relay=distance>76;
+    if(relay && (!shield || !walls || crowd>1))return 0;
+    float hidden=.24f*shield+.12f*fminf(walls,2);
+    float quality=.28f+hidden+.14f*(cosine<.55f)+.08f*(fabsf(dy)>2.4f)-.09f*crowd;
+    float reach=bps_raid_reach(distance,gain);
+    return fminf(.97f,(.24f+.86f*desire)*quality*reach);
+}

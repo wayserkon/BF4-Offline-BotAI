@@ -29,6 +29,33 @@ static void cmd_spawnfull(const char *args){
 #include "deploy_host.inc"
 #define EXPECT(v) do{checks++;if(!(v)){fprintf(stderr,"Deployment line %d: %s\n",__LINE__,#v);return 1;}}while(0)
 int main(void){
+    BPRaidPool raid={0},weak={0},far={0};
+    bp_raid_offer(&raid,2,0,25,0);
+    bp_raid_offer(&raid,2,NAN,25,0);
+    bp_raid_offer(&raid,2,1,NAN,0);
+    bp_raid_offer(&raid,2,1,1e6f,0);
+    bp_raid_offer(&raid,2,1,-3,0);
+    EXPECT(!raid.sum && bp_raid_pick(&raid,4,25,0)==4);
+    bp_raid_offer(&raid,2,1,50,65535);
+    bp_raid_offer(&weak,2,.5f,50,0);
+    bp_raid_offer(&far,2,1,280,0);
+    EXPECT(bp_raid_pick(&raid,-1,25,0)==-1);
+    EXPECT(bp_raid_pick(&raid,4,bp_return_cost(25,12,0,1,40),0)==4);
+    EXPECT(bp_raid_pick(&raid,4,25,65535)==4);
+    int forward=0,nearby=0,distant=0;
+    for(unsigned roll=0;roll<65536;roll++){
+        forward+=bp_raid_pick(&raid,4,25,roll)==2;
+        nearby+=bp_raid_pick(&weak,4,25,roll)==2;
+        distant+=bp_raid_pick(&far,4,25,roll)==2;
+    }
+    EXPECT(forward>58000 && forward<60000 && nearby>29000 && nearby<30000);
+    EXPECT(distant>0 && distant<nearby);
+    /* At equal distance, half the drive means a quarter of the weight. */
+    BPRaidPool pool=raid;
+    bp_raid_offer(&pool,5,.5f,50,14000);
+    EXPECT(pool.slot==2);
+    pool=raid;bp_raid_offer(&pool,5,.5f,50,12000);
+    EXPECT(pool.slot==5 && bp_raid_pick(&pool,4,25,0)==5);
     world.botCount=6;
     for(int i=0;i<6;i++){
         world.bots[i]=(char*)&players[i];

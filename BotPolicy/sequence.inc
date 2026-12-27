@@ -36,14 +36,14 @@ static void bf_outcome(int i,BPTeam *s,BotDrive *d){
         *w=(Watch){s->body,f,u->x,u->z,u->dx,u->dz,soldier_health(s->body),u->action,0};
 }
 
-static int bf_observe_pace(int i,BotDrive *d,BPTeam *s,BFPace *u){
+static int bf_observe_pace(int i,BotDrive *d,BPTeam *s,BFPace *u,const BFScreen *scan){
     unsigned f=H->frame;
     float p[3],q[3],hp=soldier_health(s->body);
     if(!(hp>=44 && hp<=150) || !safe_read(s->body+OFF_SOLDIER_POS,p,12) || !sane_pos(p))return 0;
     float dx=d->tx-p[0],dz=d->tz-p[2],len=hypotf(dx,dz);
     if(!(len>7))return 0;
     dx/=len;dz/=len;
-    int buddy=-1,pending=0,active=0;
+    int buddy=-1,pending=scan->pending!=0,active=scan->cloud!=NULL;
     float rank=99,range=36,risk=0;
     for(int j=0;j<H->botCount;j++){
         BPTeam *m=bp_team+j;
@@ -64,14 +64,7 @@ static int bf_observe_pace(int i,BotDrive *d,BPTeam *s,BFPace *u){
     BPTeam *m=bp_team+buddy;
     if(m->body!=player_soldier(H->bots[buddy]) || !safe_read(m->body+OFF_SOLDIER_POS,q,12) ||
        !sane_pos(q) || bp_metres(p,q)>16 || fabsf(q[1]-p[1])>3)return 0;
-    float goal[]={p[0]+dx*fminf(24,len),p[1],p[2]+dz*fminf(24,len)};
-    for(int k=0;k<16;k++){
-        BFArea *z=bf_zones+k;
-        if(z->team!=s->team || z->kind!=BF_SMOKE || f>=z->end ||
-           !bf_cloud(p,goal,z->p,5.7f))continue;
-        if(f>=z->start)active=1;else if(z->start-f<=120)pending=1;
-        if(!risk)range=fmaxf(5,bp_metres(z->p,p));
-    }
+    if(!risk && active)range=fmaxf(5,scan->distance);
     if(!risk && !pending && !active)return 0;
     if(u->other!=m->body || u->buddy!=buddy || f-u->at!=24 || dx*u->dx+dz*u->dz<.88f)
         u->history.count=0;
@@ -83,6 +76,11 @@ static int bf_observe_pace(int i,BotDrive *d,BPTeam *s,BFPace *u){
     if(!bf_features(&u->history,x))return 0;
     int plan=bf_coop_decide(i,buddy,x,p,q,hp,dx,dz,u->slow>=2);
     if(plan<0)return 0;
+#if !BF_LEAGUE
+    if(!active && !pending && !scan->flash &&
+       bf_open_rush(plan,bp_siege_push(i),hp,risk,range,bf_mix((f/72)*1259u+i*3617u)))
+        plan=2;
+#endif
     /* Never string together more than two cautious intervals. */
     if(plan==0 && u->slow>=2)plan=1;
     u->slow=plan==0?u->slow+1:0;
@@ -92,10 +90,11 @@ static int bf_observe_pace(int i,BotDrive *d,BPTeam *s,BFPace *u){
     bot_log("field: pace b=%d plan=%d history=%u smoke=%d changed=%d",i,plan,u->history.count,active,changed);
     return 1;
 }
-static int bf_advance(int i,BotDrive *d,BPTeam *s){
+static int bf_advance(int i,BotDrive *d,BPTeam *s,const BFScreen *scan){
     BFPace *u=bf_pace+i;unsigned f=H->frame;
     if(u->team!=s->team || u->body!=s->body || f-u->at>24)*u=(BFPace){0};
-    if(!bp_active || !s->mobile || !s->front || d->mode!=3 || d->manual || d->enemy ||
+    if(!bp_active || !s->mobile || (!s->front && !scan->cloud) || scan->fire ||
+       d->mode!=3 || d->manual || d->enemy ||
        d->nact || d->fwd<.9f || fabsf(d->turn)>.25f || fabsf(d->strafe)>.1f ||
        g_inCover[i] || g_giveOn[i] || g_placeAt[i] || g_boardUntil[i] || g_gliding[i] ||
        g_prone[i] || g_hold[i] || g_reviving[i] || g_aimPtOn[i] || g_nadeAt[i] ||
@@ -105,7 +104,7 @@ static int bf_advance(int i,BotDrive *d,BPTeam *s){
        f-g_trapAt[i]>180 || s->body!=player_soldier(H->bots[i]) || player_vehicle(H->bots[i])){
         u->body=NULL;return 0;
     }
-    if((f+7*i)%24==0 && !bf_observe_pace(i,d,s,u)){u->body=NULL;return 0;}
+    if((f+7*i)%24==0 && !bf_observe_pace(i,d,s,u,scan)){u->body=NULL;return 0;}
     if(!u->body || f-u->at>=24 || u->buddy>=H->botCount ||
        !bp_team[u->buddy].mobile || bp_team[u->buddy].body!=u->other)return 0;
     /* Normal advance should preserve an existing sprint on clear ground. */

@@ -10,6 +10,14 @@ typedef struct {
     float sight[3],hp,goal[3],order[3],start,hp0,prob,x[BPU_DIM];
 } BPUState;
 static BPUState bpu[MAX_BOTS];
+static float bpu_raid_cost(int i,int kind,const float *from,const float *to){
+    float drive=bp_raid_drive(i);
+    if(!(drive>0) || DRIVE(i)->manual || DRIVE(i)->enemy || g_hunt[i][0] ||
+       bp_since_hit(i)<40)return 0;
+    int k=bp_raid_goal(i);
+    if(k<0 || k>=32 || k>=g_flagN || !bp_flags[k].valid)return 0;
+    return bpu_detour(drive,kind,from,to,bp_flags[k].pos);
+}
 static BPUState *bpu_owner(int i,char *so,int team){
     BPUState *b=bpu+i;
     if(b->body!=so || b->team!=team)*b=(BPUState){.body=so,.team=team};
@@ -80,7 +88,8 @@ static float bpu_assess(int i,BPUState *b,const float *p,float hp,float range,
     float value=bpu_value(weak,bf_unit(hp*.01f),bf_unit(n/3.f),risk,
         bf_unit(travel/5),stall,aid,pressure,bf_unit(friends*.25f),ammo);
     if(!starting){
-        float cancel=bpu_abort(value);
+        float detour=bpu_raid_cost(i,b->kind,p,b->goal);
+        float cancel=bpu_cancel_chance(bpu_abort(value),detour);
         int stop=(bf_mix(f*9931u+173u*i+b->at)>>8)/16777216.f<cancel;
         if(bpg_trial)bot_log("pursuit: check b=%d kind=%d weak=%.2f est=%.1f aid=%.0f pressure=%.0f help=%d risk=%.2f cancel=%.3f stop=%d at=%u state %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f",
             i,b->kind,b->x[13],est,aid,pressure,n,risk,cancel,stop,b->at,
@@ -90,7 +99,7 @@ static float bpu_assess(int i,BPUState *b,const float *p,float hp,float range,
     return value;
 }
 static int bpu_busy(int i,BotDrive *d){
-    return d->manual || d->enemy || d->mode!=3 || g_reviving[i] || g_giveOn[i] ||
+    return d->manual || d->enemy || g_hunt[i][0] || d->mode!=3 || g_reviving[i] || g_giveOn[i] ||
         g_gliding[i] || g_repVeh[i] || g_placeAt[i] || g_nadeAt[i] || g_boardUntil[i] ||
         g_aimPtOn[i] || g_inCover[i] || g_rocketVeh[i] || g_hold[i] || g_passive[i] ||
         bp_react[i].stage || bf_exiting(i) || (br_moves[i].rank>=8 && br_moves[i].until>H->frame)
@@ -112,8 +121,12 @@ static void bpu_goal(int i,char *so,const float *p,float *x,float *y,float *z){
 }
 static int bpu_skip(int i,const float *p){
     BPUState *b=bpu+i;
-    return bp_active && b->at && b->body==bp_team[i].body && b->team==bp_team[i].team &&
-           H->frame-b->at<240 && bp_metres(p,b->goal)<10;
+    if(!bp_active)return 0;
+    if(b->at && b->body==bp_team[i].body && b->team==bp_team[i].team &&
+       H->frame-b->at<240 && bp_metres(p,b->goal)<10)return 1;
+    /* Other map markers and squad reports can also request a movement
+       override. Do not let those bypass the sampled pursuit decision. */
+    return bpu_raid_cost(i,BPU_RADAR,bp_team[i].position,p)>.4f;
 }
 static void bpu_review(int i,BPUState *b,const float *p,float hp,int lost){
     float progress=lost?0:b->start-hypotf(p[0]-b->order[0],p[2]-b->order[2]);
@@ -186,9 +199,13 @@ static void bpu_tick(void){
             peers+=bpu[j].until>f && bp_metres(goal,bpu[j].goal)<10;
         }
         float ammo=bf_primary(H->bots[i],&mag,&res)?bf_unit(mag/20.f):.5f;
-        b->start=hypotf(d->tx-p[0],d->tz-p[2]);
-        b->order[0]=d->tx;b->order[2]=d->tz;
-        float alignment=(b->start-hypotf(d->tx-goal[0],d->tz-goal[2]))/fmaxf(1,dist);
+        /* Keep the original mission as the progress reference for the
+           whole outcome window, even when steering via a short waypoint. */
+        int raid=bp_raid_drive(i)>0?bp_raid_goal(i):-1;
+        b->order[0]=raid>=0?bp_flags[raid].pos[0]:d->tx;
+        b->order[2]=raid>=0?bp_flags[raid].pos[2]:d->tz;
+        b->start=hypotf(b->order[0]-p[0],b->order[2]-p[2]);
+        float alignment=(b->start-hypotf(b->order[0]-goal[0],b->order[2]-goal[2]))/fmaxf(1,dist);
         float weak=bpu_weak(kind,b->hp,f-at);
         float x[BPU_DIM]={1,kind==1,kind==2,kind==3,kind==4,dist/55.f,bf_unit(hp/100),
             ammo,bf_unit((f-at)/150.f),bf_unit(friends*.25f),bf_unit(peers*.5f),alignment,
@@ -197,9 +214,14 @@ static void bpu_tick(void){
         b->kind=kind;b->at=f;b->hp0=hp;b->next=f+275+i%37;
         b->check=f+60;
         float value=bpu_assess(i,b,p,hp,dist,ammo,1);
-        b->prob=bf_unit(.78f*bpu_probability(x)+.22f*(1-bpu_abort(value)));
+        float base=bf_unit(.78f*bpu_probability(x)+.22f*(1-bpu_abort(value)));
+        float detour=bpu_raid_cost(i,kind,p,goal);
+        b->prob=bpu_start_chance(base,detour);
         b->contact=b->fired=b->used=0;
         b->go=(bf_mix(f*5467u+9817u*i+at*31u)>>8)/16777216.f<b->prob;
         b->until=b->go?f+174:0;
+        if(bpg_trial && detour>0)
+            bot_log("pursuit: raid b=%d at=%u kind=%d detour=%.3f base=%.3f prob=%.3f go=%d",
+                    i,f,kind,detour,base,b->prob,b->go);
     }
 }

@@ -175,6 +175,54 @@ int main(int argc,char **argv){
     REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_NORMAL);
     front.fires=2;front.fire[0][0]=front.fire[1][0]=16;
     REQUIRE(bpa_plan(&lanes,&ar,&front,&scratch)==17 && front.choice==BPA_PUSH);
+    /* Breakout orders apply at the fork. One squad stays, another
+       may use the second smoke-covered route. Neither gains new links. */
+    BPAFront breakout={.enabled=1,.siege=1,.role=BP_FRONT,.roll=2,.smokes=2,
+                       .smoke={{16,0,0},{16,0,8}},.allies=2,.ally={{16,0,0},{18,0,0}}};
+    ar=(BPNPath){.start=0,.end=96};
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==17 && breakout.choice==BPA_KEEP);
+    breakout.role=BP_SPLIT;
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==25 && breakout.choice==BPA_DIVERT &&
+            ar.nodes[1]==102 && breakout.point[2]==8 && breakout.unused);
+    /* Keep a recently chosen flank when a replan sees different traffic. */
+    breakout.keepUntil=300;breakout.allies=0;
+    ar=(BPNPath){.start=0,.end=96};
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==25 && breakout.choice==BPA_DIVERT);
+    ar=(BPNPath){.start=68*6,.end=96};
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==21 && ar.nodes[1]==69*6);
+    /* A moving blocker invalidates even a remembered detour. */
+    ar=(BPNPath){.start=0,.end=96,.count=1,.blocks={{16,0,8,1}}};
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==17 && breakout.choice==BPA_PUSH &&
+            breakout.point[2]==0);
+    ar=(BPNPath){.start=0,.end=96};
+    breakout=(BPAFront){.enabled=1,.siege=.85f,.role=BP_RAID,.roll=99};
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==25 && breakout.choice==BPA_DIVERT);
+    ar=(BPNPath){.start=0,.end=96};
+    breakout.fires=3;
+    for(int k=0;k<3;k++)memcpy(breakout.fire[k],(float[]){18,0,15},12);
+    REQUIRE(bpa_plan(&lanes,&ar,&breakout,&scratch)==17 && breakout.choice==BPA_PUSH);
+    /* An actual crossing beneath a gate is not the same lane. */
+    float separation;
+    REQUIRE(bpa_closest(&lanes,&ar,17,(float[]){16,3,0},&separation)==8 && separation>=5);
+    BPNPath reverse={.start=36,.end=96,.nodes={36,30,24,18}};
+    REQUIRE(bpa_turnback(&lanes,&reverse,4) && !bpa_turnback(&lanes,&ar,17));
+    /* Three entrances. When the initially selected flank fills up,
+       another squad can take the remaining free one. */
+    BPNCell branches[17*9*6]={0};
+    BPNMap hub={17,9,17*9*6,0,0,2,1,branches};
+    for(int j=0;j<=8;j+=4)for(int i=0;i<16;i++)
+        link_pair(&hub,102*j+i*6,102*j+i*6+6,0);
+    for(int j=0;j<8;j++)for(int i=0;i<=16;i+=16)
+        link_pair(&hub,102*j+i*6,102*(j+1)+i*6,2);
+    BPAFront third={.enabled=1,.siege=1,.role=BP_SPLIT,.allies=3,
+                    .ally={{18,0,8},{18,0,8},{18,0,8}}};
+    ar=(BPNPath){.start=408,.end=504};
+    REQUIRE(bpa_plan(&hub,&ar,&third,&scratch)==25 && third.choice==BPA_DIVERT);
+    float firstSide=third.point[2];
+    memcpy(third.ally[third.allies++],third.point,12);
+    memcpy(third.ally[third.allies++],third.point,12);
+    REQUIRE(bpa_plan(&hub,&ar,&third,&scratch)==25 && third.choice==BPA_DIVERT &&
+            third.unused && fabsf(firstSide-third.point[2])==16 && !ar.jams);
     BPLTrail circle={0},run={0},stairs={0},guard={0};
     BPNWatch watch={0},climb={0};
     float low[]={0,0,0},high[]={2,1.7f,0};

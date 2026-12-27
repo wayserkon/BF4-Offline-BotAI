@@ -71,8 +71,9 @@ $orders=[ordered]@{
     'bf_rendezvous(i,pos)'=2
     'br_moves[i].rank>=8 && br_move(i,pos)'=3
     'bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos))'=11
-    'bpr_grid.nodes && bpr_order(i,pos,bp_strategy_goal(team,player_squad(H->bots[i])))'=4
-    'bp_wing_order(i,pos)'=5
+    'bpr_grid.nodes && bpr_order(i,pos,raidTarget>=0?raidTarget:bp_strategy_goal(team,player_squad(H->bots[i])))'=4
+    'bp_break_march(i,pos)'=13
+    'raidTarget<0 && bp_wing_order(i,pos)'=5
     'v2_order(i,pos)'=6
     'bp_shift(i,pos)'=7
     'bp_team_move(i,pos)'='bp_live_role[i]'

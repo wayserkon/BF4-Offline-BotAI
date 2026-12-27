@@ -1,0 +1,133 @@
+#pragma once
+#include "field.h"
+#include "balance.h"
+#include "siege_weights.h"
+
+#include "siege_roles.h"
+typedef struct {unsigned last, since; float level;} BPSiege;
+
+/* A different floor can be within the same horizontal capture radius. */
+static inline int bp_raid_sector(float metres,float dy,int taking){
+    return metres<=(taking?12.f:5.f) && fabsf(dy)<=2.3f;
+}
+static inline unsigned bp_raid_duration(float metres){
+    return (unsigned)fminf(4800,fmaxf(2160,600+metres*17));
+}
+
+/* Evaluate every strategy tick, never once per bot. Loss of all flags is
+   sufficient evidence. A sole owned flag needs local pressure or isolation. */
+static inline float bp_siege_sample(BPSiege *s,unsigned f,int total,int held,int other,
+                                    int alive,int home,int busy,int advanced,int contested){
+    if(!s->last || f<s->last || f-s->last>360)*s=(BPSiege){0};
+    if(f==s->last)return s->level;
+    unsigned dt=s->last?f-s->last:0;
+    s->last=f;
+    float crowd=home/fmaxf(1,alive),fire=busy/fmaxf(1,alive);
+    int inferior=total>=2 && other>held && other*2>=total && held*3<=total;
+    int trapped=!held || (alive>=4 && advanced*4<alive &&
+        ((crowd>=.40f && (contested || fire>=.13f || crowd>=.60f)) ||
+         (contested && crowd>=.22f) || (crowd>=.25f && fire>=.32f)));
+    if(inferior && trapped){
+        if(!s->since)s->since=f;
+        if(f-s->since>=(held?540u:360u) || s->level>0){
+            float urgency=held?bf_unit(.46f+.44f*crowd+.32f*fire+.16f*contested):1.f;
+            s->level+=fminf(dt/720.f,fmaxf(-(float)dt/1440.f,urgency-s->level));
+        }
+    }else{
+        s->since=0;
+        s->level=fmaxf(0,s->level-dt/(inferior?1440.f:720.f));
+        if(held>other || held*2>total)s->level=0;
+    }
+    return s->level;
+}
+
+/* Same-life 9 m progress within six seconds towards the nearest unowned
+   point. The training trace contains no private opponent positions. */
+static inline float bp_advance_odds(float hp,int enemy,int medic,float distance,
+                                    float height,int nearby,int engaged,int ahead){
+    float h=bf_unit(hp/100),d=bf_unit(distance/160),n=bf_unit(nearby/8.f),e=bf_unit(engaged/4.f);
+    float x[]={1,h,!!enemy,!!medic,d,bf_unit(fabsf(height)/10),n,e,bf_unit(ahead/6.f),
+               n*e,d*d,h*!!enemy};
+    float y=0;
+    for(int j=0;j<12;j++)y+=bp_advance_w[j]*x[j];
+    return 1.f/(1.f+expf(-y));
+}
+
+/* Learned six-second movement logit, using the same units as train_siege.py.
+   A separate preference for space away from the fight matters because the
+   historical policy often advanced towards, rather than around, a firefight. */
+static inline float bp_raid_logit(float hp,int enemy,int around,int engaged,float offset,
+                                  float dist,float height,float separation,int fire,int allies){
+    float d=bf_unit(dist/240);
+    float x[]={1,bf_unit(hp/100),!!enemy,bf_unit(around/8.f),bf_unit(engaged/4.f),
+        bf_unit(offset/70),d,d*d,bf_unit(fabsf(height)/10),bf_unit(separation/160),
+        bf_unit(fire/4.f),bf_unit(allies/7.f)};
+    float score=0;
+    for(int j=0;j<12;j++)score+=bp_raid_w[j]*x[j];
+    return score;
+}
+
+/* The last action is staying with the current orders. Normalise the flag
+   family so adding an equally good flag does not multiply the raid odds. */
+static inline int bp_raid_sample(const float score[32],float stay,unsigned seed,float *mass){
+    float best=stay,weights[32]={0},sum=0;int count=0;
+    *mass=0;
+    for(int k=0;k<32;k++)if(isfinite(score[k])){count++;best=fmaxf(best,score[k]);}
+    if(!count || !isfinite(stay))return -1;
+    for(int k=0;k<32;k++)if(isfinite(score[k])){
+        weights[k]=expf(score[k]-best)/count;sum+=weights[k];
+    }
+    float all=sum+expf(stay-best);
+    *mass=sum/all;
+    float roll=(bf_mix(seed)>>8)*(1.f/16777216.f)*all;
+    for(int k=0;k<32;k++)if((roll-=weights[k])<0)return k;
+    return -1;
+}
+
+static inline int bp_pass_contact(float drive,float distance,float alignment,int attacked,
+                                  unsigned draw){
+    if(!(drive>0) || attacked || distance<18 || (alignment>.80f && distance<32))return 0;
+    float pass=bf_unit(drive)*bf_unit((distance-15)/14)*(alignment>.80f?.65f:1.f);
+    return draw%1000<1000*pass;
+}
+
+typedef struct {int n,smoke;float odds;} BPWave;
+/* Keep one squad on the front. Rank mobile squads once per wave. */
+static inline void bp_wave_roles(const BPWave *wave,unsigned char *roles,float level,
+                                int targets,unsigned seed){
+    int candidates[32],n=0;
+    float merit[33]={0};
+    memset(roles,0,33);
+    if(level<.18f || !targets)return;
+    for(int q=1;q<=32;q++)if(wave[q].n){
+        merit[q]=wave[q].odds/wave[q].n+.055f*fminf(wave[q].n,4)+
+            .12f*!!wave[q].smoke+.18f*(bf_mix(seed+q*479u)%1000)*.001f;
+        int j=n++;
+        while(j && merit[candidates[j-1]]<merit[q]){candidates[j]=candidates[j-1];j--;}
+        candidates[j]=q;
+        roles[q]=BP_SPLIT;
+    }
+    if(!n)return;
+    roles[candidates[0]]=BP_FRONT;
+    if(targets<2 || n<3)return;
+    int quota=1+(n>=6 && level>=.6f);
+    for(int j=1;j<n-1 && quota;j++){
+        int q=candidates[j];
+        float p=.22f+.44f*level+.26f*wave[q].odds/wave[q].n;
+        if((j==1 && n>=5 && level>=.55f) || bf_mix(seed+q*809u)%1000<1000*p){
+            roles[q]=BP_RAID;quota--;
+        }
+    }
+}
+
+/* Preserve the ticket streak independently. One losing side, one set of
+   selected bots, no stacking. Zero tickets also means disabled in the UI. */
+static inline BPBalance bp_siege_balance(BPBalance b,int a,int c,float first,float second){
+    if(!b.round || a<=0 || c<=0)return (BPBalance){0};
+    if(first==second)return b;
+    int side=first>second?1:2;
+    float level=fmaxf(first,second);
+    if((side==1?a-c:c-a)>.06f*fmaxf(400,fmaxf(a,c)))return b;
+    if(level>b.level){b.side=side;b.level=level;}
+    return b;
+}

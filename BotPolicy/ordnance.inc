@@ -1,10 +1,18 @@
 /* Actual grenade slot of the spawned bot, as reported by the engine.
    No kit changes. A throw command is not confirmation of detonation. */
+#include "smoke.h"
 static int bf_grenade[MAX_BOTS];
 static const char *bf_item_name[]={"unknown","frag","M18","M34","flash","flare"};
-typedef struct {float p[3];unsigned start,end;int team,kind;} BFArea;
 static BFArea bf_zones[16];
+/* Prevent two throwers covering the same gap before inventory confirms it.
+   This reservation is never used as smoke for movement or visibility. */
+static BFArea bf_screens[MAX_BOTS];
 static unsigned bf_ring;
+static void bf_screen_reset(void){
+    memset(bf_zones,0,sizeof bf_zones);bf_ring=0;
+    memset(bf_screens,0,sizeof bf_screens);
+    memset(bf_smoke_kit_at,0,sizeof bf_smoke_kit_at);
+}
 static int bf_kit_grenade(char *pl){
     char *kit=pl+rd32(EXE(0x02610c60)),name[96]={0};
     char *item=(char *)rd64(kit+0x20+6*0xc0);
@@ -35,6 +43,7 @@ static void bf_confirm_area(int i,int kind,const float *p,unsigned at){
     if(kind==BF_FRAG)bpo_blast(p);
 #endif
     int team=player_team(H->bots[i]);
+    if(kind==BF_SMOKE)bf_screens[i].end=0;
     if(kind!=BF_SMOKE && kind!=BF_FIRE && kind!=BF_FLASH)return;
     BFArea *z=bf_zones+(bf_ring++%16);
     z->kind=kind;z->team=team;z->start=at+(kind==BF_SMOKE?118:87);
@@ -44,7 +53,16 @@ static void bf_confirm_area(int i,int kind,const float *p,unsigned at){
 static int bf_near_cloud(int team,const float *p){
     for(int k=0;k<16;k++){
         BFArea *z=bf_zones+k;
-        if(z->kind==BF_SMOKE && team==z->team && H->frame<z->end && bp_metres(z->p,p)<12)return 1;
+        if(z->kind==BF_SMOKE && team==z->team && H->frame<z->end && z->end-H->frame<=658 &&
+           fabsf(z->p[1]-p[1])<2.3f && bp_metres(z->p,p)<9.2f)return 1;
+    }
+    return 0;
+}
+static int bf_screen_reserved(int team,const float *p){
+    for(int j=0;j<H->botCount;j++){
+        BFArea *z=bf_screens+j;
+        if(z->team==team && z->start<=H->frame && H->frame<z->end &&
+           fabsf(z->p[1]-p[1])<2.3f && bp_metres(z->p,p)<9.2f)return 1;
     }
     return 0;
 }

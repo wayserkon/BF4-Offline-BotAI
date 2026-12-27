@@ -188,6 +188,19 @@ static int sp_order(int i,const float *p){
                 prob[j]+=1.6f*(fmaxf(u[2],u[3])-u[0]-.45f);
             }
 #endif
+#ifdef BF_SPATIAL_LIVE
+            /* Preserve the learned local options, but don't keep circling
+               our own congested flag when the squad is breaking out. */
+            float urge=bp_siege_push(i);
+            if(urge>0){
+                int k=bp_strategy_goal(side,s->squad);
+                if(k>=0){
+                    float *dest=bp_flags[k].pos;
+                    float delta=bp_metres(p,dest)-bp_metres(q[j],dest);
+                    prob[j]+=urge*fminf(1.6f,fmaxf(-1.6f,delta*.16f));
+                }
+            }
+#endif
             top=fmaxf(top,prob[j]);
         }
 #if defined(BF_SPATIAL_LIVE) && defined(BP_ROUTE_FIELD)

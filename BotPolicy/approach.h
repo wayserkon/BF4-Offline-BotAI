@@ -1,11 +1,17 @@
 #pragma once
 #include "terrain.h"
 #include "path_search.h"
+#include "siege_roles.h"
 enum {BPA_NORMAL,BPA_KEEP,BPA_DIVERT,BPA_PUSH};
 typedef struct {
     int enabled,anchor,allies,fires,smokes,roll,choice,unused;
     float ally[40][3],fire[24][3],smoke[12][3],point[3];
     float risk,terrain;
+    /* Snapshot only. A previous diversion remembers the gate it avoided
+       as well as its own entrance, not a fixed world-space steering order. */
+    float siege,blocked[3];
+    int role,side,squad,goal;
+    unsigned keepUntil;
 } BPAFront;
 typedef struct {
     float p[3],risk,terrain,cost;
@@ -19,30 +25,116 @@ static int bpa_near(const float *p,const float q[][3],int n,float radius,float h
     }
     return count;
 }
+static BPAGate bpa_sample(const BPNMap *m,int v,int at,const BPAFront *s,float goalY){
+    float p[3],y[BPT_OUT];bpn_pos(m,v,p);bpt_predict(m,v,y);
+    int crowd=bpa_near(p,s->ally,s->allies,7,2.2f);
+    int fighting=bpa_near(p,s->fire,s->fires,11,3.2f);
+    int obscured=bpa_near(p,s->smoke,s->smokes,7,3);
+    float vertical=goalY-p[1];
+    float link=vertical>2?y[1]:vertical< -2?y[2]:0;
+    float terrain=(1-y[0])*.72f-.32f*link-.10f*y[3]+.08f*y[4];
+    /* A smoke screen is a possible crossing, not evidence the route is
+       closed. Never discount actual reports down to zero. */
+    float risk=s->role?fminf(3,.79f*fighting)*(obscured?.73f:1):
+                       fminf(3,.79f*fighting+1.75f*obscured);
+    float cost=risk+.41f*fminf(6,crowd)+terrain;
+    return (BPAGate){{p[0],p[1],p[2]},risk,terrain,cost,crowd,
+                      fighting>=2 || obscured || (fighting && crowd>=2),at};
+}
 /* Score the actual approach, not a straight line through the map. Only
    the distances before entrances diverge matter, not the shared flag. */
 static BPAGate bpa_gate(const BPNMap *m,const BPNPath *a,int n,const BPAFront *s){
     BPAGate pick={0};float origin[3],goal[3];
+    float best=-INFINITY;
     bpn_pos(m,a->start,origin);bpn_pos(m,a->end,goal);
     for(int k=2;k<n-1 && k<=27;k+=2){
         int v=a->nodes[k];
         float p[3];bpn_pos(m,v,p);
         float r=hypotf(p[0]-origin[0],p[2]-origin[2]);
         if(r<5 || r>48 || hypotf(p[0]-goal[0],p[2]-goal[2])<4)continue;
-        float y[BPT_OUT];bpt_predict(m,v,y);
-        int crowd=bpa_near(p,s->ally,s->allies,7,2.2f);
-        int fighting=bpa_near(p,s->fire,s->fires,11,3.2f);
-        int obscured=bpa_near(p,s->smoke,s->smokes,7,3);
-        float vertical=goal[1]-p[1];
-        float link=vertical>2?y[1]:vertical< -2?y[2]:0;
-        float terrain=(1-y[0])*.72f-.32f*link-.10f*y[3]+.08f*y[4];
-        float risk=fminf(3,.79f*fighting+1.75f*obscured);
-        float cost=risk+.41f*fminf(6,crowd)+terrain;
-        if(!pick.at || cost>pick.cost)
-            pick=(BPAGate){{p[0],p[1],p[2]},risk,terrain,cost,crowd,
-                           fighting>=2 || obscured || (fighting && crowd>=2),k};
+        BPAGate gate=bpa_sample(m,v,k,s,goal[1]);
+        /* The crowd at the shared spawn should not hide a fork ahead. */
+        float score=gate.cost;
+        if(s->role)score-=.033f*fabsf(r-22)+.29f*fmaxf(0,12-r);
+        if(score>best){best=score;pick=gate;}
     }
     return pick;
+}
+/* Return the closest point on an actual path. Compare layers so a route
+   through a tunnel below the gate still counts as a separate approach. */
+static int bpa_closest(const BPNMap *m,const BPNPath *a,int n,const float *gate,float *gap){
+    int at=0;float best=INFINITY;
+    for(int k=0;k<n;k++){
+        float p[3];bpn_pos(m,a->nodes[k],p);
+        float dx=p[0]-gate[0],dy=p[1]-gate[1],dz=p[2]-gate[2];
+        float d=dx*dx+dz*dz+4*dy*dy;
+        if(d<best){best=d;at=k;}
+    }
+    *gap=sqrtf(best);return at;
+}
+/* An unused lane behind us is not a reason to run back to spawn. A
+   necessary hairpin on the original connected route is still allowed. */
+static int bpa_turnback(const BPNMap *m,const BPNPath *path,int count){
+    float p[3],q[3],goal[3];
+    bpn_pos(m,path->start,p);bpn_pos(m,path->end,goal);
+    float dx=goal[0]-p[0],dz=goal[2]-p[2],len=hypotf(dx,dz);
+    for(int j=1;j<count && j*m->step<=7;j++){
+        bpn_pos(m,path->nodes[j],q);
+        if((q[0]-p[0])*dx+(q[2]-p[2])*dz < -3.5f*len)return 1;
+    }
+    return 0;
+}
+/* Keep the connected front route if a flank is unavailable, excessively
+   long or exposed. A cheap first search may also compare a third lane. */
+static int bpa_breakout(const BPNMap *m,BPNPath *a,int n,BPAFront *s,BPNWork *w,BPAGate front){
+    if(s->role==BP_FRONT){
+        s->choice=BPA_KEEP;memcpy(s->point,front.p,12);return n;
+    }
+    float gap,preferred[3]={0};
+    if(s->keepUntil){
+        /* Do not switch back and forth as the crowd moves. Replanning
+           still uses current blockers and the original objective. */
+        bpa_closest(m,a,n,s->blocked,&gap);
+        if(gap>=5){s->choice=BPA_DIVERT;return n;}
+        memcpy(preferred,s->point,12);
+        memcpy(s->point,front.p,12);
+        memcpy(front.p,s->blocked,12);
+    }else{
+        memcpy(s->point,front.p,12);
+        if(!front.pressure && !front.allies && s->role!=BP_RAID && s->roll>=25+40*s->siege)return n;
+    }
+    s->choice=BPA_PUSH;
+    if(n<8 || a->jams>=8)return n;
+    BPNPath alt=*a;
+    int chosen=n,jams=a->jams,work=a->expanded;
+    float avoid[3],best=INFINITY;memcpy(avoid,front.p,12);
+    for(int pass=0;pass<2 && alt.jams<8;pass++){
+        float *extra=alt.jam[alt.jams++];
+        memcpy(extra,avoid,12);extra[3]=5+2*s->siege;
+        int count=bpn_route(m,&alt,w);
+        if(count<5 || alt.swam || alt.leg || count>n+22 || count>n*1.65f+3)break;
+        int k=bpa_closest(m,&alt,count,front.p,&gap);
+        if(gap<5 || k<2 || k>=count-2)break;
+        if(s->keepUntil){
+            /* Do not replace the previous flank with the opposite flank. */
+            k=bpa_closest(m,&alt,count,preferred,&gap);
+            if(gap>5 || k<2 || k>=count-2)break;
+        }
+        BPAGate other=bpa_sample(m,alt.nodes[k],k,s,m->v[a->end].y);
+        float score=other.cost+.035f*(count-n);
+        if(other.risk<=front.risk+.65f && other.cost<=front.cost+.2f+.23f*s->siege &&
+           (s->keepUntil || other.allies<=front.allies || other.risk<front.risk) &&
+           score<best && !bpa_turnback(m,&alt,count)){
+            *a=alt;a->jams=jams;
+            a->first&=(UINT64_C(1)<<((k<31?k:31)+1))-1;
+            s->choice=BPA_DIVERT;s->unused=!other.allies;
+            memcpy(s->blocked,front.p,12);memcpy(s->point,other.p,12);
+            chosen=count;best=score;
+        }
+        if(s->keepUntil || (!other.allies && !other.risk) || work+alt.expanded>3500)break;
+        memcpy(avoid,other.p,12);
+    }
+    return chosen;
 }
 static int bpa_plan(const BPNMap *m,BPNPath *a,BPAFront *s,BPNWork *w){
     int n=bpn_route(m,a,w);
@@ -50,7 +142,9 @@ static int bpa_plan(const BPNMap *m,BPNPath *a,BPAFront *s,BPNWork *w){
     if(!s->enabled || n<5 || a->swam || a->leg || a->expanded>5500)return n;
     BPAGate front=bpa_gate(m,a,n,s);
     if(!front.at)return n;
-    memcpy(s->point,front.p,12);s->risk=front.risk;s->terrain=front.terrain;
+    s->risk=front.risk;s->terrain=front.terrain;
+    if(s->role)return bpa_breakout(m,a,n,s,w,front);
+    memcpy(s->point,front.p,12);
     if(front.pressure && s->anchor){s->choice=BPA_KEEP;return n;}
     if(!front.pressure && (front.allies<4 || s->roll>=16))return n;
     /* Reserve a small fraction of squads for a direct screened push. */

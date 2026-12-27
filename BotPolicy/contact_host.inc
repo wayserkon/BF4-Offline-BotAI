@@ -120,6 +120,7 @@ static int bp_opening(int i,BotDrive *d,char *so,char *foe,const float *me,
                 float weak=bpu_weak(BPU_SIGHT,bpu_project(soldier_health(foe),
                     fmaxf(0,r-6)/5.6f,bpu[i].aidAt && f-bpu[i].aidAt<60?bpu[i].aid:0,0),0);
                 score[BP_CLOSE_IN]+=.14f*bpu_continue[1]*weak/(1+pressure);
+                score[BP_CLOSE_IN]+=.105f*bp_siege_push(i)/(1+pressure);
             }
             score[BP_SHOOT]+=.008f;score[BP_CLOSE_IN]+=.024f*bold;
             score[BP_STEP_COVER]-=.017f*bold;

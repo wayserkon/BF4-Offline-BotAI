@@ -12,6 +12,26 @@ static inline float bp_return_cost(float objective,float distance,float height,i
     return -1.f-(26.f-distance)-(helper?9.f:0.f);
 }
 
+/* Weighted reservoir over the already legal squadmates. Only a living
+   squadmate's own breakout progress can raise its weight. Do not give a
+   random advantage to missing objective data or a stale model result. */
+typedef struct {float sum,drive,cost;int slot;} BPRaidPool;
+static inline void bp_raid_offer(BPRaidPool *r,int slot,float drive,float cost,unsigned roll){
+    if(slot<0 || !(drive>0 && drive<=1) || !(cost>=0 && cost<1e6f))return;
+    float weight=drive*drive/(1+cost/80.f);
+    r->sum+=weight;
+    if((roll&65535u)*r->sum<65536.f*weight){
+        r->slot=slot;r->drive=drive;r->cost=cost;
+    }
+}
+static inline int bp_raid_pick(const BPRaidPool *r,int nearest,float best,unsigned roll){
+    /* A recent rescue has negative cost and always keeps priority. */
+    if(!(r->sum>0) || nearest<0 || !(best>=0 && best<1e6f))return nearest;
+    float extra=fmaxf(0,r->cost-best-40.f);
+    float chance=.90f*r->drive/(1+extra/160.f);
+    return (roll&65535u)<65536.f*chance?r->slot:nearest;
+}
+
 /* Only the engine can grant deployment. A failed request must not hold up
    other eligible soldiers, and an old slot must not block its replacement. */
 typedef struct {

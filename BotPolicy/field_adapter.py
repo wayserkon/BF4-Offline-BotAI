@@ -136,7 +136,8 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
     lines[4910-1]=lines[4910-1].replace("(unsigned)flag_ours(f, team)", "(unsigned)(flag_ours(f, team) || bp_guarded(f,team))")
     # Vehicle dismounts must not keep a 90-second assignment on a safe flag.
     before(5478,"        if(g_localFlag[i] && (g_localFlag[i]>g_flagN || flag_ours(g_localFlag[i]-1,team)))g_localFlag[i]=0;")
-    before(5479,"""        if(defend || (t>=0 && flag_ours(t,team))){
+    before(5479,"""        if(raidTarget>=0){t=raidTarget;defend=0;}
+            if(defend || (t>=0 && flag_ours(t,team))){
                 if(bp_sweep(i,t,pos))continue;
                 t=-1;
             }""")
@@ -225,6 +226,7 @@ static float bp_rep_gap[MAX_BOTS],bp_rep_hp[MAX_BOTS];""")
 #define BF_FIELD 1
 #include "field.h"
 static int bf_pressure(int,BotDrive *);
+static int bpcg_drive(int,BotDrive *);
 static void bp_cross_drive(int,BotDrive *);
 static void bp_gap_jump(int,BotDrive *);
 #include "hit_zone.h"
@@ -246,6 +248,12 @@ static int bpw_pass(int,char *,BotDrive *,const float *,float *,float *);
         float fwd = d->fwd;""")
     before(1097,"        if(bf_fire && nact<5)acts[nact++]=ACT_FIRE;")
     before(6878,"    bf_coop_tick();")
+    # Observe the existing vehicle scan before its normal name filter.
+    # Gadgets stay separate from all ride/repair/driver logic.
+    before(2327,"static void bpcg_scan(int);")
+    before(2333,"        bpcg_scan(n);")
+    before(2823,"static void bpcg_place(int,char *,int,int,int);")
+    before(2849,"    if(kind==1 || kind==2)bpcg_place(i,so,kind,act,team);")
     before(2559,"""#include "stock.inc"
 static void bf_request(int,char *,int);
 static int bf_claimed(char *,int);
@@ -298,9 +306,17 @@ static void orders_tick(void)""")
     lines[820-1]=lines[820-1].replace("stop = 3.0f","stop = g_giveOn[i]?1.8f:3.0f")
     # Prefer the persistent box in the quick-drop slot. Never sacrifice
     # the second gadget (especially the defibrillator) for it.
-    before(1114,"static int bf_kit_grenade(char *);")
+    before(1114,"""#include "smoke.h"
+static int bf_kit_grenade(char *);
+static float bp_siege_level(int);
+static unsigned bf_smoke_kit_at[MAX_BOTS];""")
     before(1281,"""    int wantBeacon=gearRow==3 && ((unsigned)b+H->frame/1800)%5!=0;
-    if(wantBeacon)keepKit=g_kitOkFor[b]==pl && kit_gadget_action(pl,"beacon");""")
+    if(wantBeacon)keepKit=g_kitOkFor[b]==pl && kit_gadget_action(pl,"beacon");
+    int seekSmoke=kits && cls<4 ? bf_screen_roll(gearRow,bp_siege_level(team),
+        bf_smoke_kit_at[b],H->frame,bf_mix(1301u*b+team*1181u+H->frame/1800)) : 0;
+    if(seekSmoke && (!keepKit || bf_kit_grenade(pl)!=BF_SMOKE)){
+        keepKit=0;bf_smoke_kit_at[b]=H->frame;
+    }""")
     lines[1287-1]="""
             if(wantBeacon && tries<48){
                 int beacon=kit_gadget_action(pl,"beacon");
@@ -308,10 +324,13 @@ static void orders_tick(void)""")
                     kit_gadget_action(pl,"/u_claymore"))){ok=1;break;}
             }else
             if((ok=class_gear_ok(pl,gearRow))){
-                if(gearRow!=0 && gearRow!=2)break;
-                int box=kit_gadget_action(pl,gearRow==2?"ammobag":"/u_medkit");
-                int quick=gear_entry(pl,kClassGear[gearRow][0])==13;
-                if(bf_accept_kit(gearRow,box==13,quick,gearRow==0?bf_kit_grenade(pl):BF_UNKNOWN,tries))break;
+                int grenade=gearRow==0 || tries<seekSmoke?bf_kit_grenade(pl):BF_UNKNOWN;
+                if(tries>=seekSmoke || grenade==BF_SMOKE){
+                    if(gearRow!=0 && gearRow!=2)break;
+                    int box=kit_gadget_action(pl,gearRow==2?"ammobag":"/u_medkit");
+                    int quick=gear_entry(pl,kClassGear[gearRow][0])==13;
+                    if(bf_accept_kit(gearRow,box==13,quick,grenade,tries))break;
+                }
                 ok=0;
             }
 """
@@ -446,6 +465,7 @@ static void bpw_release(int,BotDrive *);
 #if defined(BF_ARENA) && defined(BF_SPATIAL) && defined(BF_SPATIAL_LIVE)
         bpw_release(i,d);
 #endif
+        if(!bf_fire)bf_fire=bpcg_drive(i,d);
         fwd=d->fwd;""")
     before(5629,"""#ifdef BF_ARENA
 #include "arena_host.inc"
@@ -455,7 +475,7 @@ static void bpw_release(int,BotDrive *);
     lines[4626-1]="                if(fabsf(sp3[1]-pp[1])>1.65f)continue;\n"+lines[4626-1]
     before(4629,"            team=bps_scan(pp,kind,team);")
     before(827,"    if(H->frame<bps_brace[i] && !d->manual && !d->enemy && g_placeAt[i]){d->turn=d->fwd=d->strafe=0;d->sprint=0;return;}")
-    before(6873,"    bf_offer();bps_beacons();bpu_tick();")
+    before(6873,"    bf_offer();bps_beacons();bpcg_tick();bpu_tick();")
     before(4238,'#include "ordnance.inc"')
     before(4318,"    bf_verify_use(i,so);if(so && so!=g_nadeSoldier[i])bf_inventory(i,pl);")
     before(4337,"        if(!g_placeAt[i] && !g_reviving[i] && bp_since_hit(i)>=105 && bf_throw_plan(i,me))continue;")
@@ -468,9 +488,17 @@ static void bpw_release(int,BotDrive *);
     before(5461,"        if(bp_help_route(i,pos))continue;")
     lines[5461-1]=lines[5461-1].replace("if(bp_respond(i))continue;", """if(br_moves[i].rank>=8 && br_move(i,pos))continue;
         if(bp_respond(i) || (br_moves[i].rank<8 && br_move(i,pos)))continue;
-        if(bpr_grid.nodes && bpr_order(i,pos,bp_strategy_goal(team,player_squad(H->bots[i]))))continue;
-        if(bp_wing_order(i,pos))continue;""")
-    before(5629,'#include "teamplay.inc"\n#include "intel.inc"\n#include "pursuit.inc"')
+        int raidTarget=bp_raid_goal(i);
+        if(!bp_raid_local(raidTarget,team,pos)){
+        if(bpr_grid.nodes && bpr_order(i,pos,raidTarget>=0?raidTarget:bp_strategy_goal(team,player_squad(H->bots[i]))))continue;
+        if(bp_break_march(i,pos))continue;
+        if(raidTarget<0 && bp_wing_order(i,pos))continue;""")
+    # A same-floor raider hands the very same flag to the local capture
+    # routine. Do not retask a lone scout to a distant overwatch perch.
+    lines[5461-1]=lines[5461-1].replace("if(bp_team_move(i,pos))continue;",
+        "if(bp_team_move(i,pos))continue;\n        }")
+    lines[5489-1]=lines[5489-1].replace("int high=(marksman", "int high=raidTarget<0 && (marksman")
+    before(5629,'#include "teamplay.inc"\n#include "intel.inc"\n#include "pursuit.inc"\n#include "countergear.inc"')
     before(5713,"""#ifdef BF_FIELD
         bf_note(i,so,player_team(H->bots[i]),bp_ep,H->frame,BF_EYE);
         bpu_see(i,so,player_team(H->bots[i]),bp_ep,bp_es);

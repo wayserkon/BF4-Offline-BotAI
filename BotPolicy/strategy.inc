@@ -12,6 +12,9 @@ typedef struct {float infantry,opponents,vehicles,armor;int assigned;} BPFront;
 #endif
 typedef struct {char *flag;int slot;unsigned since,updated;} BPIntent;
 static BPIntent bp_orders[3][33];
+#ifdef BF_FIELD
+#include "siege.inc"
+#endif
 static float bp_front_value(BPFront z,float deficit,float distance,int taking,
                             int contested,int engineer,int mobile,int prior,unsigned age){
     float over=fmaxf(0,z.infantry-3-z.opponents);
@@ -31,6 +34,34 @@ static int bp_strategy_goal(int team,int sq){
        o->flag!=g_flag[k] || flag_ours(k,team) || bp_guarded(k,team))return -1;
     return k;
 }
+#ifdef BF_FIELD
+/* Keep a long, navigable destination for the attacking wave. Otherwise
+   repeated short local decisions around our last flag can consume the
+   entire order. Leave active fights, rescues and close approaches alone. */
+static int bp_break_march(int i,const float *p){
+    int raid=bp_raid_goal(i);
+    float push=raid>=0?1:bp_siege_push(i);
+    if(push<.24f || !g_nav || g_navBuilding)return 0;
+    BPTeam *s=bp_team+i;
+    int t=s->team,q=s->squad,role=bp_siege_role(t,q);
+    BPBreakout *b=bp_breakout+t;
+    if((!role && raid<0) || (s->medic && (s->human || (s->partner && raid<0))) || g_aimPtOn[i]>1 ||
+       g_prone[i] || g_passive[i] || g_inject[i].n || g_repVeh[i] || g_hideVeh[i] ||
+       g_rocketVeh[i] || g_gliding[i] || g_boardUntil[i] || g_inCover[i] ||
+       g_giveOn[i] || g_placeAt[i] || g_reviving[i] || g_nadeAt[i] || bp_recall[i] ||
+       DRIVE(i)->manual || DRIVE(i)->enemy || DRIVE(i)->nact || H->frame<DRIVE(i)->reloadUntil ||
+       bp_since_hit(i)<105 || soldier_health(s->body)<45 || bf_exit[i].until)return 0;
+    int k=raid>=0?raid:bp_strategy_goal(t,q);
+    if(k<0 || (raid<0 && bp_metres(p,bp_flags[k].pos)<32))return 0;
+    float pGo=(role==BP_RAID?.74f:role==BP_FRONT?.48f:.35f)+.58f*push;
+    if(raid<0 && (bf_mix(b->wave+373u*i)%1000)>=1000*pGo)return 0;
+    if(g_secFlag[i]>=0 && g_secFlag[i]<32 && bp_flags[g_secFlag[i]].valid &&
+        bp_flags[g_secFlag[i]].state[t]==BP_TAKING &&
+        bp_metres(p,bp_flags[g_secFlag[i]].pos)<14)return 0;
+    /* Feed the ordinary path planner. Never steer directly through walls. */
+    return bp_retask(i,bp_flags[k].pos);
+}
+#endif
 static int bp_sector(const float *p,float radius){
     int best=-1;
     for(int k=0;k<32;k++){
@@ -98,6 +129,13 @@ static void bp_brief(int side,BPFront *z,int gap,float centreX,float centreZ,flo
 static void bp_strategy(void){
     static unsigned at;
     unsigned f=H->frame;
+#ifdef BF_FIELD
+    static uint64_t level;
+    uint64_t map=current_level();
+    if(level!=map || f<at){
+        bp_siege_reset();level=map;at=0;
+    }
+#endif
     if(f-at<180 || g_flagN<2)return;
     at=f;
     for(int side=1;side<=2;side++){
@@ -155,6 +193,10 @@ static void bp_strategy(void){
             if(armor)z[k].armor++;else z[k].opponents++;
         }
         float deficit=(other-held)/(float)total;
+#ifdef BF_FIELD
+        bp_break_plan(side,total,held,other,z,cx/fmaxf(1,units),cz/fmaxf(1,units));
+        bp_raid_update(side,z);
+#endif
         if(!units)continue;
         bp_read_units(side);
         bf_logistics(side);
@@ -175,6 +217,9 @@ static void bp_strategy(void){
                     a->identity==o->flag,f-o->since);
                 float direction=k==chief->main?22.f:k==chief->other?10.f:0;
                 value+=bp_force_score(side,sq,z[k],k,d,other-held);
+#ifdef BF_FIELD
+                value+=bp_siege_target(side,sq,k,z[k],o);
+#endif
                 scores[k]=value+readiness*direction+BP_COMMAND_LIVE*6*progress[k]-
                     (1-readiness)*d*.09f+pressure*(a->identity==o->flag?10:0);
             }

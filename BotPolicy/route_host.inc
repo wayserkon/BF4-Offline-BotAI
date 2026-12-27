@@ -183,14 +183,24 @@ static int bpr_passage(int i,char *so,BotDrive *d,const float *p,float *x,float 
         int node=bpr_near(&bpr_grid,p);
         if(node<0){s->retry=now+12;return 0;}
         if(s->lane<0 || now-s->at>90 || bpr_next(&bpr_grid,node,s->lane)<0){
-            int lane=-1,best=3600;
+            BPTeam *self=bp_team+i;
+            int sq=self->squad,side=self->team;
+            float split=side>=1 && side<=2 && sq>0 && sq<=32 &&
+                        bp_siege_role(side,sq)>=BP_SPLIT?bp_siege_level(side):0;
+            int lane=-1,best=split>0?INT_MAX:3600;
             for(int j=0;j<(int)bpr_grid.h.lanes;j++){
                 if(bpr_next(&bpr_grid,node,j)<0)continue;
-                int price=(bpr_grid.nodes[node].way[j]&65535)+bf_mix(31u*i+73u*j+now/240)%85;
-                if(j==0)price-=140;
                 if(now<s->avoid[j] && bp_metres(p,s->jam)<3 && fabsf(p[1]-s->jam[1])<1.5f)continue;
+                int others=0,mates=0;
                 for(int k=0;k<H->botCount;k++)if(k!=i && bpr_transit[k].lane==j &&
-                    now-bpr_transit[k].at<15 && !bpr_transit[k].passed)price+=9;
+                    now-bpr_transit[k].at<15 && !bpr_transit[k].passed){
+                    BPTeam *peer=bp_team+k;
+                    if(split>0 && (!peer->mobile || peer->team!=side || bpr_transit[k].body!=peer->body))continue;
+                    if(sq && sq==peer->squad)mates++;else others++;
+                }
+                unsigned seed=split>0?2371u*sq+123u*side:31u*i+now/240;
+                int price=bpr_lane_price(bpr_grid.nodes[node].way[j]&65535,j,
+                                         bf_mix(seed+73u*j)%85,others,mates,split);
                 if(price<best){lane=j;best=price;}
             }
             if(lane<0){s->retry=now+12;return 0;}

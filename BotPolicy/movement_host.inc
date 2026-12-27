@@ -46,7 +46,7 @@ static int bp_footwork(int i,BotDrive *d,char *so,char *foe,const float *me,
                bp_metres(me,flag)<28;
         float hp=soldier_health(so);
         if(!(hp>0 && hp<=150))return 0;
-        float style=bp_unit(.25f+.42f*s->front+.16f*bp_bonus(i+1)+((i*53)%21)*.01f);
+        float style=bp_unit(.25f+.42f*s->front+.16f*bp_bonus(i+1)+.21f*bp_siege_push(i)+((i*53)%21)*.01f);
         int plan=bp_choice(i,(BPQuery){so,foe,s->team,2,
             {bp_unit(range/60),bp_unit(hp/100),bp_unit(crowd/3.f),at!=0,
              bp_unit(support/4.f),1-bp_unit(bp_since_hit(i)/240.f),room!=0,-1-style}},-1);

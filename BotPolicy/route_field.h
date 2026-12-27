@@ -1,5 +1,6 @@
 #ifndef BP_ROUTE_FIELD_H
 #define BP_ROUTE_FIELD_H
+#include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -78,6 +79,17 @@ static int bpr_shared_exit(const BPRGrid *g,int i,int a,int b){
         i=u;
     }
     return 1;
+}
+/* The first field may already penalize stalls. Keep that preference,
+   but let a few teammates from other squads outweigh it during a push.
+   Price is only used to rank valid fields, never to create new links. */
+static int bpr_lane_price(int cost,int lane,int noise,int others,int mates,float split){
+    int price=cost+(lane?0:-140)+noise+9*(others+mates);
+    if(split>0){
+        int offset=(lane?0:36)+26*others-19*mates-noise/2;
+        price+=(int)(split*offset);
+    }
+    return price;
 }
 /* A candidate for a physical clearance test, never an unconditional skip. */
 static int bpr_beyond(const BPRGrid *g,int i,int lane,const float *p,float *q){
