@@ -1,0 +1,114 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BF4 · 离线研究索引</title>
+<style>
+*{box-sizing:border-box}body{background:#101922;color:#e5eef6;font:15px/1.6 'Segoe UI','Microsoft YaHei',sans-serif;margin:0 auto;padding:28px max(4vw,18px);max-width:1500px}
+h1{margin:0 0 2px;font-size:30px}h2{font-size:18px}p,small{color:#a8bbc9}a{color:#80dece;text-decoration:none;overflow-wrap:anywhere}a:hover{text-decoration:underline}nav{border-bottom:1px solid #49606d;margin:20px 0}button,select,input{background:#203240;color:inherit;font:inherit;border:1px solid #456073;border-radius:5px;padding:7px 12px;margin:3px;max-width:100%}button{cursor:pointer}button:hover,button.on{background:#75dbca;color:#12202d}input{width:min(370px,95%)}table{width:100%;border-collapse:collapse;text-align:left}td,th{border-bottom:1px solid #2a3d4b;padding:7px}th{background:#253948;position:sticky;top:0}.wrap{max-height:62vh;overflow:auto}#paths a{display:block;border-bottom:1px solid #293947;padding:5px 0;font:14px/1.7 Consolas,monospace}canvas{background:#0b141b;max-width:100%;border-radius:6px}strong{color:#ffd39d}label{display:inline-block}#status{color:#7bdecb}.tiny{font-size:13px}
+</style>
+<h1>BF4 <span style="font-weight:400">离线研究索引</span></h1>
+<div id="status">正在本机解压索引…</div>
+<nav><button data-id="topics" class="on">按功能查找</button><button data-id="files">字段与资源</button><button data-id="maps">地图与模式</button><button data-id="nav">三维轨迹</button></nav>
+<section id="topics"><p>从需求找到公开数据及本项目的相关代码。表中列出研究入口，运行时是否采用这些参数需在本机核实。</p>
+<input id="what" placeholder="例如 楼梯、救援、信标、指挥官" aria-label="查找需求"><span id="topiccount"></span>
+<div class="wrap"><table id="list"></table></div></section>
+<section id="files" hidden>
+<p>字段按英文全名匹配，路径支持多个空格分隔的关键词。点击结果在 GitHub 查看固定版本原文。</p>
+<input id="field" placeholder="字段或类型全名" list="names" aria-label="字段名"><datalist id="names"></datalist>
+<input id="dir" placeholder="路径，例如 MP_Prison stairs" aria-label="路径">
+<button id="clear">清除</button>
+<div id="quick"></div><h2 id="total"></h2><div id="paths"></div><button id="more">再显示 100 项</button>
+</section>
+<section id="maps" hidden>
+<p>来自本机服务端清单。成对文件、公开数据的命名和启动器入口都不能单独证明整局可玩。横向滚动可查看来源。</p>
+<input id="filter" placeholder="筛选地图、模式或证据" aria-label="筛选地图"><select id="state" aria-label="启动器筛选"><option value="">全部入口状态</option></select><span id="count"></span><div class="wrap"><table id="matrix"></table></div>
+</section>
+<section id="nav" hidden>
+<h2 id="level"></h2>
+<p>青色方块为保存的可走节点，短线为网格的出口方向。橙线为实际移动，白点为起点，红点为终点。下图沿 X 轴投影显示各层高度。障碍物与动态通行状态未绘制。</p>
+<select id="case" aria-label="轨迹"></select><label>相对高度 <input id="height" type="range" min="-12" max="12" step=".5" value="0"><span id="offset"></span></label>
+<p id="explain"></p>
+<canvas width="660" height="660" id="plan"></canvas> <canvas width="600" height="490" id="side"></canvas>
+<p>每段由连续 10 秒窗口合并，有生命值变化的窗口已排除。站位重叠、探身或交火同样可能产生折返，无法凭图确认撞墙。</p>
+</section>
+<script>
+const $=id=>document.getElementById(id), add=(parent,tag,value)=>{let n=document.createElement(tag);n.textContent=value;parent.append(n);return n};
+function link(parent,name,url){let a=add(parent,'a',name);a.href=url;a.target='_blank';a.rel='noopener noreferrer'}
+let data,hits=[],limit=100,examples=[];
+function show(){
+ let field=$('field').value.trim().toLowerCase(),terms=$('dir').value.toLowerCase().trim().split(/\s+/);
+ let matched=field?Object.keys(data.keys).filter(k=>k.toLowerCase()===field):[];
+ let source=field?[...new Set(matched.flatMap(k=>data.keys[k]))]:data.paths.keys();
+ hits=[];for(let i of source){let p=data.paths[i].toLowerCase();if(terms.every(t=>p.includes(t)))hits.push(i)}
+ limit=100;render()
+}
+function render(){
+ $('paths').replaceChildren();$('total').textContent=hits.length.toLocaleString()+' 个文件';
+ for(let i of hits.slice(0,limit)){let p=data.paths[i];link($('paths'),p,data.base+p.split('/').map(encodeURIComponent).join('/'))}
+ $('more').hidden=limit>=hits.length
+}
+function table(){
+ let t=$('matrix');t.replaceChildren();let n=0;
+ for(let [i,r] of data.modes.entries()){
+  if(i&&(($('state').value&&r[2]!==$('state').value)||!r.slice(0,6).join(' ').toLowerCase().includes($('filter').value.trim().toLowerCase())))continue;
+  let tr=add(t,'tr','');for(let c of r){let td=add(tr,i?'td':'th','');if(c.startsWith('https://github.com/'))link(td,'原文',c);else td.textContent=c||'—'}
+  if(i)n++
+ }
+ $('count').textContent=n+' 项'
+}
+function draw(){
+ let e=examples[+$('case').value];if(!e)return;
+ let [x,y,z]=e.center, h=+$('height').value;
+ $('offset').textContent=h+' m';
+ $('explain').textContent='中心坐标 '+e.center.join(' / ')+'　'+e.duration+' 秒内行走 '+e.travel+' m，净位移 '+e.net+' m。最近节点的出口数中位数为 '+e.median_edges+'。';
+ for(let top of [true,false]){
+  let c=$(top?'plan':'side'),g=c.getContext('2d'),s=c.width/26;
+  g.clearRect(0,0,c.width,c.height);
+  let project=p=>[c.width/2+(p[0]-x)*s,c.height/2+(top?p[2]-z:y-p[1])*s];
+  for(let p of e.nodes){
+   let [a,b]=project(p),near=Math.abs(p[1]-y-h)<1.15;
+   if(top&&!near)continue;
+   g.fillStyle=near?'#64d5c8':'#304d60';g.fillRect(a-4,b-4,8,8);
+   if(top){g.strokeStyle='#316879';g.beginPath();for(let d=0;d<8;d++)if(p[3]&(1<<d)){
+    g.moveTo(a,b);g.lineTo(a+Math.round(Math.cos(d*Math.PI/4))*s,b+Math.round(Math.sin(d*Math.PI/4))*s)
+   }g.stroke()}
+  }
+  g.lineWidth=2;g.beginPath();g.strokeStyle='#ffb260';for(let p of e.points)g.lineTo(...project(p));g.stroke();
+  for(let [p,color] of [[e.points[0],'white'],[e.points.at(-1),'#ff6579']]){g.fillStyle=color;g.beginPath();g.arc(...project(p),5,0,2*Math.PI);g.fill()}
+  g.fillStyle='#9bb4c2';g.font='15px sans-serif';g.fillText(top?'X / Z　俯视　当前层高 '+(y+h).toFixed(2)+' m':'X / Y　侧视　上下各约 10 m',15,24)
+ }
+}
+async function start(){
+ let raw=Uint8Array.from(atob('__PAYLOAD__'),c=>c.charCodeAt(0));
+ data=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+ $('status').textContent='公开 EBX 176744　·　'+data.paths.length.toLocaleString()+' 个文件　·　'+Object.keys(data.keys).length.toLocaleString()+' 个索引词　·　本地检索';
+ $('what').oninput=()=>{
+  let list=$('list');list.replaceChildren();let n=0;
+  for(let [i,r] of data.topics.entries()){
+   if(i&&!r.join(' ').toLowerCase().includes($('what').value.trim().toLowerCase()))continue;
+   let tr=add(list,'tr','');
+   if(!i){for(let c of r)add(tr,'th',c);continue}
+   n++;for(let c of r.slice(0,3))add(tr,'td',c);
+   link(add(tr,'td',''),r[3].split('/').at(-1).replace('_offset_.txt',''),data.base+r[3])
+  }
+  $('topiccount').textContent=n+' 个研究入口'
+ };$('what').oninput();
+ for(let b of document.querySelectorAll('nav button'))b.onclick=()=>{for(let a of document.querySelectorAll('nav button')){
+  $(a.dataset.id).hidden=a!==b;a.classList.toggle('on',a===b)
+ }};
+ for(let [label,key,path] of [['移动出生点','MobileSpawnComponentData'],['梯子','ClimbLadderComponentData'],['电梯','','elevator pf_'],['开门','','prison gate'],['掩体','CoverQueryData'],['枪械','WeaponFiringData'],['复活','ReviveQueryDuration'],['补给','SupplySphereEntityData'],['绊雷','','claymore_projectile'],['小队通讯','CommoRose'],['地形','TerrainPhysicsComponentData'],['载具','','gameplay/vehicles/'],['全部','','']]){
+  add($('quick'),'button',label).onclick=()=>{$('field').value=key;$('dir').value=path||'';show()}
+ }
+ let names=Object.keys(data.keys).sort();$('field').oninput=()=>{let k=$('field').value.toLowerCase();$('names').replaceChildren();for(let v of names.filter(v=>v.toLowerCase().includes(k)).slice(0,70))add($('names'),'option',v).value=v;show()};
+ $('field').value='MobileSpawnComponentData';$('dir').oninput=show;$('clear').onclick=()=>{$('dir').value=$('field').value='';show()};$('more').onclick=()=>{limit+=100;render()};show();
+ for(let s of new Set(data.modes.slice(1).map(row=>row[2])))add($('state'),'option',s);
+ $('filter').oninput=$('state').onchange=table;table();
+ if(data.layers){
+  $('level').textContent=data.layers.map+'　'+data.layers.nodes.toLocaleString()+' 个可走节点';
+  for(let run of data.layers.runs)for(let item of run.cases){
+   let name=({s3:'原版',t3:'增强版'})[run.run]||run.run;
+   add($('case'),'option',name+'　槽位 '+item.slot+'　'+item.duration+' 秒').value=examples.length;examples.push(item)
+  }
+  $('case').onchange=()=>{$('height').value=0;draw()};$('height').oninput=draw;draw()
+ }else document.querySelector('[data-id="nav"]').hidden=true;
+}
+start().catch(err=>{$('status').textContent='请用新版 Edge 或 Chrome 打开。'+err.message});
+</script></html>

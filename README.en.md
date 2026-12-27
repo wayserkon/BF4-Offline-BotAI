@@ -168,6 +168,7 @@ The linked technical notes are primarily in Chinese.
 | --- | --- |
 | [BotPolicy](BotPolicy/README.md) | `prepare.py` adapts upstream sources, `weapons.h` and `handling.h` control gun handling, and `teamplay.inc` handles team coordination |
 | [Learning](Learning/README.md) | Training, evaluation and comparisons, including [reinforcements](Learning/临时回防.md) and [spatial and team policies](Learning/战术训练V2.md) |
+| [BF4 research index](Learning/research/README.md) | Chinese reference guide, searchable public EBX metadata, local map and mode inventory, and a multilayer movement comparison |
 | [OfflineLauncher](OfflineLauncher) | C# launcher, controller support, input method handling, inference and service management |
 | [tools](tools) | Standalone build and environment checks |
 

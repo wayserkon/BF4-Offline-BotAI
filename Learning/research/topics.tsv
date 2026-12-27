@@ -1,0 +1,73 @@
+主题	可核对的内容	本项目入口	公开数据路径
+版本	资源版本、分支与游戏内部名称	OfflineLauncher/Client.cs	DataVersion
+全局	重生时间修正、载具重生、AI 设置	OfflineLauncher/Maps.cs	default/settings_Win32
+原生 AI	AI 士兵组件、感知反应与脑组件	BotPolicy/engagement.h	AI/Soldier/AI2Soldier
+原生 AI	突击兵压制、冲锋与撤退查询	BotPolicy/duel.h	AI/Templates/AssaultArchetype
+原生 AI	交火线、选掩体和路径代价	BotPolicy/exposure.h	AI/CoverQueries/AssaultAttack
+原生 AI	撤退时的掩体评分	BotPolicy/response.h	AI/CoverQueries/Flee
+原生 AI	射击节奏模式集合	BotPolicy/cadence.h	AI/AIFiringPatterns
+原生 AI	精确射手武器策略	BotPolicy/burst.h	AI/Weapons/DMR
+原生 AI	坦克炮策略	BotPolicy/crew.h	AI/Weapons/TankCannon
+原生 AI	战役队友模板与多人逻辑的边界	BotPolicy/formation.h	AI/Templates/Squad/Pac
+士兵	多人蓝图、救援状态、标记与恢复	BotPolicy/medic_host.inc	gameplay/Soldiers/MpSoldier
+士兵	多人默认体积、坡度、台阶与爬梯角度	BotPolicy/recovery.inc	gameplay/Soldiers/DefaultSoldierPhysics
+士兵	战役 AI 的物理参数对照	BotPolicy/wall.inc	characters/Soldiers/AISoldierPhysics
+士兵	爬梯组件和模型局部坐标	BotPolicy/egress.inc	objects/Props/Ladder_02/Ladder02_5m
+士兵	降落伞资源与多人蓝图的组合	BotPolicy/lift.inc	characters/Parachute/Parachute_D
+地图	监狱占点与目标逻辑	BotPolicy/objective_host.inc	Levels/MP/MP_Prison/ConquestLarge0_Logic
+地图	监狱关卡中的梯子引用	BotPolicy/path_tactics.inc	Levels/MP/MP_Prison/Base_05
+地图	监狱楼梯模型组件	BotPolicy/egress_corner.inc	Levels/MP/MP_Prison/Objects/Panopticon/Panopticon_02_Stairs_01
+地图	监狱楼梯物理资源引用	BotPolicy/path_search.h	Levels/MP/MP_Prison/Objects/Panopticon/Panopticon_02_Stairs_01_Physics_Win32
+地图	墙体物理资源引用	BotPolicy/wall_pass.inc	Levels/MP/MP_Prison/Csg/Walls/Wall_01_512_Physics_Win32
+地图	大门开、关交互与事件连接	BotPolicy/mobility.inc	Levels/MP/MP_Prison/placeholder/Gate_01/PF_PrisonGate_02_OpenClose
+地图	上海之围电梯预制体组合	BotPolicy/path_graph.h	Levels/MP/MP_Siege/prefabs/PF_Skyscraper_Elevators
+地图	通用电梯交互提示与事件	BotPolicy/path_graph.h	objects/Props/Elevator_02/PF_Elevator_03
+地图	地铁行动电梯、交互项与楼层	BotPolicy/path_graph.h	XP0/Levels/MP_Subway/Objects/PF_Elevator_Metro
+地图	监狱破坏事件连接	BotPolicy/wall_pass_host.inc	Levels/MP/MP_Prison/Destruction_Schematic
+地图	监狱动态场景事件	BotPolicy/survey.inc	Levels/MP/MP_Prison/Levolution
+地图	监狱地形分块	BotPolicy/terrain.h	Levels/MP/MP_Prison/MP_Prison_Terrain_8k/MP_Prison_Terrain_8k
+地图	红桥市场大型征服关卡	BotPolicy/route_host.inc	XP3/Levels/XP3_Marketplace/ConquestLarge0
+枪械	AK-12 开火模式、射速和弹种引用	BotPolicy/weapons.h	gameplay/weapons/AK12/AK12
+枪械	AK-12 各姿态散布与后座	BotPolicy/gaze.h	gameplay/weapons/AK12/AK12_GunSway
+枪械	重枪管解锁资源及其指向	BotPolicy/handling.h	gameplay/weapons/AK12/U_AK12_HeavyBarrel
+枪械	7.62 毫米弹道与伤害衰减示例	BotPolicy/hit_zone.h	gameplay/weapons/Common/Bullets/762x51mmNATO
+枪械	手枪射击散布	BotPolicy/tracking.h	gameplay/weapons/M9/M9_Gunsway
+兵种	电击器蓄力、初始血量和不同配置	BotPolicy/medic.h	gameplay/Gadgets/Defibrillator/Defibrillator
+兵种	电击器专精解锁引用	BotPolicy/composition.h	Persistence/Unlocks/Soldiers/Specializations/DefibUpgrade
+兵种	弹药箱补给单元与作用半径	BotPolicy/relief.inc	gameplay/Gadgets/Ammobag/Ammobag_Projectile
+兵种	医疗箱治疗单元与作用半径	BotPolicy/relief.inc	gameplay/Gadgets/Medicbag/MedicCrate_Projectile
+兵种	便携弹药包单元	BotPolicy/stores.h	gameplay/Gadgets/PortableAmmopack/PortableAmmopack_Projectile
+兵种	便携医疗包单元	BotPolicy/stores.h	gameplay/Gadgets/PortableMedicpack/PortableMedicpack_Projectile
+兵种	修理工具与开火路径	BotPolicy/combined.inc	gameplay/Gadgets/Repairtool/Repairtool
+兵种	反载武器与弹药	BotPolicy/logistics.inc	gameplay/Gadgets/SMAW/SMAW
+兵种	无线电信标实体、部署和伞降	BotPolicy/beacon.inc	gameplay/Gadgets/RadioBeacon/RadioBeacon_Projectile
+兵种	T-UGS 传感器实体和阵营	BotPolicy/intel.inc	gameplay/Gadgets/T-UGS/T-UGS_Vehicle
+兵种	绊雷爆炸物实体、引信和碰撞	BotPolicy/ordnance.inc	gameplay/Gadgets/Claymore/Claymore_projectile
+兵种	遥控侦察机及标记组件	BotPolicy/intel.inc	gameplay/Gadgets/MAV/MAV
+兵种	M18 烟雾弹武器与弹体引用	BotPolicy/ordnance.inc	gameplay/Gadgets/M18/M18
+兵种	M67 手雷与投掷	BotPolicy/ordnance.inc	gameplay/Gadgets/M67/M67
+载具	主战坦克、座位和武器	BotPolicy/crew.inc	gameplay/Vehicles/T90/T90
+载具	攻击直升机	BotPolicy/fleet.inc	gameplay/Vehicles/AH1Z/AH1Z
+载具	运输直升机、移动出生与乘客	BotPolicy/lift.inc	gameplay/Vehicles/Venom/Venom
+载具	两栖装甲输送车	BotPolicy/fleet_squads.inc	gameplay/Vehicles/AAV-7A1/AAV-7A1
+载具	快艇浮力与移动出生	BotPolicy/lift.inc	gameplay/Vehicles/RHIB/RHIB
+载具	武装艇、乘员和武器	BotPolicy/crew.inc	gameplay/Vehicles/US_FAC-CB90/US_FAC-CB90
+载具	炮艇与空中出生	BotPolicy/crew.inc	gameplay/Vehicles/ac130/AC130_Gunship
+模式	征服规则与救援次数配置	BotPolicy/strategy.inc	gameplay/GameModes/Conquest/Components/Conquest
+模式	突袭阶段配置与目标组件	BotPolicy/objective_host.inc	gameplay/GameModes/Rush/LevelSetups/LevelSetupComponents/Rush
+模式	监狱突袭第一阶段	BotPolicy/objective_host.inc	Levels/MP/MP_Prison/RushLarge0_Base1
+模式	爆破的中立炸弹目标	BotPolicy/command.h	gameplay/GameModes/Obliteration/Components/Obliteration
+模式	死斗规则	OfflineLauncher/Maps.cs	gameplay/GameModes/DeathMatch/Components/Deathmatch
+模式	抢攻模式	BotPolicy/strategy.inc	gameplay/GameModes/Domination/Components/Domination
+模式	枪械大师进阶	BotPolicy/weapons.h	gameplay/GameModes/GunMaster/Components/GunMaster
+模式	夺旗与队伍基地	BotPolicy/radio.inc	XP0/Gameplay/Gamemodes/CTF/LevelSetups/CTF_CN_Base
+模式	空域优势目标	OfflineLauncher/Maps.cs	XP1/Levels/XP1_003/AirSuperiority_Gameplay
+模式	航母突袭相关 Titan 组件	BotPolicy/strategy.inc	XP2/Gameplay/GameModes/Titan/Components/Titan
+模式	连线模式管理与计分	BotPolicy/strategy.inc	XP3/Gameplay/GameModes/Chainlink/Components/Chainlink
+模式	指挥官队伍大厅	BotPolicy/command.h	gameplay/GameModes/CommonComponents/MP_CommanderTeamLobby
+界面	快捷消息轮盘	BotPolicy/radio_host.inc	UI/CppScreens/CommoRoseScreenData
+界面	输入映射与动作	OfflineLauncher/Client.cs	gameplay/Input/InputConfiguration
+界面	小地图选项	BotPolicy/intel.inc	profile/MinimapType
+界面	本地化资源入口	OfflineLauncher/Client.cs	Localization/Localization
+声音	不同地表的脚步事件元数据	BotPolicy/intel.inc	Sound/Character/Footsteps/Dirt/Walk_Dirt_Wave
+声音	标记提示与传感器数据区分	BotPolicy/intel.inc	Sound/UI/UX_HUD/UI_HUD_SpottingIcon
