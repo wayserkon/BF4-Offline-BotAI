@@ -5,7 +5,7 @@
 
 #include "siege_roles.h"
 #include "lane_policy.h"
-typedef struct {unsigned last, since; float level;} BPSiege;
+typedef struct {unsigned last, since; float level; unsigned lastTrap;} BPSiege;
 
 /* A different floor can be within the same horizontal capture radius. */
 static inline int bp_raid_sector(float metres,float dy,int taking){
@@ -29,6 +29,14 @@ static inline float bp_siege_sample(BPSiege *s,unsigned f,int total,int held,int
         ((crowd>=.40f && (contested || fire>=.13f || crowd>=.60f)) ||
          (contested && crowd>=.22f) || (crowd>=.25f && fire>=.32f) ||
          (!advanced && alive>=8 && crowd>=.32f && busy>=1)));
+    /* A fresh wave can briefly dilute the share around the last flag.
+       Keep the warning through a short dip only while nobody has reached
+       the next objective. Weak samples cannot renew the grace period. */
+    if(!inferior || held!=1 || advanced || alive<8)s->lastTrap=0;
+    else if(trapped)s->lastTrap=f;
+    else if(s->lastTrap && f-s->lastTrap<=330 && crowd>=.20f && (busy || contested))
+        trapped=1;
+    else s->lastTrap=0;
     /* A briefly neutralised middle flag is an opportunity to finish
        breaking out. Do not drop the assault while the team is still
        bottled up. A neutral opening alone cannot start a siege. */
@@ -145,6 +153,22 @@ static inline int bp_pass_contact(float drive,float distance,float alignment,int
 }
 
 typedef struct {int n,smoke;float odds,value[3];} BPWave;
+typedef struct {float x,z,drive;} BPFlank;
+/* One draw for a short crossing, shared by all peripheral candidates.
+   Retaliation, direct orders and an existing engagement take precedence. */
+static inline int bp_focus_roll(BPFlank a,float value,unsigned seed){
+    return a.drive>.18f && seed%1000<1000*bf_unit(.27f+.48f*a.drive+.23f*(value-.5f));
+}
+static inline int bp_peripheral(BPFlank a,float x,float z){
+    float length=hypotf(x,z);
+    return length>=18 && a.drive>.18f && x*a.x+z*a.z<.40f*length;
+}
+/* Credit evasion even when forced back. During an offensive step replace
+   part of the distance bonus with progress along the chosen corridor. */
+static inline float bp_step_credit(BPFlank a,float x,float z){
+    float travel=bf_unit(hypotf(x,z)/2.2f);
+    return a.drive>0?.40f*travel+.60f*bf_unit((x*a.x+z*a.z)/1.65f):travel;
+}
 /* When the home flag is lost a route on one side of the spawn-to-home
    axis may still be in the middle of the next leg. Count actual bodies
    between the rear entrance and the second cut, not assigned wings. */
@@ -158,8 +182,8 @@ static inline int bp_gap_side(int left,int right){
 }
 static inline int bp_gap_runner(const float *p,int side){
     /* Never send an already committed soldier back across the other wing. */
-    return side && p[0]>=-90 && p[0]<=14 && fabsf(p[1])<=6 &&
-           p[2]*side>=-17 && p[2]*side<=46;
+    return side && p[0]>=-130 && p[0]<=18 && fabsf(p[1])<=6 &&
+           p[2]*side>=(p[0]<-48?-24:-17) && p[2]*side<=49;
 }
 static inline float bp_gap_odds(float pressure,float value,int covered){
     return bf_unit(.63f+.28f*pressure+.4f*(value-.5f)-.22f*covered);

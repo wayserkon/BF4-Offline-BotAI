@@ -85,35 +85,49 @@ static BPCorridor bp_march_leg(float x,float z,int goal){
 static int bp_gap_plan(int t,float pressure,float context[][BF_DIM]){
     BPBreakout *b=bp_breakout+t;
     BPRaidTeam *r=bp_raiders+t;
-    if(!b->isolated || !b->wave || pressure<.55f || !r->home || b->front!=r->index ||
-       (unsigned)b->front>=32 || !bp_flags[b->front].valid || bp_flags[b->front].identity!=r->home ||
-       (unsigned)b->deep>=32 || !bp_flags[b->deep].valid)return -1;
-    const float *p=bp_flags[b->front].pos;
-    BPCorridor leg=bp_march_leg(p[0],p[2],b->deep);
-    if(!leg.start || leg.from!=b->front)return -1;
+    if(!b->wave || pressure<.55f || !r->home || (unsigned)r->index>=32 ||
+       !bp_flags[r->index].valid || bp_flags[r->index].identity!=r->home ||
+       (unsigned)b->front>=32 || !bp_flags[b->front].valid)return -1;
+    /* Neutralisation and local defence orders may leave the first enemy
+       objective one sector ahead even when our home is no longer ours. */
+    if(!b->isolated && (b->held!=1 || !flag_ours(r->index,t)))return -1;
+    int goal=b->front==r->index?b->deep:b->front;
+    if((unsigned)goal>=32 || !bp_flags[goal].valid || flag_ours(goal,t))return -1;
+    const float *p=bp_flags[r->index].pos;
+    BPCorridor leg=bp_march_leg(p[0],p[2],goal);
+    if(!leg.start || leg.from!=r->index)return -1;
     if(b->gapWave==b->wave)return leg.to;
-    int left=0,right=0;
-    unsigned char ready[33]={0};
+    int left=0,right=0,pastLeft=0,pastRight=0;
+    unsigned char ready[2][33]={{0}};
     for(int i=0;i<H->botCount;i++){
         BPTeam *m=bp_team+i;
         if(!m->mobile || m->team!=t || player_vehicle(H->bots[i]))continue;
         float pos[3],length=bpl_project(leg,m->position,pos);
         int lane=bp_gate_side(pos,length);
         left+=lane<0;right+=lane>0;
+        if(pos[0]>=8){pastLeft+=lane<0;pastRight+=lane>0;}
         int q=m->squad;
         if(bp_siege_role(t,q)<BP_SPLIT || !bp_siege_push(i) || DRIVE(i)->manual ||
-           DRIVE(i)->enemy || bp_since_hit(i)<120 || !bp_gap_runner(pos,b->wing[q]))continue;
+           DRIVE(i)->enemy || bp_since_hit(i)<120)continue;
         int k=bp_raid_goal(i);
         if(k<0)k=bp_strategy_goal(t,q);
-        if(k==leg.to || k==b->deep)ready[q]=1;
+        if(k<0 || (k!=leg.to && k!=b->deep))continue;
+        for(int arm=0;arm<2;arm++)
+            if(bp_gap_runner(pos,2*arm-1))ready[arm][q]=1;
     }
     int side=bp_gap_side(left,right);
+    if(!side && pressure>=.7f)side=bp_gap_side(pastLeft,pastRight);
     if(!side)return -1;
     int used=bpl_covered(&bpl_coverage[t][leg.from][leg.to],1+side,H->frame);
     unsigned seed=bf_mix(b->wave+t*93u);
+    /* Prefer an already assigned wing. If no such runner is available,
+       allow a squad still near the fork to fill an entirely vacant side. */
+    int matched=0;
+    for(int q=1;q<=32;q++)matched+=ready[side>0][q] && b->wing[q]==side;
+    if(!matched && (pressure<.7f || (side>0?pastRight:pastLeft)))return -1;
     for(int j=0;j<32;j++){
         int q=1+(seed+j)%32;
-        if(!ready[q] || b->wing[q]!=side)continue;
+        if(!ready[side>0][q] || (matched && b->wing[q]!=side))continue;
         float value=bpl_value(&bpl_route[1+side],context[q]);
         float odds=bp_gap_odds(pressure,value,used);
         if((bf_mix(seed+q*419u)>>8)>=16777216.f*odds)continue;
@@ -149,9 +163,9 @@ static void bp_outer_plan(int t,float context[][BF_DIM]){
         if(!a.start || a.from!=r->index)continue;
         float pos[3],len=bpl_project(a,s->position,pos);
         int sign=pos[2]>0?1:-1,assigned=bp_breakout[t].wing[q];
-        if(gap==a.to && q==b->gapSquad && assigned==b->gapSide &&
-           bp_gap_runner(pos,assigned) && !DRIVE(i)->enemy && bp_since_hit(i)>=120){
-            a.sign=assigned;a.epoch=H->frame;u->outer=a;u->spawn=bp_spawned[i];
+        if(gap==a.to && q==b->gapSquad &&
+           bp_gap_runner(pos,b->gapSide) && !DRIVE(i)->enemy && bp_since_hit(i)>=120){
+            a.sign=b->gapSide;a.epoch=H->frame;u->outer=a;u->spawn=bp_spawned[i];
             continue;
         }
         if(fabsf(pos[1])>9 || fabsf(pos[2])<23)continue;
@@ -176,8 +190,50 @@ static const BPCorridor *bp_outer_order(int i,int goal){
        a->start!=bp_flags[a->from].identity || a->end!=bp_flags[a->to].identity)return NULL;
     return a;
 }
+static BPFlank bp_flank_axis(int i,const float *p){
+    BPTeam *s=bp_team+i;
+    int t=s->team,q=s->squad;
+    BPFlank none={0};
+    if(bp_siege_role(t,q)<BP_SPLIT || bp_since_hit(i)<105 || DRIVE(i)->manual ||
+       !s->mobile || (s->medic && (s->human || s->partner)))return none;
+    float drive=bp_siege_push(i);
+    if(!(drive>.18f))return none;
+    int goal=bp_raid_goal(i);
+    if(goal<0)goal=bp_strategy_goal(t,q);
+    if(goal<0)return none;
+    const BPCorridor *a=bp_outer_order(i,goal);
+    if(!a)a=&bp_march[t][q];
+    if(!a->sign || a->goal!=goal || !a->start || !a->end ||
+       (unsigned)a->from>=32 || (unsigned)a->to>=32 ||
+       !bp_flags[a->from].valid || !bp_flags[a->to].valid ||
+       a->start!=bp_flags[a->from].identity || a->end!=bp_flags[a->to].identity)return none;
+    float v[3],len=bpl_project(*a,p,v);
+    if(!(len>=65 && v[0]>=-22 && v[0]<len-26 && v[2]*a->sign>=9 &&
+         fabsf(v[1])<5 && fabsf(v[2])<68))return none;
+    float *u=bp_flags[a->from].pos,*w=bp_flags[a->to].pos;
+    return (BPFlank){(w[0]-u[0])/len,(w[2]-u[2])/len,drive};
+}
 #endif
 #ifdef BF_FIELD
+static BPFlank bp_flank_window(int i,const float *p){
+    BPTeam *s=bp_team+i;
+    BPFlank a=bp_flank_axis(i,p);
+    if(!a.drive || bp_since_hit(i)<150 || !(soldier_health(s->body)>=64))return (BPFlank){0};
+    BPLRun *r=&bpl_runs[s->team][s->squad];
+    float value=r->since && H->frame-r->since<720 && r->leg.sign?
+        bpl_value(&bpl_route[1+r->leg.sign],r->x):.5f;
+    unsigned seed=bf_mix(1879u*i+bp_spawned[i]*457u+H->frame/150);
+    int keep=bp_focus_roll(a,value,seed);
+#ifdef BP_NAV_RECORD
+    static unsigned recorded[MAX_BOTS];
+    if(recorded[i]!=seed){
+        recorded[i]=seed;
+        bot_log("siege: focus b=%d frame=%u team=%d squad=%d keep=%d drive=%.3f value=%.3f",
+                i,H->frame,s->team,s->squad,keep,a.drive,value);
+    }
+#endif
+    return keep?a:(BPFlank){0};
+}
 static int bp_crosses_flank(int i,const float *p,const float *dest){
     if(!bp_rush[i].outer.sign)return 0;
     int goal=bp_raid_goal(i);

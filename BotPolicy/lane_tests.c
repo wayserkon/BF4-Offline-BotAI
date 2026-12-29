@@ -92,6 +92,35 @@ int main(void){
  bp_team[3].position[2]=20;bp_outer_plan(1,context);
  CHECK(!bp_outer_order(0,1));
  drive[1].enemy=NULL;
+ bp_march[1][1]=a;
+ float side[]={40,0,5};
+ BPFlank axis=bp_flank_axis(0,side);
+ CHECK(axis.drive>0 && axis.x==1 && axis.z==0);
+ CHECK(!bp_flank_axis(0,(float[]){40,0,32}).drive);
+ CHECK(!bp_flank_axis(0,(float[]){40,7,5}).drive);
+ CHECK(!bp_flank_axis(0,(float[]){105,0,5}).drive);
+ drive[0].manual=1;CHECK(!bp_flank_axis(0,side).drive);drive[0].manual=0;
+ bp_march[1][1].end=NULL;CHECK(!bp_flank_axis(0,side).drive);
+ /* Still own home but unable to leave. The mobile squad can split early
+    even behind the old 90 m cut. Do not borrow one in the opposite lane. */
+ wave->isolated=0;wave->held=1;wave->front=1;wave->deep=-1;owner[0]=1;
+ bp_team[3].position[2]=35;
+ bp_team[0].position[0]=-90;
+ drive[1].enemy=host.bots[4];
+ for(int sign=-1;sign<=1;sign+=2){
+    wave->wing[1]=sign;diverted=0;
+    for(int j=0;j<60;j++){
+        wave->wave=host.frame-200-j;
+        bp_outer_plan(1,context);
+        const BPCorridor *o=bp_outer_order(0,1);
+        if(o){CHECK(o->sign==1);diverted++;}
+        CHECK(!bp_outer_order(1,1));
+    }
+    CHECK(diverted && diverted<60);
+ }
+ wave->held=2;bp_outer_plan(1,context);CHECK(!bp_outer_order(0,1));
+ wave->held=1;owner[0]=2;bp_outer_plan(1,context);CHECK(!bp_outer_order(0,1));
+ drive[1].enemy=NULL;
  /* No home lock. Keep a normal raid through a casualty, stop combat
     detours only for that squad, confirm location before spawn preference. */
  bp_siege_reset();owner[0]=1;owner[1]=2;active[0]=1;active[1]=2;

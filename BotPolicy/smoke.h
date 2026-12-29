@@ -1,5 +1,67 @@
 #pragma once
 #include "field.h"
+#include "screen_risk.h"
+
+/* Keep in sync with Learning/screen_risk.py. Use live team observations
+   only. The outcome is contact within 3.5 s, not the value of a throw. */
+typedef struct {int close,ahead,fighting,injured,rear;} BFFrontRisk;
+/* A throw may become aligned slightly before or after the stock half
+   second. Only the aiming error can be retried. All other gates still
+   cancel the action. Rescue throws keep their original timing. */
+static inline int bf_toss_ready(unsigned age,float yaw,float pitch){
+    if(!isfinite(yaw+pitch) || age>42)return -1;
+    if(age>=18 && fabsf(yaw)<=.26f && fabsf(pitch)<=.23f)return 1;
+    return age>=42?-1:0;
+}
+static inline void bf_risk_add(BFFrontRisk *s,float x,float y,float z,float dx,float dz,int lock,int hurt){
+    float dist=hypotf(x,z);
+    if(!(dist<=27 && fabsf(y)<=2.3f))return;
+    s->close+=dist<16;
+    if(x*dx+z*dz>.38f*dist){
+        s->ahead++;s->fighting+=!!lock;s->injured+=!!hurt;
+    }else s->rear+=!!lock;
+}
+static inline float bf_front_risk(BFFrontRisk s,float length,float hp,int sprint){
+    if(!s.close || !(hp>=50 && length>=10 && isfinite(length+hp)))return 0;
+    float x[]={1,bf_unit(length*.01f),bf_unit(hp*.01f),!!sprint,bf_unit(s.close*.2f),
+               bf_unit(s.ahead*.2f),bf_unit(s.fighting*.5f),bf_unit(s.injured*.5f),bf_unit(s.rear*.5f)};
+    _Static_assert(sizeof x==sizeof bf_risk_w,"screen risk feature count");
+    float w=0;
+    for(int j=0;j<9;j++)w+=x[j]*bf_risk_w[j];
+    return 1.f/(1.f+expf(-w));
+}
+
+/* Put the curtain on the exposed side of the runner. A stale contact,
+   another floor or a point behind the thrower cannot win this ranking. */
+static inline float bf_guard_aim(const float *p,const float *ally,const float *contact,
+                                 float dx,float dz,unsigned age,float *aim){
+    if(age>130 || !(fabsf(ally[1]-p[1])<2.2f && fabsf(contact[1]-ally[1])<3))return 0;
+    float u=contact[0]-ally[0],v=contact[2]-ally[2],len=hypotf(u,v);
+    if(!(len>=11 && len<=55))return 0;
+    float k=fminf(.6f,8.5f/len);
+    float x=ally[0]+k*u-p[0],z=ally[2]+k*v-p[2],r=hypotf(x,z);
+    float facing=(x*dx+z*dz)/fmaxf(1,r);
+    if(!(r>=11.4f && r<=23 && facing>.68f))return 0;
+    aim[0]=p[0]+x;aim[1]=ally[1];aim[2]=p[2]+z;
+    return facing+.35f*(1-age/130.f)-.014f*fabsf(15-r);
+}
+
+/* Extend very short route nodes up to the actual bend, never extrapolate
+   through the corner. The host rechecks the final snapped throw arc. */
+static inline int bf_walk_leg(const float *p,const float *path,int n,float *leg){
+    float dx=0,dz=0,last=0;
+    for(int j=0;j<n && j<8;j++){
+        const float *q=path+3*j;
+        float x=q[0]-p[0],z=q[2]-p[2],r=hypotf(x,z);
+        if(!(isfinite(r) && fabsf(q[1]-p[1])<2.2f))break;
+        if(r<1 && !last)continue;
+        if(r<=last || (last && x*dx+z*dz<.78f*r))break;
+        if(!last){dx=x/r;dz=z/r;}
+        memcpy(leg,q,12);last=r;
+        if(r>=14)break;
+    }
+    return last>=11;
+}
 
 /* Positions are intended landings after a confirmed inventory decrement.
    Neither the smoke volume nor a safe corridor is guaranteed by the engine. */

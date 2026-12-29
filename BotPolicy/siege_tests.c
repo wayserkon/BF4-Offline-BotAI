@@ -66,6 +66,18 @@ int main(void){
     CHECK(!bp_raid_sector(10,1,0) && bp_raid_sector(10,1,1) && bp_raid_sector(4,1,0));
     CHECK(bp_raid_duration(50)==2160 && bp_raid_duration(215)>3600 && bp_raid_duration(450)==4800);
     BPSiege a={0};
+    /* Reinforcement waves interrupt the crowd threshold. A single
+       alarm must still expire, even if sporadic contacts continue. */
+    BPSiege waves={0},brief={0},through={0},noContact={0};
+    for(unsigned t=180;t<=900;t+=180){
+        int home=(t/180)%2?11:7;
+        bp_siege_sample(&waves,t,3,1,2,26,home,2,0,0);
+        CHECK(!bp_siege_sample(&brief,t,3,1,2,26,t==180?11:7,2,0,0));
+        CHECK(!bp_siege_sample(&through,t,3,1,2,26,home,2,home==7,0));
+        CHECK(!bp_siege_sample(&noContact,t,3,1,2,26,home,home==7?0:2,0,0));
+    }
+    CHECK(waves.level>=.5f);
+    CHECK(!bp_siege_sample(&waves,1080,3,2,1,26,11,2,0,0) && !waves.lastTrap);
     unsigned f=180;
     /* Neutral opening, ordinary 1 vs 2 control with a push already on B. */
     for(;f<=1800;f+=180)CHECK(!bp_siege_sample(&a,f,3,0,1,28,26,16,0,1));
@@ -154,6 +166,17 @@ int main(void){
     CHECK(!bp_pass_contact(.9f,35,.4f,1,0) && !bp_pass_contact(.9f,25,.94f,0,0));
     CHECK(!bp_pass_contact(.9f,15,.3f,0,0) && bp_pass_contact(.9f,35,.3f,0,500));
     CHECK(!bp_pass_contact(.25f,35,.3f,0,500));
+    {
+        BPFlank flank={0,1,.8f};
+        CHECK(!bp_peripheral(flank,15,0) && !bp_peripheral(flank,5,29));
+        CHECK(bp_peripheral(flank,19,2) && bp_peripheral(flank,-20,-3));
+        CHECK(!bp_peripheral((BPFlank){0},40,0));
+        CHECK(bp_focus_roll(flank,.85f,680) && !bp_focus_roll(flank,.15f,680));
+        CHECK(!bp_focus_roll((BPFlank){0},.99f,0));
+        CHECK(bp_step_credit(flank,0,2.2f)>.99f);
+        CHECK(bp_step_credit(flank,2.2f,0)<.41f && bp_step_credit(flank,0,-2.2f)>.39f);
+        CHECK(bp_step_credit((BPFlank){0},2.2f,0)>.99f);
+    }
     {
         float easy=bp_stall_odds(.75f,.06f,.20f,.5f,.96f,.4f,.4f);
         float stuck=bp_stall_odds(.08f,.55f,0,.5f,.62f,.4f,.4f);

@@ -4,6 +4,36 @@
 #define CHECK(expr) do{if(!(expr)){fprintf(stderr,"smoke %d: %s\n",__LINE__,#expr);return 1;}}while(0)
 int main(void){
     float p[]={0,0,0},leg[]={20,0,0},aim[3];
+    {
+        CHECK(!bf_toss_ready(12,0,0) && bf_toss_ready(18,-.25f,.22f)==1);
+        CHECK(!bf_toss_ready(30,.30f,0) && !bf_toss_ready(36,0,.26f));
+        CHECK(bf_toss_ready(42,-.3f,0)<0 && bf_toss_ready(42,.1f,0)==1);
+        CHECK(bf_toss_ready(43,0,0)<0 && bf_toss_ready(30,NAN,0)<0);
+        BFFrontRisk squad={0};
+        bf_risk_add(&squad,1,3,8,0,1,1,1);
+        bf_risk_add(&squad,0,0,31,0,1,1,1);
+        CHECK(!squad.close && !squad.fighting && !bf_front_risk(squad,60,85,1));
+        bf_risk_add(&squad,0,0,10,0,1,0,0);
+        float calm=bf_front_risk(squad,60,85,1);
+        CHECK(calm>0 && calm<.25f && !bf_front_risk(squad,8,85,1));
+        bf_risk_add(&squad,0,0,20,0,1,1,1);
+        bf_risk_add(&squad,0,0,-5,0,1,1,0);
+        CHECK(squad.close==2 && squad.ahead==2 && squad.fighting==1 && squad.injured==1 && squad.rear==1);
+        CHECK(bf_front_risk(squad,60,85,1)>calm+.35f);
+        float ally[]={0,0,13},contact[]={22,0,13};
+        CHECK(bf_guard_aim(p,ally,contact,0,1,20,aim)>0 && aim[0]==8.5f && aim[2]==13);
+        CHECK(!bf_guard_aim(p,ally,contact,0,-1,20,aim));
+        CHECK(!bf_guard_aim(p,ally,contact,0,1,131,aim));
+        CHECK(!bf_guard_aim(p,(float[]){0,3,13},contact,0,1,20,aim));
+        CHECK(!bf_guard_aim(p,ally,(float[]){22,4,13},0,1,20,aim));
+        float path[]={0,0,0,2,0,0,6,0,1,12,0,2,16,0,3};
+        CHECK(bf_walk_leg(p,path,5,aim) && aim[0]==16 && aim[2]==3);
+        CHECK(!bf_walk_leg(p,path,3,aim));
+        path[9]=0;path[11]=12;
+        CHECK(!bf_walk_leg(p,path,5,aim));
+        path[9]=12;path[11]=0;path[10]=-4;
+        CHECK(!bf_walk_leg(p,path,5,aim));
+    }
     BFArea zones[]={{{9,0,0},200,740,1,BF_SMOKE},{{0,0,0},0,0,2,BF_FIRE}};
     BFScreen s=bf_screen_scan(zones,2,175,1,p,leg);
     CHECK(!s.cloud && s.pending==25 && !bf_relay_aim(p,leg,&s,aim));

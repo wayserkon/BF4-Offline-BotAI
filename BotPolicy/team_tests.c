@@ -89,6 +89,7 @@ static int can_see(const float *a,const float *b,float d){return visible;}
 static int ff_off=0,launch_clear=1;
 static int bp_ff_off(void){return ff_off;}
 static int bf_line_open(const float *a,const float *b){return launch_clear && sane_pos(a) && sane_pos(b);}
+#ifndef BP_SCREEN_HOST
 #include "gear_host.inc"
 
 int main(void){
@@ -363,3 +364,4 @@ int main(void){
     printf("Equipment and throw scenarios: %u passed\n",tests);
     return 0;
 }
+#endif

@@ -12,6 +12,12 @@ static int bf_throw_plan(int i,const float *p){
     if(!s->mobile || g_nadeLife[i]>=2 || H->frame<bp_throw_after[i] ||
        (kind!=BF_SMOKE && kind!=BF_FIRE && kind!=BF_FLASH && kind!=BF_FLARE))return 0;
     BotDrive *d=DRIVE(i);unsigned f=H->frame;
+    float yaw;
+    if(!safe_read(s->body+OFF_SOLDIER_YAW,&yaw,4) || !isfinite(yaw))return 0;
+    float ax=sinf(yaw),az=cosf(yaw),guard[3],rank=0,risk=0;
+    BFFrontRisk local={0};
+    int walking=kind==BF_SMOKE && !d->enemy && !d->manual && !d->nact &&
+                d->mode==3 && !g_hold[i] && !bf_exiting(i);
     int allies=0,pressure=0;float best=1e5f;const float *target=NULL;
     for(int j=0;j<H->botCount;j++){
         BPTeam *m=bp_team+j;
@@ -20,13 +26,31 @@ static int bf_throw_plan(int i,const float *p){
             allies++;
             if(bp_since_hit(j)<150 || DRIVE(j)->enemy)pressure=1;
         }
+        if(walking && i!=j && bp_metres(m->position,p)<=27){
+            float u=m->position[0]-p[0],v=m->position[2]-p[2];
+            bf_risk_add(&local,u,m->position[1]-p[1],v,ax,az,DRIVE(j)->enemy!=NULL,
+                        soldier_health(m->body)<85);
+            if(m->reported && (DRIVE(j)->enemy || bp_since_hit(j)<130) && u*ax+v*az>1){
+                float q[3],score=bf_guard_aim(p,m->position,m->contact,ax,az,f-m->reported,q);
+                if(score>0 && !bf_near_cloud(s->team,q) && !bf_screen_reserved(s->team,q)){
+                    if(s->squad && s->squad==m->squad)score+=.18f;
+                    if(score>rank){rank=score;memcpy(guard,q,12);}
+                }
+            }
+        }
         if(!m->reported || f-m->reported>154)continue;
         float r=bp_metres(m->contact,p);
         if(!(r>10 && r<47) || fabsf(p[1]-m->contact[1])>3)continue;
+        if(kind==BF_SMOKE && (ax*(m->contact[0]-p[0])+az*(m->contact[2]-p[2]))<.54f*r)continue;
         float score=r+.11f*(f-m->reported)+(s->squad==m->squad?0:7);
         if(score<best){target=m->contact;best=score;}
     }
     int screen=0;
+    int forecast=walking && local.close && g_nav && !g_navBuilding &&
+                 !strcmp(g_nav->level,"XP0_Metro_ConquestLarge0");
+    if(forecast)
+        risk=bf_front_risk(local,hypotf(d->tx-p[0],d->tz-p[2]),soldier_health(s->body),d->sprint);
+    const float *sighting=target;
 #ifdef BP_JOBS
     if(kind==BF_SMOKE && !bf_near_cloud(s->team,p)){
         /* A squadmate behind the front often has a better throwing angle. */
@@ -36,6 +60,7 @@ static int bf_throw_plan(int i,const float *p){
                (i!=j && (!s->squad || s->squad!=m->squad || bp_metres(m->position,p)>18)))continue;
             float *q=bpa_move[j].p;
             if(bp_metres(p,q)>11 && bp_metres(p,q)<38 && fabsf(p[1]-q[1])<2.2f &&
+               ax*(q[0]-p[0])+az*(q[2]-p[2])>=.54f*bp_metres(p,q) &&
                !bf_near_cloud(s->team,q)){
                 target=q;screen=3;if(i==j)break;
             }
@@ -44,17 +69,26 @@ static int bf_throw_plan(int i,const float *p){
 #endif
     float relay[3];
     if(kind==BF_SMOKE){
-        int reason=bf_relay(i,p,allies,pressure || target,relay);
+        /* Prefer the firing line across a teammate's route to an empty
+           waypoint. Draw once per two seconds, not once per contact. */
+        unsigned roll=bf_mix(1783u*i+31u*(f/120))%1000;
+        int reason=bf_relay(i,p,allies,pressure || target,risk,relay);
+        if(reason && ax*(relay[0]-p[0])+az*(relay[2]-p[2])<.54f*bp_metres(p,relay))reason=0;
         if(reason){screen=reason;target=relay;}
+        if(rank>0 && soldier_health(s->body)>=50 &&
+           roll<1000*bf_unit(.44f+.38f*risk+.21f*bp_siege_push(i))){
+            target=guard;screen=6;
+        }
+        /* Save a throw for the next bend when nobody is in contact. */
+        if(forecast && screen>=3 && screen<=4 && !sighting && !pressure && risk>0 && risk<.22f &&
+           !bf_near_cloud(s->team,p) && (g_nadeLife[i] || roll>=180))return 0;
     }
     if(!target || (kind!=BF_SMOKE && !allies))return 0;
     int wounded=soldier_health(s->body)<44;
     if(kind==BF_SMOKE && !allies && !s->front && !wounded && !screen && !bpa_pushing(i))return 0;
     float dx=target[0]-p[0],dz=target[2]-p[2],r=hypotf(dx,dz);
     if(!(r>10))return 0;
-    float yaw;
-    if(!safe_read(s->body+OFF_SOLDIER_YAW,&yaw,4) ||
-        (dx*sinf(yaw)+dz*cosf(yaw))/r<.54f)return 0;
+    if((dx*ax+dz*az)/r<.54f)return 0;
     float dist=fminf(23,r-1);
     switch(kind){
         case BF_SMOKE:
@@ -92,7 +126,7 @@ static int bf_throw_plan(int i,const float *p){
        fabsf(ground[1]-p[1])>2.2f || hypotf(ground[0]-gx,ground[2]-gz)>2.4f)return 0;
     if(kind==BF_FIRE && d->mode==3 && bf_cloud(p,(float[]){d->tx,p[1],d->tz},ground,3.5f))return 0;
     if(!bp_start_throw(i,p,ground,1))return 0;
-    if(kind==BF_SMOKE)bot_log("field: screen_plan b=%d reason=%d team=%d",i,reason,s->team);
+    if(kind==BF_SMOKE)bot_log("field: screen_plan b=%d reason=%d team=%d risk=%.3f",i,reason,s->team,risk);
     return 1;
 }
 #include "sequence.inc"

@@ -711,10 +711,17 @@ static int bp_falling_clear(const float *p){
             if(safe_read(so+OFF_SOLDIER_YAW,&camera_y,4) && safe_read(so+OFF_SOLDIER_PITCH,&camera_p,4))
                 bpg_observe(bp_gaze+i,so,H->frame,camera_y,camera_p);
         }""")
+    before(5655,"""#if defined(BF_FIELD) && defined(BP_ADVISOR)
+            BPFlank focus=toFlag && !d->manual && !d->enemy && !g_hunt[i][0]?
+                bp_flank_window(i,me):(BPFlank){0};
+#endif""")
     lines[5666-1]="""
                 int bp_ret=bp_returning(i,so,pl[k],bp_now);
                 if(!bp_ret && (dd>=bd || bp_priority))continue;
 #ifdef BP_ADVISOR
+    #ifdef BF_FIELD
+                if(!bp_ret && !hunted && focus.drive && bp_peripheral(focus,dx,dz))continue;
+    #endif
                 if(!bp_ret && !hunted && bp_raid_pass(i,pl[k],dd,dx,dz,me))continue;
 #endif
 """
@@ -950,7 +957,7 @@ def main():
     shutil.copyfile(ROOT/"shore.h",args.output/"shore.h")
     for file in ("advice_policy.h","deployable.h","deployable.inc","close_arms.h","close_arms.inc","close_weights.h",
                  "path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
-                 "siege.h","siege.inc","guerrilla.inc","relay.inc","relay_weights.h","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
+                 "siege.h","siege.inc","guerrilla.inc","relay.inc","relay_weights.h","siege_roles.h","siege_weights.h","screen_risk.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
                  "placement.h","beacon.inc","egress.h","metro_gates.h","egress_corner.inc","egress.inc","pass_trace.h",
                  "wall_pass.inc","wall_pass_host.inc","lip.h","lip.inc",
                  "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc","lane_policy.h","lane_learning.inc",

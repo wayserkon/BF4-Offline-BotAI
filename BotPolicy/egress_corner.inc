@@ -68,6 +68,22 @@ static int bpl_metro_bends(BPLState *a,const NavGrid *grid,unsigned f,const floa
         if(delta<.48f)
             return bpl_bend(a,f,p,40+k,bpl_gates[k],-430.62f,x,z);
     }
+    /* A east, upper floor. A squad spawn can be inside the blind spur.
+       The next coarse waypoint may be across the end wall. The gap at
+       the back of the recess leads to a narrow stem, not to the adjacent
+       passage. Completed walks changed corridors around Z=-540. */
+    if(p[2]>-542.6f && p[2]<-514.64f && p[0]>-169.48f && p[0]<-146.9f &&
+       p[1]>64.05f && p[1]<65.1f && tz>-500 && fabsf(tx-p[0])<1.4f*(tz-p[2]) &&
+       f>=a->bendRetry && bpn_metro_grid(grid)){
+        int recess=p[2]>-518.7f && p[0]<-154.19f;
+        int stem=p[0]>-163.6f && p[0]<-158.15f;
+        if(recess && fabsf(p[0]+161.2f)>.81f)
+            return bpl_bend(a,f,p,17,-161.2f,-516.0f,x,z);
+        if((recess || stem) && p[2]>-539.3f)
+            return bpl_bend(a,f,p,18,-161.2f,-540.75f,x,z);
+        if(p[2]<=-539.3f && (stem || (a->bend==19 && f-a->bendAt<=48)))
+            return bpl_bend(a,f,p,19,-144.8f,-540.1f,x,z);
+    }
     if(p[2]<-530 && f>=a->bendRetry && bpn_metro_grid(grid))
         return bpl_metro_landing(a,f,p,tx,tz,x,z);
     /* A, raised island. The east waypoint is behind a second, lengthwise

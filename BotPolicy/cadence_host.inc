@@ -42,6 +42,7 @@ typedef struct {
     unsigned at;
     int choice;
     float x[BF_DIM],from[3],hp;
+    BPFlank axis;
 } BPEOutcome;
 static BPEOutcome bpe_outcome[MAX_BOTS];
 static BFRouter bpe_local[4];
@@ -54,10 +55,17 @@ static void bpe_review(int i){
         a->body=NULL;return;
     }
     float p[3],hp=alive?soldier_health(a->body):0;
-    float travel=hp>0 && safe_read(a->body+OFF_SOLDIER_POS,p,12)?bp_metres(a->from,p):0;
+    int valid=hp>0 && safe_read(a->body+OFF_SOLDIER_POS,p,12) && sane_pos(p);
+    float travel=valid?bp_metres(a->from,p):0;
+    float gain=valid && travel<12?bp_step_credit(a->axis,p[0]-a->from[0],p[2]-a->from[2]):0;
     int fired=bp_react[i].body==a->body && bp_react[i].fired>a->at;
-    float reward=hp>0?.32f*(1-bp_unit((a->hp-hp)/55))+.35f*bp_unit(travel/2.2f)+.33f*fired:0;
+    float reward=hp>0?.32f*(1-bp_unit((a->hp-hp)/55))+.35f*gain+.33f*fired:0;
     bf_learn(bpe_local+a->choice,a->x,reward);
+#ifdef BP_NAV_RECORD
+    if(a->axis.drive>0)
+        bot_log("siege: step b=%d frame=%u distance=%.2f credit=%.3f live=%d",
+                i,a->at,travel,gain,hp>0);
+#endif
     if(bpg_trial)bot_log("exposure: result b=%d style=%d live=%d reply=%d distance=%.2f reward=%.3f",i,a->choice,hp>0,fired,travel,reward);
     a->body=NULL;
 }

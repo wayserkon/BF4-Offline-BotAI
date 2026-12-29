@@ -67,6 +67,12 @@ static void bp_cross_drive(int i,BotDrive *d){
         float q[3],sign=b->slide>0?-1:b->slide<0?1:bpe_roll(i,f+5)<.5f?-1:1;
         float ahead=attack?1.05f:2.35f;
         float side=attack?1.85f:fminf(escape?1.68f:1.24f,.29f*remaining);
+        BPFlank axis=attack && !escape?bp_flank_axis(i,p):(BPFlank){0};
+        if(axis.drive>0 && soldier_health(so)>=56){
+            float lateral=axis.x*cosf(yaw)-axis.z*sinf(yaw);
+            if(fabsf(lateral)>.43f && bpe_roll(i,f+19)<.48f+.42f*axis.drive)
+                sign=lateral>0?1:-1;
+        }
         if(!bpe_side(p,yaw,ahead,side*sign,q) ||
            (!attack && !bpz_progress(p,q,d->tx,d->tz))){
             sign=-sign;
@@ -90,6 +96,7 @@ static void bp_cross_drive(int i,BotDrive *d){
             v.end=!bf_line_open(low,t);v.mid=v.start*.5f;
             v.wait=b->still?(f-b->still)/68.f:0;
             v.progress=bp_unit(.32f+.33f*bp_team[i].front+.26f*v.gap+.27f*v.wait);
+            if(axis.drive>0)v.progress=.45f*v.progress+.55f*bp_step_credit(axis,q[0]-p[0],q[2]-p[2]);
             bpe_values(v,u);
             float ctx[BF_DIM]={1,bp_unit(v.hp/100),v.pressure,v.start,v.end,
                 bp_unit(v.range/85),v.gap,bp_unit(v.wait),v.progress};
@@ -102,7 +109,7 @@ static void bp_cross_drive(int i,BotDrive *d){
             if(action==BPE_LEAP && !bp_jump_lane(i,d,p,yaw+sign*.85f,1))action=BPE_SWING;
             BPEOutcome *a=bpe_outcome+i;
             if(!a->body){
-                *a=(BPEOutcome){.body=so,.at=f,.choice=action,.hp=v.hp};
+                *a=(BPEOutcome){.body=so,.at=f,.choice=action,.hp=v.hp,.axis=axis};
                 memcpy(a->x,ctx,sizeof ctx);memcpy(a->from,p,12);
             }
             if(bpg_trial)bot_log("exposure: attack b=%d choice=%d edge=%d gap=%.2f",i,action,edge,v.gap);

@@ -15,7 +15,7 @@ static int bf_screen_leg(int i,const BotDrive *d,const float *p,float *leg){
 
 /* Front-line smoke does not require an opponent in direct view. Look for
    pressure on this route, not simply a deficit across the whole map. */
-static int bf_relay(int i,const float *p,int allies,int pressure,float *q){
+static int bf_relay(int i,const float *p,int allies,int pressure,float risk,float *q){
     BotDrive *d=DRIVE(i);BPTeam *s=bp_team+i;
     if(!g_brain || d->mode!=3 || d->manual || d->enemy || d->nact || g_hold[i] ||
        g_inCover[i] || g_boardUntil[i] || g_repVeh[i] || g_reviving[i] ||
@@ -23,14 +23,16 @@ static int bf_relay(int i,const float *p,int allies,int pressure,float *q){
        d->fwd<.8f || !allies || soldier_health(s->body)<50)return 0;
     float leg[3];
     if(!bf_screen_leg(i,d,p,leg))return 0;
+    if(bp_metres(p,leg)<11 && !bf_walk_leg(p,g_path[i]+3*g_pathK[i],g_pathN[i]-g_pathK[i],leg))
+        return 0;
     BFScreen scan=bf_screen_scan(bf_zones,16,H->frame,s->team,p,leg);
     int push=bpa_pushing(i);
-    if(!pressure && !push && !scan.cloud)return 0;
+    if(!pressure && !push && !scan.cloud && risk<.34f)return 0;
     float urge=bp_siege_push(i);
-    if(!scan.cloud && !push && !(urge>.15f))return 0;
+    if(!scan.cloud && !push && !(urge>.15f) && risk<.34f)return 0;
     if(!bf_relay_aim(p,leg,&scan,q) || bf_near_cloud(s->team,q) || bf_screen_reserved(s->team,q))return 0;
     unsigned roll=bf_mix((H->frame/120)*313u+(i+1)*2099u)%100;
-    if(roll>=22+54*bf_unit(urge)+12*push+14*(scan.cloud!=NULL))return 0;
+    if(roll>=22+54*bf_unit(urge)+12*push+14*(scan.cloud!=NULL)+28*risk)return 0;
     return scan.cloud?5:4;
 }
 
@@ -68,6 +70,6 @@ static void bf_run_start(int i,BPTeam *s,const BFScreen *scan,const float *leg,f
     *r=(BFScreenRun){.body=s->body,.at=H->frame,.cloud=scan->cloud->start,
         .team=s->team,.inside=scan->inside,.source=(int)(scan->cloud-bf_zones),.x=x/len,.z=z/len};
     memcpy(r->p,s->position,12);
-    bot_log("screen: run b=%d team=%d friendly=%d inside=%d push=%.2f changed=%d",i,
-            s->team,s->team==scan->cloud->team,scan->inside,push,changed);
+    bot_log("screen: run b=%d team=%d friendly=%d inside=%d push=%.2f changed=%d frame=%u cloud=%u",i,
+            s->team,s->team==scan->cloud->team,scan->inside,push,changed,H->frame,r->cloud);
 }

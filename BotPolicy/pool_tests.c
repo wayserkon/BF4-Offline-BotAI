@@ -154,6 +154,23 @@ static int metro_bend_tests(void){
     REQUIRE(fork[2]<=-244.65f);
     REQUIRE(!bpl_metro_bends(&dry,&grid,200,(float[]){-177,58.26f,-240},-184,-283,&x,&z));
     REQUIRE(!bpl_metro_bends(&dry,&grid,200,(float[]){-174,59.26f,-240},-184,-283,&x,&z));
+    float spur[][3]={{-169.12f,64.44f,-514.92f},{-155,64.44f,-516.1f},
+                     {-160.25f,64.43f,-530.2f}};
+    for(unsigned j=0;j<sizeof spur/sizeof *spur;j++){
+        BPLState h={0};float *r=spur[j];
+        REQUIRE(!bpl_metro_bends(&h,&grid,1,r,-197,-529,&x,&z));
+        for(unsigned f=1;f<=720 && r[0]<-146.9f;f++){
+            REQUIRE(bpl_metro_bends(&h,&grid,f,r,-196,-401,&x,&z));
+            REQUIRE(!bpn_metro_face(r,(float[]){x,r[1],z},0));
+            float scale=.08f/hypotf(x-r[0],z-r[2]);
+            r[0]+=(x-r[0])*scale;r[2]+=(z-r[2])*scale;
+            if(r[2]<-518.7f && r[2]>-539.3f)REQUIRE(fabsf(r[0]+161.2f)<1.4f);
+        }
+        REQUIRE(r[0]>=-146.9f && r[2]<-539.3f);
+        REQUIRE(!bpl_metro_bends(&h,&grid,725,r,-196,-401,&x,&z));
+    }
+    REQUIRE(!bpl_metro_bends(&dry,&grid,220,(float[]){-161,60,-524},-196,-401,&x,&z));
+    REQUIRE(!bpl_metro_bends(&dry,&grid,220,(float[]){-147,64.43f,-516},-196,-401,&x,&z));
     float approaches[]={-202.3f,-199.5f,-195.3f,-192.5f,-187,-184.3f,-180};
     for(unsigned j=0;j<sizeof approaches/sizeof *approaches;j++){
         BPLState b={0};float v[]={approaches[j],64.62f,j%2?-438.9f:-434.4f};

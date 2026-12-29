@@ -54,6 +54,9 @@ static int bf_throw_clear(int i,const float *a,const float *p){
     return bp_clear_allies(i,a,p,0);
 }
 static unsigned bp_throw_after[MAX_BOTS],bp_team_throw[3];
+#ifdef BF_FIELD
+static unsigned bp_smoke_sent[MAX_BOTS];
+#endif
 static float bp_throw_pos[MAX_BOTS][3],bp_team_pos[3][3];
 static int bp_frag[MAX_BOTS],bp_toss_team[MAX_BOTS];
 static BPToss bp_tosses[MAX_BOTS];
@@ -61,7 +64,7 @@ static float bp_intended[MAX_BOTS][3];
 static void bp_cancel_throw(int i){
     BotDrive *d=DRIVE(i);
 #ifdef BF_FIELD
-    if(H->frame-g_nadeAt[i]<=30)bf_screens[i].end=0;
+    if(!bp_smoke_sent[i])bf_screens[i].end=0;
 #endif
     g_nadeAt[i]=0;d->nact=d->manual=d->aimOn=0;g_aimPtOn[i]=0;
     bp_throw_after[i]=H->frame+240;
@@ -96,6 +99,7 @@ static int bp_start_throw(int i,const float *me,const float *goal,int infantry){
        !can_see(from,landing,bp_metres(from,landing)))return 0;
     bp_tosses[i]=t;bp_toss_team[i]=team;memcpy(bp_intended[i],goal,12);
 #ifdef BF_FIELD
+    bp_smoke_sent[i]=0;
     if(kind==BF_SMOKE){
         bf_screens[i]=(BFArea){.start=f,.end=f+112,.team=team,.kind=kind};
         memcpy(bf_screens[i].p,goal,12);
@@ -130,6 +134,25 @@ static int bp_start_screen(int i,const float *me,Downed *e,const BPRescue *run){
 #endif
 static void bp_finish_throw(int i,char *so,const float *me){
     unsigned age=H->frame-g_nadeAt[i];BotDrive *d=DRIVE(i);
+#ifdef BF_FIELD
+    if(bp_smoke_sent[i]){
+        /* Preserve the 15-frame input pulse and post-release cooldown.
+           A retry can never issue a second grenade command. */
+        age=30+(H->frame-bp_smoke_sent[i]);
+        if(age==30)return;
+    }else if(bf_grenade[i]==BF_SMOKE && !bp_screening[i]){
+        if(age<18 || (age<42 && age%6))return;
+        float *pt=bp_throw_pos[i],yaw,pitch;
+        if(!safe_read(so+OFF_SOLDIER_YAW,&yaw,4)||!safe_read(so+OFF_SOLDIER_PITCH,&pitch,4)){
+            bp_cancel_throw(i);return;
+        }
+        int aligned=bf_toss_ready(age,bp_angle(atan2f(pt[0]-me[0],pt[2]-me[2])-yaw),
+            atan2f(g_aimPt[i][1]+.2f-me[1]-1.6f,hypotf(pt[0]-me[0],pt[2]-me[2]))-pitch);
+        if(aligned<0){bp_cancel_throw(i);return;}
+        if(!aligned)return;
+        age=30;
+    }
+#endif
     if(age<30)return;
     if(age==30){
         float *pt=bp_throw_pos[i],yaw,pitch,dx=pt[0]-me[0],dz=pt[2]-me[2];
@@ -158,6 +181,15 @@ static void bp_finish_throw(int i,char *so,const float *me){
         }
         g_nadeLife[i]++;d->nact=1;d->act[0]=ACT_GRENADE;
 #ifdef BF_FIELD
+        if(bf_grenade[i]==BF_SMOKE){
+            bp_smoke_sent[i]=H->frame;
+            /* bf_verify_use polls every six frames up to 80 frames after
+               the input. Reserve through the last poll even for late aim. */
+            bf_screens[i].end=H->frame+86;
+#ifdef BP_NAV_RECORD
+            bot_log("screen: aligned b=%d frame=%u age=%u",i,H->frame,H->frame-g_nadeAt[i]);
+#endif
+        }
         bf_area(i,pt);
         if(bp_screening[i]){
             bp_screen_until[i]=H->frame+135;

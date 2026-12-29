@@ -329,6 +329,7 @@ static void orders_tick(void)""")
     # the second gadget (especially the defibrillator) for it.
     before(1114,"""#include "smoke.h"
 static int bf_kit_grenade(char *);
+static float bf_screen_need(int,int,int,int);
 static int bc_gear_variant(int,int,int);
 static int player_squad(char *);
 static int bf_want_beacon(int,int,int);
@@ -340,7 +341,7 @@ static unsigned bf_smoke_kit_at[MAX_BOTS];""")
     if(kitVariant==2)keepKit=g_kitOkFor[b]==pl && gear_entry(pl,kClassGear[2][0]) &&
         kit_gadget_action(pl,"/u_mp_aps");
     if(wantBeacon)keepKit=g_kitOkFor[b]==pl && kit_gadget_action(pl,"beacon");
-    int seekSmoke=kits && cls<4 ? bf_screen_roll(gearRow,bp_siege_level(team),
+    int seekSmoke=kits && cls<4 ? bf_screen_roll(gearRow,bf_screen_need(b,team,player_squad(pl),gearRow),
         bf_smoke_kit_at[b],H->frame,bf_mix(1301u*b+team*1181u+H->frame/1800)) : 0;
     if(seekSmoke && (!keepKit || bf_kit_grenade(pl)!=BF_SMOKE)){
         keepKit=0;bf_smoke_kit_at[b]=H->frame;

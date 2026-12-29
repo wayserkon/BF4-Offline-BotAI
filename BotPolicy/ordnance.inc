@@ -20,6 +20,22 @@ static int bf_kit_grenade(char *pl){
     if(item && safe_read((void*)rd64(item+0x10),name,95))kind=bf_item(name);
     return kind;
 }
+/* A first wave can leave before the pressure estimate rises. Give a
+   depleted squad a chance to carry a screen on the next normal spawn. */
+static float bf_screen_need(int i,int team,int squad,int row){
+    float need=bp_siege_level(team);
+    if(!g_brain || team<1 || team>2 || g_flagN<2 || squad<1 || squad>32 ||
+       (row!=0 && row!=2 && row!=5) || need>=.95f)return need;
+    for(int j=0;j<H->botCount;j++){
+        char *pl=H->bots[j];
+        if(j==i || !pl || player_team(pl)!=team || player_squad(pl)!=squad)continue;
+        char *so=player_soldier(pl);
+        if(!so || bf_kit_grenade(pl)!=BF_SMOKE)continue;
+        int mag,reserve;
+        if(!bf_stock(so,6,&mag,&reserve) || mag+reserve>0)return need;
+    }
+    return .95f;
+}
 static void bf_inventory(int i,char *pl){
     int kind=bf_grenade[i]=bf_kit_grenade(pl);
     bot_log("field: kit b=%d grenade=%s style=%d paddles=%d",i,bf_item_name[kind],
@@ -49,6 +65,11 @@ static void bf_confirm_area(int i,int kind,const float *p,unsigned at){
     z->kind=kind;z->team=team;z->start=at+(kind==BF_SMOKE?118:87);
     z->end=z->start+(kind==BF_SMOKE?540:kind==BF_FIRE?300:64);
     memcpy(z->p,p,12);
+#ifdef BP_NAV_RECORD
+    if(kind==BF_SMOKE)
+        bot_log("screen: zone b=%d team=%d frame=%u start=%u end=%u x=%.2f y=%.2f z=%.2f",
+                i,team,H->frame,z->start,z->end,p[0],p[1],p[2]);
+#endif
 }
 static int bf_near_cloud(int team,const float *p){
     for(int k=0;k<16;k++){

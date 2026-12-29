@@ -3,7 +3,7 @@ typedef struct {
     BPSiege pressure;
     unsigned wave,gapWave;
     int gapSquad,gapSide;
-    int front,deep,isolated;
+    int front,deep,isolated,held;
     float origin[3];
     unsigned char role[33];
     signed char wing[33];
@@ -51,6 +51,7 @@ static float bp_siege_push(int i){
 static void bp_break_plan(int t,int total,int held,int enemy,BPFront *z,float cx,float cz){
     unsigned f=H->frame;
     BPBreakout *b=bp_breakout+t;
+    b->held=held;
     int alive=0,home=0,advanced=0,busy=0,contest=0,targets=0;
     if(!b->pressure.level && (held*3>total || enemy<=held || enemy*2<total)){
         b->pressure=(BPSiege){0};return;
