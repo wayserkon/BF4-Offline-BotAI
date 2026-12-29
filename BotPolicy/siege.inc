@@ -1,7 +1,8 @@
 /* Strategy-thread state. Workers receive only the committed role and level. */
 typedef struct {
     BPSiege pressure;
-    unsigned wave;
+    unsigned wave,gapWave;
+    int gapSquad,gapSide;
     int front,deep,isolated;
     float origin[3];
     unsigned char role[33];

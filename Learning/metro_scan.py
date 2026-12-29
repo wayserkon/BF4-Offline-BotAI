@@ -1,6 +1,6 @@
 """Compare ordinary Metro travel in completed live_sample.inc recordings.
 
-Usage: python Learning/metro_scan.py base/trace.csv candidate/trace.csv
+Usage: python Learning/metro_scan.py base/trace.csv candidate/trace.csv [--hotspots 5]
 All rates use elapsed soldier-seconds, never the nominal 4 Hz. Include mode 3
 with a target at least 6 horizontal metres away. Skip manual orders, known
 support/escort duties, cover, holding, pursuit, and the first second after
@@ -15,6 +15,13 @@ range >=20 degrees, travel heading within 15 degrees). Return and spin use
 trailing 4 s windows ending <=2 m from start in 3D with >=6 m horizontal
 path or >=300 degrees of net yaw respectively. Overlapping windows measure
 time exhibiting the pattern, not independent events or confirmed failures.
+
+--hotspots N adds the N busiest 5 m cells per team and metric. XYZ are
+centres rounded to the nearest 5 m (Y is height). Each increment belongs to
+its endpoint, including the first 2 s credited when a pause qualifies. Lives
+are distinct (slot, life) pairs. longest_s is one uninterrupted run of credit
+in this cell for one life. Its slot, life and time bounds locate it in the
+trace. For spins, inspect the preceding 4 s too. Totals include omitted cells.
 """
 import argparse
 from collections import Counter, defaultdict, deque
@@ -78,7 +85,50 @@ def turn(a, b):
     return math.degrees(math.remainder(a-b, math.tau))
 
 
-def measure(samples, totals):
+class _Cell:
+    def __init__(self):
+        self.seconds = self.longest = 0.
+        self.lives = set()
+        self.last = None
+
+    def add(self, slot, row, seconds):
+        key = slot, row.life
+        self.seconds += seconds
+        self.lives.add(key)
+        if self.last != (key, row.batch-1):
+            self.streak = 0.
+        self.last = key, row.batch
+        self.streak += seconds
+        if self.streak > self.longest:
+            self.longest = self.streak
+            self.example = dict(slot=slot, life=row.life, start_s=round(row.sec-self.streak, 3),
+                                end_s=round(row.sec, 3))
+
+
+class _Hotspots:
+    def __init__(self):
+        self.groups = defaultdict(lambda: defaultdict(_Cell))
+
+    def add(self, metric, slot, row, seconds):
+        xyz = tuple(round(v/5)*5 for v in row.pos)
+        self.groups[row.team, metric][xyz].add(slot, row, seconds)
+
+    def report(self, team, metric, limit):
+        cells = self.groups[team, metric]
+        ranked = sorted(cells, key=lambda xyz: (-round(cells[xyz].seconds, 6), xyz))
+        lives = set()
+        for c in cells.values():
+            lives.update(c.lives)
+        top = []
+        for xyz in ranked[:limit]:
+            c = cells[xyz]
+            top.append(dict(xyz=list(xyz), soldier_seconds=round(c.seconds, 3), lives=len(c.lives),
+                            longest_s=round(c.longest, 3), **c.example))
+        return dict(soldier_seconds=round(sum(c.seconds for c in cells.values()), 3),
+                    lives=len(lives), cell_count=len(cells), cells=top)
+
+
+def measure(samples, totals, *, slot=None, spots=None):
     prev = None
     window, run = deque(), deque()
     pause = quiet = 0.
@@ -105,7 +155,10 @@ def measure(samples, totals):
         # Include the first two seconds exactly once when a pause qualifies.
         if speed < .5:
             if pause+dt >= 2:
-                c['pause_2s'] += dt if pause >= 2 else pause+dt
+                credit = dt if pause >= 2 else pause+dt
+                c['pause_2s'] += credit
+                if spots is not None:
+                    spots.add('pause_2s', slot, row, credit)
             pause += dt
         else:
             pause = 0.
@@ -151,6 +204,8 @@ def measure(samples, totals):
                     c['return'] += dt
                 if abs(sum(step[2] for step in window)) >= 300:
                     c['spin'] += dt
+                    if spots is not None:
+                        spots.add('spin', slot, row, dt)
         prev = row
 
 
@@ -168,15 +223,28 @@ def summary(c):
                 window_s=round(c['window'], 2), return_pct=pct('return', 'window'), spin_pct=pct('spin', 'window'))
 
 
-def scan(path):
+def scan(path, hotspots=0):
+    if type(hotspots) is not int or hotspots < 0:
+        raise ValueError('hotspots must be a nonnegative integer')
     totals = {1: Counter(), 2: Counter()}
-    for samples in tracks(path).values():
-        measure(samples, totals)
-    return dict(run=path.parent.name, both=summary(totals[1]+totals[2]),
-                team1=summary(totals[1]), team2=summary(totals[2]))
+    spots = _Hotspots() if hotspots else None
+    for slot, samples in tracks(path).items():
+        measure(samples, totals, slot=slot, spots=spots)
+    result = dict(run=path.parent.name, both=summary(totals[1]+totals[2]),
+                  team1=summary(totals[1]), team2=summary(totals[2]))
+    if spots is not None:
+        result['hotspots'] = {
+            f'team{team}': {k: spots.report(team, k, hotspots) for k in ('spin', 'pause_2s')}
+            for team in totals}
+    return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('traces', type=Path, nargs='+')
-    print(json.dumps([scan(p) for p in parser.parse_args().traces], indent=2))
+    parser.add_argument('--hotspots', type=int, default=0, metavar='N',
+                        help='Show N cells per team for spin and long pauses (default off)')
+    args = parser.parse_args()
+    if args.hotspots < 0:
+        parser.error('--hotspots must be nonnegative')
+    print(json.dumps([scan(p, args.hotspots) for p in args.traces], indent=2))

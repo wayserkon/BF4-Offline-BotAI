@@ -18,7 +18,7 @@ def route(speed=6, yaw=0, count=25):
 
 
 class TravelTest(unittest.TestCase):
-    def read(self, rows):
+    def report(self, rows, **kwargs):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/'trace.csv'
             path.with_suffix('.map').write_text('XP0_Metro_ConquestLarge0')
@@ -26,7 +26,63 @@ class TravelTest(unittest.TestCase):
                 writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
                 writer.writeheader()
                 writer.writerows(rows)
-            return scan(path)['both']
+            return scan(path, **kwargs)
+
+    def read(self, rows):
+        return self.report(rows)['both']
+
+    def test_hotspots_opt_in_same_rates_and_spin_window(self):
+        rows = route(0)
+        for i, row in enumerate(rows):
+            angle = i*math.tau/16
+            row.update(x=-180+math.sin(angle), y=60, z=-240+math.cos(angle), yaw=angle % math.tau)
+        baseline = self.report(rows)
+        self.assertNotIn('hotspots', baseline)
+        detailed = self.report(rows, hotspots=3)
+        hot = detailed.pop('hotspots')
+        detailed['run'] = baseline['run']  # Each synthetic trace has its own temporary directory.
+        self.assertEqual(detailed, baseline)
+        self.assertEqual(hot['team1']['spin']['cells'], [])
+        self.assertEqual(hot['team2']['pause_2s']['lives'], 0)
+        spin = hot['team2']['spin']
+        self.assertEqual(spin['soldier_seconds'], baseline['both']['window_s'])
+        self.assertEqual(spin['cells'], [dict(xyz=[-180, 60, -240], soldier_seconds=1.25,
+                                              longest_s=1.25, slot=2, life=1, lives=1,
+                                              start_s=4.75, end_s=6.)])
+        for bad in (-1, 1.2, True):
+            with self.assertRaises(ValueError):
+                self.report(rows, hotspots=bad)
+
+    def test_pause_credits_lives_floors_teams_and_truncation(self):
+        rows = []
+        for i, row in enumerate(route(0, count=33)):
+            rows.extend([dict(row, slot=4, end=0, life=1 if i < 17 else 2),
+                         dict(row, slot=3, end=0, team=1),
+                         dict(row, slot=5, end=0, y=6), row])
+        result = self.report(rows, hotspots=1)['hotspots']
+        self.assertEqual(result['team1']['pause_2s']['soldier_seconds'], 7.)
+        pauses = result['team2']['pause_2s']
+        self.assertEqual(pauses['lives'], 4)
+        self.assertEqual(pauses['cell_count'], 2)
+        self.assertEqual(pauses['soldier_seconds'], 19.75)
+        self.assertEqual(pauses['cells'], [dict(xyz=[0, 0, 0], soldier_seconds=12.75,
+                                                longest_s=7., slot=2, life=1, lives=3,
+                                                start_s=1., end_s=8.)])
+
+    def test_pause_interruption_and_credit_to_threshold_endpoint(self):
+        rows = route(0, count=33)
+        for i, row in enumerate(rows):
+            row.update(x=2.45 if i < 12 else 2.55)
+        rows[16]['hold'] = 1
+        pauses = self.report(rows, hotspots=2)['hotspots']['team2']['pause_2s']
+        self.assertEqual(pauses['cell_count'], 1)
+        self.assertEqual(pauses['lives'], 1)
+        self.assertEqual(pauses['soldier_seconds'], 6.5)
+        self.assertEqual(pauses['cells'][0]['xyz'], [5, 0, 0])
+        self.assertEqual(pauses['cells'][0]['longest_s'], 3.75)
+        self.assertEqual(pauses['cells'][0]['start_s'], 4.25)
+        short = self.report(rows[:12], hotspots=2)['hotspots']['team2']['pause_2s']
+        self.assertEqual(short['cell_count'], 0)
 
     def test_sprint_input_not_motion(self):
         waits = self.read(route(0))

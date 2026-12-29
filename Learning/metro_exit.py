@@ -1,4 +1,4 @@
-"""Time A-side exits in Metro Conquest Large. One JSON object per run.
+"""Time Metro Conquest Large exits. One JSON object per run.
 
 python Learning/metro_exit.py behind2 candidate [--start 120] [--details]
 
@@ -16,6 +16,11 @@ and 2.5 m vertically, not capture or an available deployment. The geometry
 below is specific to these recorded openings, not an exhaustive map of exits.
 The edge metrics measure time inside narrow strips separately from attempts,
 including combat. Require both ends of a time interval inside the strip.
+
+When vault and wallpass are recorded, also measure the C-side lower step
+and upper turn. A completed detour or a vault command alone does not count.
+Require a settled upper-floor observation, then track to the next corridor
+on the same life. The lower step can be entered after missing the upper turn.
 """
 import argparse
 import csv
@@ -46,6 +51,10 @@ GATES = {
     'rear_lip': Gate((-232, -228), (61.5, 62.5), (-585, -580), -573, (-243, -209), (59, 62)),
     'west': Gate((-263, -237), (61, 66.5), (-537, -520), -513, (-263, -237), (63, 66.5)),
     'east': Gate((-159, -128), (61, 66.5), (-537, -520), -513, (-159, -128), (63, 66.5)),
+    'island': Gate((-203.32, -198.04), (64.88, 65.32), (-527.8, -520.55),
+                   -518.8, (-212, -190), (64, 65.6)),
+    'concourse': Gate((-202.86, -178.9), (64.32, 64.94), (-439.5, -434.1),
+                      -431.8, (-208, -176), (64, 65.25)),
 }
 
 
@@ -57,6 +66,7 @@ EDGES = {
     'west_edge': ((-246, -240), (64.2, 64.9), (-520.4, -520.1)),
     'west_inner': ((-240, -223), (63.9, 64.95), (-504.22, -503.92)),
     'center_edge': ((-203, -197.5), (64.15, 65.25), (-521.05, -520.75)),
+    'concourse_edge': ((-203, -178.9), (64.32, 64.94), (-434.92, -434.08)),
 }
 
 
@@ -146,6 +156,57 @@ def summarize(rows, details=False):
     return result
 
 
+def c_passage(tracks, targets, actions, lower, start=0, details=False):
+    result = []
+    for slot, rows in tracks.items():
+        seen = set()
+        for index, (sec, team, life, p) in enumerate(rows):
+            if team != 1 or life in seen:
+                continue
+            x, y, z = p
+            tz = targets[slot, sec]
+            if not math.isfinite(tz):
+                continue
+            if lower:
+                if not (58.1 <= y <= 58.48 and -241.1 <= z <= -236.25 and tz < -250
+                        and abs(x+178.37-.4142*(z+240.84)) <= .38):
+                    continue
+            elif not (59 <= y <= 59.55 and -176 <= x <= -171 and -232 <= z <= -230 and tz < -244):
+                continue
+            seen.add(life)
+            if sec < start:
+                continue
+            prev, last = p, sec
+            landed = passed = None
+            detour = vaulted = False
+            for k in range(index, len(rows)):
+                now, side, current, q = rows[k]
+                if (side != team or current != life or
+                        (k > index and (not 0 < now-last <= .45 or math.dist(prev, q) > 4))):
+                    break
+                prev, last = q, now
+                vault, wall = actions[slot, now]
+                upper = 59 < q[1] < 59.55 and not vault
+                if landed is None:
+                    detour |= wall
+                    vaulted |= vault
+                    if upper and (lower or q[2] < -236.5):
+                        landed = round(now-sec, 3)
+                if landed is not None and upper and q[2] < -246:
+                    passed = round(now-sec, 3)
+                    break
+            result.append(dict(slot=slot, life=life, entry=sec, exit_s=landed, corridor_s=passed,
+                               wallpass=detour, vault=vaulted))
+    elapsed = [r['exit_s'] for r in result if r['exit_s'] is not None]
+    report = dict(entered=len(result), exited=len(elapsed),
+                  median_exit_s=statistics.median(elapsed) if elapsed else None,
+                  through=sum(r['corridor_s'] is not None for r in result),
+                  wallpass=sum(r['wallpass'] for r in result), vault=sum(r['vault'] for r in result))
+    if details:
+        report['attempts'] = sorted(result, key=lambda r: r['entry'])
+    return report
+
+
 def analyze(path, start=0, details=False):
     if not math.isfinite(start) or start < 0:
         raise ValueError('Expected nonnegative start time')
@@ -159,8 +220,19 @@ def analyze(path, start=0, details=False):
         reader = csv.reader(src)
         header = next(reader)
         i, t, z = [header.index(c) for c in ('slot', 'sec', 'tz')]
-        targets = {(int(row[i]), float(row[t])): float(row[z]) for row in reader}
+        full = 'vault' in header and 'wallpass' in header
+        if full:
+            v, w = header.index('vault'), header.index('wallpass')
+        targets, actions = {}, {}
+        for row in reader:
+            key = int(row[i]), float(row[t])
+            targets[key] = float(row[z])
+            if full:
+                actions[key] = bool(int(row[v])), bool(int(row[w]))
     result = dict(name=file.parent.name, seconds=end, start=start)
+    if full:
+        result['c_step'] = c_passage(tracks, targets, actions, True, start, details)
+        result['c_turn'] = c_passage(tracks, targets, actions, False, start, details)
     for edge in EDGES:
         result[edge] = edge_dwell(tracks, start, edge)
     for name, gate in GATES.items():

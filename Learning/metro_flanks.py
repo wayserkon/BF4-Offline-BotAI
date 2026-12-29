@@ -13,6 +13,10 @@ The first forward crossing per team/slot/life is counted once per cohort.
 The same continuous track must then reach the second cut and the B volume.
 The 'same' subset is on the original wing at both cuts. It need not stay
 there in between. Coordinates indicate lateral displacement, not corridor IDs.
+
+--approach also measures 19% to 38% during pressure. Each count there is
+in lives. A lock, health loss or quiet travel pause may overlap within an
+unfinished life. None proves why the track ended or whether a wall blocked it.
 """
 import argparse
 from bisect import bisect_left
@@ -275,7 +279,55 @@ def entrance(tracks, periods):
                 lives_10s=len(prolonged))
 
 
-def analyze(folder, current=None, limit=None):
+def approach(tracks, samples, team, periods):
+    """Identify the first approach per life. Never extend evidence past a gap."""
+    entries = {}
+    completed = set()
+
+    def note(stage, slot, life, when, side, offset, height):
+        if stage == 'first':
+            entries[slot, life] = side, when
+        else:
+            completed.add((slot, life))
+
+    totals = crossings(tracks, team, periods, first=.19, second=.38, on_cut=note)
+    out = {side: dict(entered=x['first'][0], advanced=x['advance'][0],
+                      same=x['same'][0], lock=0, loss=0, quiet_pause=0, at_end=0)
+           for side, x in totals.items()}
+    times = {slot: [s.sec for s in rows] for slot, rows in samples.items()}
+    for (slot, life), (side, when) in entries.items():
+        if (slot, life) in completed:
+            continue
+        rows = samples[slot]
+        i = bisect_left(times[slot], when)
+        prev = rows[i]
+        end = next(b for a, b in periods if a <= prev.sec <= b)
+        lock, loss, quiet = prev.enemy, False, False
+        pause = 0.
+        for j in range(i+1, len(rows)):
+            row = rows[j]
+            dt = row.sec-prev.sec
+            if (row.team != team or row.life != life or row.sec > end or
+                    not 0 < dt <= .45 or math.dist(row.pos, prev.pos) > 4):
+                break
+            lock |= row.enemy
+            loss |= row.hp < prev.hp
+            if (row.travel and prev.travel and not (prev.enemy or row.enemy)
+                    and row.hp >= prev.hp and math.dist(row.pos, prev.pos) < .5*dt):
+                pause += dt
+                quiet |= pause >= 2
+            else:
+                pause = 0.
+            prev = row
+        counts = out[side]
+        counts['lock'] += lock
+        counts['loss'] += loss
+        counts['quiet_pause'] += quiet
+        counts['at_end'] += end-prev.sec <= .45
+    return out
+
+
+def analyze(folder, current=None, limit=None, include_approach=False):
     times, tracks = trace(folder/'trace.csv')
     lines = list(segment(folder, current))
     offset, anchors = alignment(times, lines)
@@ -289,11 +341,20 @@ def analyze(folder, current=None, limit=None):
         stages[name+'_all'] = crossings(tracks, team, [(0, duration)])
         if windows[team]:
             stages[name+'_pressure'] = crossings(tracks, team, windows[team])
+    extra = {}
+    if include_approach:
+        if __package__:
+            from .metro_scan import tracks as read_samples
+        else:
+            from metro_scan import tracks as read_samples
+        samples = read_samples(folder/'trace.csv')
+        extra['approach_pressure'] = {HOME[t][0]: approach(tracks, samples, t, periods)
+                                      for t, periods in windows.items() if periods}
     return dict(name=folder.name, seconds=duration, start_wall_seconds=round(offset, 3),
                 anchors=anchors, pressure={HOME[t][0]: [[round(s, 2), round(e, 2)] for s, e in periods]
                                            for t, periods in windows.items()},
                 lanes=lanes or None, pitch=pitch or None, packs=supplies, right_wall=wall,
-                units=['lives', 'distinct slots'], crossings=stages)
+                units=['lives', 'distinct slots'], crossings=stages, **extra)
 
 
 if __name__ == '__main__':
@@ -301,8 +362,9 @@ if __name__ == '__main__':
     parser.add_argument('folders', type=Path, nargs='+')
     parser.add_argument('--current-log', type=Path)
     parser.add_argument('--pressure-seconds', type=float)
+    parser.add_argument('--approach', action='store_true', help='Audit 19%% to 38%% under pressure')
     args = parser.parse_args()
     if args.pressure_seconds is not None and not 0 < args.pressure_seconds < math.inf:
         parser.error('--pressure-seconds must be finite and positive')
     for directory in args.folders:
-        print(json.dumps(analyze(directory, args.current_log, args.pressure_seconds)))
+        print(json.dumps(analyze(directory, args.current_log, args.pressure_seconds, args.approach)))

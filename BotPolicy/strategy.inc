@@ -45,7 +45,7 @@ static int bp_strategy_goal(int team,int sq){
        o->flag!=g_flag[k] || flag_ours(k,team) || bp_guarded(k,team))return -1;
     return k;
 }
-#ifdef BF_FIELD
+#if defined(BF_FIELD) || defined(BP_LANE_TEST)
 /* Keep the axis anchored to actual flags instead of turning it with the
    soldiers. For a deep order, route through the first intervening sector
    without changing the capture objective. Never invent a waypoint. */
@@ -79,12 +79,59 @@ static BPCorridor bp_march_leg(float x,float z,int goal){
     m.start=bp_flags[m.from].identity;m.end=bp_flags[m.to].identity;
     return m;
 }
+/* Reserve at most one already assigned squad per wave. Start biasing the
+   next flag axis before the lost flag, while there is still room to split.
+   No extra path jobs, new targets, or orders to soldiers on the other side. */
+static int bp_gap_plan(int t,float pressure,float context[][BF_DIM]){
+    BPBreakout *b=bp_breakout+t;
+    BPRaidTeam *r=bp_raiders+t;
+    if(!b->isolated || !b->wave || pressure<.55f || !r->home || b->front!=r->index ||
+       (unsigned)b->front>=32 || !bp_flags[b->front].valid || bp_flags[b->front].identity!=r->home ||
+       (unsigned)b->deep>=32 || !bp_flags[b->deep].valid)return -1;
+    const float *p=bp_flags[b->front].pos;
+    BPCorridor leg=bp_march_leg(p[0],p[2],b->deep);
+    if(!leg.start || leg.from!=b->front)return -1;
+    if(b->gapWave==b->wave)return leg.to;
+    int left=0,right=0;
+    unsigned char ready[33]={0};
+    for(int i=0;i<H->botCount;i++){
+        BPTeam *m=bp_team+i;
+        if(!m->mobile || m->team!=t || player_vehicle(H->bots[i]))continue;
+        float pos[3],length=bpl_project(leg,m->position,pos);
+        int lane=bp_gate_side(pos,length);
+        left+=lane<0;right+=lane>0;
+        int q=m->squad;
+        if(bp_siege_role(t,q)<BP_SPLIT || !bp_siege_push(i) || DRIVE(i)->manual ||
+           DRIVE(i)->enemy || bp_since_hit(i)<120 || !bp_gap_runner(pos,b->wing[q]))continue;
+        int k=bp_raid_goal(i);
+        if(k<0)k=bp_strategy_goal(t,q);
+        if(k==leg.to || k==b->deep)ready[q]=1;
+    }
+    int side=bp_gap_side(left,right);
+    if(!side)return -1;
+    int used=bpl_covered(&bpl_coverage[t][leg.from][leg.to],1+side,H->frame);
+    unsigned seed=bf_mix(b->wave+t*93u);
+    for(int j=0;j<32;j++){
+        int q=1+(seed+j)%32;
+        if(!ready[q] || b->wing[q]!=side)continue;
+        float value=bpl_value(&bpl_route[1+side],context[q]);
+        float odds=bp_gap_odds(pressure,value,used);
+        if((bf_mix(seed+q*419u)>>8)>=16777216.f*odds)continue;
+        b->gapWave=b->wave;b->gapSide=side;b->gapSquad=q;
+        if(bpg_trial)bot_log("siege: gap team=%d squad=%d frame=%u from=%d to=%d wing=%d left=%d right=%d p=%.3f",
+            t,q,H->frame,leg.from,leg.to,side,left,right,odds);
+        return leg.to;
+    }
+    return -1;
+}
 /* Use the common flag axis even if the squad centroid is behind an
    entrance. The worker still has to find a connected, affordable path.
    A soldier split from the group cannot earn its formation bonus. */
 static void bp_outer_plan(int t,float context[][BF_DIM]){
     BPRaidTeam *r=bp_raiders+t;
     float pressure=bp_siege_level(t);
+    BPBreakout *b=bp_breakout+t;
+    int gap=bp_gap_plan(t,pressure,context);
     for(int i=0;i<H->botCount;i++){
         BPTeam *s=bp_team+i;
         if(s->team!=t)continue;
@@ -101,8 +148,13 @@ static void bp_outer_plan(int t,float context[][BF_DIM]){
         BPCorridor a=bp_march_leg(origin[0],origin[2],goal);
         if(!a.start || a.from!=r->index)continue;
         float pos[3],len=bpl_project(a,s->position,pos);
-        if(fabsf(pos[1])>9 || fabsf(pos[2])<23)continue;
         int sign=pos[2]>0?1:-1,assigned=bp_breakout[t].wing[q];
+        if(gap==a.to && q==b->gapSquad && assigned==b->gapSide &&
+           bp_gap_runner(pos,assigned) && !DRIVE(i)->enemy && bp_since_hit(i)>=120){
+            a.sign=assigned;a.epoch=H->frame;u->outer=a;u->spawn=bp_spawned[i];
+            continue;
+        }
+        if(fabsf(pos[1])>9 || fabsf(pos[2])<23)continue;
         float x[BF_DIM];memcpy(x,context[q],sizeof x);
         x[3]=sign;
         float value=bpl_value(&bpl_route[1+sign],x)-bpl_value(&bpl_route[1+assigned],x);
@@ -124,6 +176,8 @@ static const BPCorridor *bp_outer_order(int i,int goal){
        a->start!=bp_flags[a->from].identity || a->end!=bp_flags[a->to].identity)return NULL;
     return a;
 }
+#endif
+#ifdef BF_FIELD
 static int bp_crosses_flank(int i,const float *p,const float *dest){
     if(!bp_rush[i].outer.sign)return 0;
     int goal=bp_raid_goal(i);

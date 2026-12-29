@@ -4,9 +4,11 @@ import tempfile
 import unittest
 
 if __package__:
-    from .metro_flanks import B, HOME, alignment, crossings, entrance, events, segment, trace
+    from .metro_flanks import B, HOME, alignment, approach, crossings, entrance, events, segment, trace
+    from .metro_scan import Sample
 else:
-    from metro_flanks import B, HOME, alignment, crossings, entrance, events, segment, trace
+    from metro_flanks import B, HOME, alignment, approach, crossings, entrance, events, segment, trace
+    from metro_scan import Sample
 
 
 def walk(team=2, side=14, life=1, start=0, height=0):
@@ -18,6 +20,23 @@ def walk(team=2, side=14, life=1, start=0, height=0):
 
 
 class MetroFlanks(unittest.TestCase):
+    def test_approach_separates_contact_pauses_and_completed_crossings(self):
+        _, x, z = HOME[2]
+        def sample(k, fraction, enemy=False):
+            pos = (x+fraction*(B[0]-x), B[1], z+fraction*(B[2]-z))
+            return Sample(k, k/4, 2, 1, pos, 0, 60 if enemy else 100, (0, 1), True, enemy, True)
+        rows = {1: [sample(i, .18+i*.01, i==4) for i in range(24)],
+                2: [sample(i, .18 if i==0 else .20, i==3) for i in range(16)],
+                3: [sample(0, .18), sample(1, .20), sample(4, .20, True)],
+                4: [sample(0, .18), sample(1, .20), sample(2, .20, True)._replace(life=2)]}
+        data = {slot: [(s.sec, s.team, s.life, s.pos) for s in path] for slot, path in rows.items()}
+        result = approach(data, rows, 2, [(0, 6)])['center']
+        self.assertEqual(result, dict(entered=4, advanced=1, same=1, lock=1, loss=1,
+                                      quiet_pause=1, at_end=0))
+        result = approach(data, rows, 2, [(0, .5), (.75, 6)])['center']
+        self.assertEqual(result, dict(entered=4, advanced=0, same=0, lock=0, loss=0,
+                                      quiet_pause=0, at_end=4))
+
     def test_wall_clock_excludes_respawn_and_wrong_layer(self):
         rows = [(k/4, 2, 1 if k < 41 else 2, (-168, 64 if k < 50 else 59, -515))
                 for k in range(100)]

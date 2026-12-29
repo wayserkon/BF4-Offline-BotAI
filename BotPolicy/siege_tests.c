@@ -2,6 +2,21 @@
 #include <stdio.h>
 #define CHECK(test) do{if(!(test)){fprintf(stderr,"siege line %d: %s\n",__LINE__,#test);return 1;}}while(0)
 int main(void){
+    {
+        /* Projected A -> B samples. Empty wing is determined from the
+           approach, excluding rear spawns and other floors. */
+        float p[][3]={{-20,0,-36},{12,0,-28},{60,1,-30},{2,0,3},{7,8,29},{-58,0,28}};
+        int left=0,right=0;
+        for(int i=0;i<6;i++){
+            int s=bp_gate_side(p[i],128);left+=s<0;right+=s>0;
+        }
+        CHECK(left==3 && right==0 && bp_gap_side(left,right)==1);
+        CHECK(bp_gap_side(right,left)==-1 && !bp_gap_side(3,2) && !bp_gap_side(1,0));
+        CHECK(bp_gap_runner((float[]){-55,0,-8},1) && bp_gap_runner((float[]){-55,0,8},-1));
+        CHECK(!bp_gap_runner(p[0],1) && !bp_gap_runner(p[2],-1) && !bp_gap_runner(p[4],1));
+        CHECK(bp_gap_odds(.85f,.7f,0)>bp_gap_odds(.85f,.3f,0));
+        CHECK(bp_gap_odds(.85f,.7f,0)>bp_gap_odds(.85f,.7f,1));
+    }
     float split=bp_outer_odds(40,-22,118,.9f,BP_SPLIT,.25f,0);
     CHECK(split>.75f && split<1);
     CHECK(bp_outer_odds(-40,-22,118,.9f,BP_SPLIT,.25f,0)==split);

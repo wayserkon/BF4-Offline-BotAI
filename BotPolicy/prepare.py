@@ -951,7 +951,7 @@ def main():
     for file in ("advice_policy.h","deployable.h","deployable.inc","close_arms.h","close_arms.inc","close_weights.h",
                  "path_pool.inc","path_tactics.inc","path_search.h","path_graph.h","passage_weights.h",
                  "siege.h","siege.inc","guerrilla.inc","relay.inc","relay_weights.h","siege_roles.h","siege_weights.h","smoke.h","smoke.inc","countergear.h","countergear.inc",
-                 "placement.h","beacon.inc","egress.h","egress_corner.inc","egress.inc","pass_trace.h",
+                 "placement.h","beacon.inc","egress.h","metro_gates.h","egress_corner.inc","egress.inc","pass_trace.h",
                  "wall_pass.inc","wall_pass_host.inc","lip.h","lip.inc",
                  "terrain.h","terrain_weights.h","approach.h","approach.inc","openings.inc","lane_policy.h","lane_learning.inc",
                  "pursuit.h","pursuit.inc","pursuit_weights.h",

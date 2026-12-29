@@ -44,6 +44,11 @@ int main(void){
     bp_raid_offer(&far,2,1,280,0);
     EXPECT(bp_raid_pick(&raid,-1,25,0)==-1);
     EXPECT(bp_raid_pick(&raid,4,bp_return_cost(25,12,0,1,40),0)==4);
+    float recent=bp_return_cost(25,12,0,1,299);
+    float later=bp_return_cost(25,12,0,1,738);
+    EXPECT(recent<0 && later>0 && later<25 && bp_return_cost(25,12,0,1,900)==25);
+    EXPECT(bp_raid_chance(&raid,4,recent)==0 && bp_raid_chance(&raid,4,later)>0);
+    EXPECT(bp_return_cost(1e6f,1,0,1,650)==1e6f);
     EXPECT(bp_raid_pick(&raid,4,25,65535)==4);
     int forward=0,nearby=0,distant=0;
     for(unsigned roll=0;roll<65536;roll++){

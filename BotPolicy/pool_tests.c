@@ -60,14 +60,16 @@ static int metro_bend_tests(void){
     for(unsigned i=0;i<sizeof starts/sizeof *starts;i++){
         BPLState a={0};
         float *p=starts[i];
-        for(unsigned f=1;f<480 && p[2]>-230;f++){
+        for(unsigned f=1;f<600 && p[2]>-236.5f;f++){
             REQUIRE(bpl_metro_bends(&a,&grid,f,p,-184,-283,&x,&z));
             float scale=.065f/hypotf(x-p[0],z-p[2]);
             float prior=p[2];p[0]+=(x-p[0])*scale;p[2]+=(z-p[2])*scale;
             if(prior>-220 && p[2]<=-220)REQUIRE(p[0]<=-167.14f);
             if(prior>-226.5f && p[2]<=-226.5f)REQUIRE(p[0]<=-171.04f);
+            if(p[2]<-228)p[1]=59.26f;
+            if(prior>-234 && p[2]<=-234)REQUIRE(p[0]<=-174.05f);
         }
-        REQUIRE(p[2]<=-230 && !bpl_metro_bends(&a,&grid,481,p,-184,-283,&x,&z));
+        REQUIRE(p[2]<=-236.5f && !bpl_metro_bends(&a,&grid,601,p,-184,-283,&x,&z));
     }
     BPLState stalled={0};
     float p[]={-164.7f,58.8f,-216};
@@ -75,6 +77,8 @@ static int metro_bend_tests(void){
     REQUIRE(!bpl_metro_bends(&stalled,&grid,1,p,-168,-224,&x,&z));
     REQUIRE(!bpl_metro_bends(&stalled,&grid,1,(float[]){-140,58,-216},-184,-283,&x,&z));
     REQUIRE(!bpl_metro_bends(&stalled,&grid,1,(float[]){-164,64,-216},-184,-283,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,(float[]){-173,58.26f,-234},-184,-283,&x,&z));
+    REQUIRE(!bpl_metro_bends(&stalled,&grid,1,(float[]){-173,59.26f,-234},-160,-200,&x,&z));
     grid.z0+=1;
     REQUIRE(!bpl_metro_bends(&stalled,&grid,1,p,-184,-283,&x,&z));
     grid.z0-=1;
@@ -120,6 +124,50 @@ static int metro_bend_tests(void){
         }
         REQUIRE(r[2]>=-518.55f);
     }
+    float island[][3]={{-198.17f,65.03f,-520.91f},{-199,65,-527.1f},{-202,65.68f,-523}};
+    for(int j=0;j<3;j++){
+        BPLState h={0};float *r=island[j];
+        REQUIRE(!bpl_metro_bends(&h,&grid,1,r,-196,-530,&x,&z));
+        for(unsigned f=1;f<230 && r[2]<-518.8f;f++){
+            REQUIRE(bpl_metro_bends(&h,&grid,f,r,-196,-401,&x,&z));
+            float scale=.07f/hypotf(x-r[0],z-r[2]);
+            r[0]+=(x-r[0])*scale;r[2]+=(z-r[2])*scale;
+            if(r[2]>-520.61f)REQUIRE(r[0]<-203.45f);
+        }
+        REQUIRE(r[2]>=-518.8f);
+    }
+    REQUIRE(!bpl_metro_bends(&a,&grid,999,(float[]){-199,60,-523},-196,-401,&x,&z));
+    REQUIRE(!bpl_metro_bends(&a,&grid,999,(float[]){-196,65,-523},-196,-401,&x,&z));
+    float westEnd[]={-199,65,-524},eastEnd[]={-196,64.45f,-522};
+    REQUIRE(bpn_metro_face(westEnd,eastEnd,0) && !bpn_metro_face(eastEnd,westEnd,0));
+    REQUIRE(!bpn_metro_face(westEnd,eastEnd,5));
+    westEnd[2]=eastEnd[2]=-525.64f;
+    REQUIRE(bpn_metro_face(westEnd,eastEnd,0));
+    float fork[]={-177.05f,59.26f,-239.17f};
+    BPLState dry={0};
+    for(unsigned f=1;f<160 && fork[2]>-244.65f;f++){
+        REQUIRE(bpl_metro_bends(&dry,&grid,f,fork,-184,-283,&x,&z));
+        float scale=.07f/hypotf(x-fork[0],z-fork[2]);
+        fork[0]+=(x-fork[0])*scale;fork[2]+=(z-fork[2])*scale;
+        if(fork[2]>-241.1f)REQUIRE(fork[0]>-177.75f);
+    }
+    REQUIRE(fork[2]<=-244.65f);
+    REQUIRE(!bpl_metro_bends(&dry,&grid,200,(float[]){-177,58.26f,-240},-184,-283,&x,&z));
+    REQUIRE(!bpl_metro_bends(&dry,&grid,200,(float[]){-174,59.26f,-240},-184,-283,&x,&z));
+    float approaches[]={-202.3f,-199.5f,-195.3f,-192.5f,-187,-184.3f,-180};
+    for(unsigned j=0;j<sizeof approaches/sizeof *approaches;j++){
+        BPLState b={0};float v[]={approaches[j],64.62f,j%2?-438.9f:-434.4f};
+        REQUIRE(!bpl_metro_bends(&b,&grid,1,v,-197,-529,&x,&z));
+        for(unsigned f=1;f<220 && v[2]<-432.15f;f++){
+            REQUIRE(bpl_metro_bends(&b,&grid,f,v,-196,-401,&x,&z));
+            float stride=.075f/hypotf(x-v[0],z-v[2]);
+            v[0]+=(x-v[0])*stride;v[2]+=(z-v[2])*stride;
+            if(v[2]>=-434.1f)REQUIRE(b.bend>=40 && fabsf(v[0]-x)<.24f);
+        }
+        REQUIRE(v[2]>=-432.15f);
+    }
+    REQUIRE(!bpl_metro_bends(&dry,&grid,210,(float[]){-201,59,-435},-196,-401,&x,&z));
+    REQUIRE(!bpl_metro_bends(&dry,&grid,210,(float[]){-205,64.62f,-435},-196,-401,&x,&z));
     return 0;
 }
 static int corner_tests(void){

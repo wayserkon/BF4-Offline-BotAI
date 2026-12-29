@@ -1,7 +1,8 @@
 #include "wall_pass.inc"
+#include "lip.h"
 typedef struct {
     char *life;
-    unsigned serial,seen,sample,retry,advance;
+    unsigned serial,seen,sample,retry,advance,stepAt;
     float anchor[3],best;
     BPWPath plan;
     unsigned pending;
@@ -188,6 +189,13 @@ static int bpw_pass(int i,char *so,BotDrive *d,const float *p,float *x,float *z)
         }
         goto commit;
     }
+    /* The ordinary timer may start while still falling. Start the short
+       priority window only on the lower floor. A failed vault must still
+       give way to a walking detour even if the soldier keeps shuffling. */
+    if(bp_lip_riser(p,d->tx,d->tz) && bpn_metro_grid(g_nav)){
+        if(!a->stepAt)a->stepAt=f;
+        if(f-a->stepAt<39)return 0;
+    }else a->stepAt=0;
     if(f-a->sample<23 || f<a->retry || f==spent)return 0;
     if(bpr_guided(i,so,p)){a->retry=f+25;return 0;}
     float dx=*x-p[0],dz=*z-p[2],len=hypotf(dx,dz);

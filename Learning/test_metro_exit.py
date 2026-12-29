@@ -4,9 +4,9 @@ import tempfile
 import unittest
 
 if __package__:
-    from .metro_exit import GATES, attempts, analyze, summarize, edge_dwell
+    from .metro_exit import GATES, attempts, analyze, summarize, edge_dwell, c_passage
 else:
-    from metro_exit import GATES, attempts, analyze, summarize, edge_dwell
+    from metro_exit import GATES, attempts, analyze, summarize, edge_dwell, c_passage
 
 
 def walk(points, life=1, start=0, team=2):
@@ -26,6 +26,29 @@ def report(rows, name='stairs', start=0, tz=-401, end=None):
 
 
 class ExitTests(unittest.TestCase):
+    def test_c_lower_requires_settling_and_continuity(self):
+        ledge = (-178.37, 58.26, -240.84)
+        rows = walk([ledge, ledge, (-177.6, 59.3, -241.3), (-177, 59.3, -242),
+                     (-177, 59.3, -245), (-177, 59.3, -247)], team=1)
+        actions = {(2, t): (t == .5, t == .25) for t, *_ in rows}
+        targets = dict.fromkeys(actions, -283)
+        r = c_passage({2: rows}, targets, actions, True, details=True)
+        self.assertEqual((r['entered'], r['exited'], r['through'], r['median_exit_s']), (1, 1, 1, .75))
+        self.assertEqual((r['vault'], r['wallpass']), (1, 1))
+        self.assertEqual(c_passage({2: rows[:3]}, targets, actions, True)['exited'], 0)
+        self.assertEqual(c_passage({2: rows}, targets, actions, True, .1)['entered'], 0)
+        self.assertEqual(c_passage({2: rows[:-2]+rows[-1:]}, targets, actions, True)['through'], 0)
+        self.assertEqual(c_passage({2: rows}, dict.fromkeys(actions, -220), actions, True)['entered'], 0)
+
+    def test_c_upper_turn_and_a_island_respect_floor(self):
+        rows = walk([(-173, 59.26, -231), (-174, 59.26, -234), (-175, 59.26, -237)], team=1)
+        actions = {(2, t): (False, False) for t, *_ in rows}
+        r = c_passage({2: rows}, dict.fromkeys(actions, -283), actions, False)
+        self.assertEqual((r['exited'], r['median_exit_s'], r['through']), (1, .5, 0))
+        r = report(walk([(-199, 65, -523), (-202, 65, -521), (-204, 64.4, -518)]), 'island')
+        self.assertEqual(r['through'], 1)
+        self.assertEqual(report(walk([(-199, 64.4, -523)]), 'island')['entered'], 0)
+
     def test_elapsed_only_to_gate_and_continuous_B(self):
         run = [(-198, 64, z) for z in range(-533, -422, 3)]
         rows = stairs()+walk(run, start=1.25)

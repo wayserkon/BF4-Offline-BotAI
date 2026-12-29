@@ -6,7 +6,8 @@ static int bp_lip_try(int i,char *so,BotDrive *d,const float *p,float *x,float *
     unsigned f=H->frame;
     BPLip *s=bp_lips+i;
     if((f+7u*i)%10)return 0;
-    int missing=!g_pathN[i] && g_pathAt[i] && hypotf(d->tx-p[0],d->tz-p[2])>45;
+    int riser=g_nav && !g_navBuilding && bp_lip_riser(p,d->tx,d->tz) && bpn_metro_grid(g_nav);
+    int missing=!g_pathN[i] && (riser || (g_pathAt[i] && hypotf(d->tx-p[0],d->tz-p[2])>45));
     if(!bp_active || !g_nav || g_navBuilding ||
        strcmp(g_nav->level,"XP0_Metro_ConquestLarge0") ||
        d->mode!=3 || d->manual || d->enemy || d->nact || !so ||
@@ -27,7 +28,11 @@ static int bp_lip_try(int i,char *so,BotDrive *d,const float *p,float *x,float *
        Do not query it by steering towards a temporary lateral detour. */
     if(!missing && g_pathK[i]+1<g_pathN[i] && bpl_range(p,w)<1.45f &&
        w[1]-p[1]>.55f && w[1]-p[1]<1.2f)w+=3;
-    if(!bp_lip_sample(s,so,g_nav->serial,f,p,w,d->tx,d->tz))return 0;
+    /* Recorded climbs crossed the step towards the raised pavement.
+       The ordinary waypoint can change while the feet stay put. */
+    const float raised[]={p[0]+2.55f,p[1]+1.f,p[2]-1.30f};
+    if(riser)w=raised;
+    if(!bp_lip_observe(s,so,g_nav->serial,f,p,w,d->tx,d->tz,riser))return 0;
     static unsigned spent;
     if(f==spent || f<d->jumpUntil || f<d->sideUntil || f<d->backUntil ||
        player_vehicle(H->bots[i]) || bpw_walk[i].plan.n || bpr_guided(i,so,p))return 0;
@@ -39,6 +44,7 @@ static int bp_lip_try(int i,char *so,BotDrive *d,const float *p,float *x,float *
     float rise=g_vaTop[i]-.35f-p[1];
     float *land=g_vaP1[i];
     valid=valid && bp_lip_landing(p,land,rise,dx,dz) &&
+          (!riser || (land[1]-p[1]>.72f && land[1]-p[1]<1.18f)) &&
           !nav_is_water(g_nav,land[0],land[1],land[2]);
     /* Reject side walls or a low overhead obstacle along the crossing. */
     if(valid){

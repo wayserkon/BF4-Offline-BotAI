@@ -203,7 +203,9 @@ static int bpl_steer(int i,char *so,BotDrive *d,const float *p,float *x,float *z
     int loop=bpl_loop(&a->trail,p,count>=2);
     int pinned=!loop && target && !g_prone[i] && f>=d->jumpUntil &&
         (!g_hitAt[i] || f-g_hitAt[i]>=180) &&
-        bpl_pinned(&a->trail,p,target,d->tx,d->tz) &&
+        (bpl_pinned(&a->trail,p,target,d->tx,d->tz) ||
+         (g_pathK[i]+1<g_pathN[i] && g_pathN[i]<=BOT_PATH_MAX &&
+          bpl_stair_pin(&a->trail,p,target,d->tx,d->tz))) &&
         !strcmp(g_nav->level,"XP0_Metro_ConquestLarge0");
     if((!loop && !pinned) || InterlockedCompareExchange(&slot->task.state,0,0)==1)return 0;
     int root=nav_nearest_node(g_nav,p[0],p[1],p[2]);

@@ -145,6 +145,25 @@ static inline int bp_pass_contact(float drive,float distance,float alignment,int
 }
 
 typedef struct {int n,smoke;float odds,value[3];} BPWave;
+/* When the home flag is lost a route on one side of the spawn-to-home
+   axis may still be in the middle of the next leg. Count actual bodies
+   between the rear entrance and the second cut, not assigned wings. */
+static inline int bp_gate_side(const float *p,float length){
+    if(!(length>=65 && length<=200 && p[0]>=-32 && p[0]<=.58f*length &&
+         fabsf(p[1])<=5 && fabsf(p[2])<=60))return 0;
+    return bpl_band(p[2],length);
+}
+static inline int bp_gap_side(int left,int right){
+    return left>=3 && right<=1?1:right>=3 && left<=1?-1:0;
+}
+static inline int bp_gap_runner(const float *p,int side){
+    /* Never send an already committed soldier back across the other wing. */
+    return side && p[0]>=-90 && p[0]<=14 && fabsf(p[1])<=6 &&
+           p[2]*side>=-17 && p[2]*side<=46;
+}
+static inline float bp_gap_odds(float pressure,float value,int covered){
+    return bf_unit(.63f+.28f*pressure+.4f*(value-.5f)-.22f*covered);
+}
 /* A teammate can deploy on the opposite side of the squad. For a long
    approach, estimate the value of continuing on the local side, retaining
    the original capture objective. The caller samples once per wave/life. */

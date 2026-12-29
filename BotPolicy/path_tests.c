@@ -160,6 +160,20 @@ static int test_crossings(void){
 static int test_low_lips(void){
     BPLip s={0};
     const float w[]={0,61,22},p[]={0,62,0};
+    float edge[]={-178.37f,58.26f,-240.84f},aim[]={-175.82f,59.26f,-242.14f};
+    REQUIRE(bp_lip_riser(edge,-184,-283));
+    REQUIRE(!bp_lip_riser(edge,-180,-214));
+    REQUIRE(!bp_lip_riser((float[]){-178,59.26f,-240},-184,-283));
+    REQUIRE(!bp_lip_riser((float[]){-174,58.26f,-240},-184,-283));
+    for(int k=0;k<3;k++)
+        REQUIRE(bp_lip_observe(&s,p,1,10+10*k,edge,aim,-184,-283,1)==(k==2));
+    for(int k=0;k<3;k++){
+        edge[0]+=.16f;edge[2]+=.38f;
+        REQUIRE(!bp_lip_observe(&s,p,1,40+10*k,edge,aim,-184,-283,1));
+    }
+    REQUIRE(!bp_lip_observe(&s,p,1,70,edge,aim,-184,-283,1));
+    REQUIRE(!bp_lip_observe(&s,p,1,80,edge,aim,-184,-283,1));
+    REQUIRE(!bp_lip_sample(&s,p,1,90,edge,aim,-184,-283));
     for(int scenario=0;scenario<9;scenario++){
         memset(&s,0,sizeof s);
         int ready=0;
@@ -333,6 +347,14 @@ int main(int argc,char **argv){
     REQUIRE(!bpl_pinned(&guard,base,NULL,0,-170));
     REQUIRE(!bpl_pinned(&guard,base,base,0,-170));
     REQUIRE(!bpl_pinned(&guard,base,(float[]){2,1,0},0,-170));
+    REQUIRE(bpl_pinned(&guard,base,(float[]){.11f,1.88f,-.84f},0,-150));
+    REQUIRE(!bpl_pinned(&guard,base,(float[]){.11f,4,-.84f},0,-150));
+    float floorChange[]={-1.84f,-.1f,.16f,-1.84f,1.94f,-3.84f};
+    REQUIRE(bpl_stair_pin(&guard,base,floorChange,0,-100));
+    REQUIRE(!bpl_stair_pin(&guard,base,floorChange,0,-5));
+    REQUIRE(!bpl_stair_pin(&run,base,floorChange,0,-100));
+    floorChange[4]=0;
+    REQUIRE(!bpl_stair_pin(&guard,base,floorChange,0,-100));
     REQUIRE(!bpl_pinned(&run,base,ledge,0,-170));
     REQUIRE(!bpl_pinned(&landing,base,ledge,0,-170));
     REQUIRE(!bpl_pinned(&warp,base,ledge,0,-170));

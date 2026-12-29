@@ -70,6 +70,13 @@ static inline int bpn_metro_cross(const float *p,const float *q,float lift,float
     return x>=lo && x<=hi && y>=floor && y<=top;
 }
 static inline int bpn_metro_face(const float *p,const float *q,float lift){
+    /* The raised approach ends in an L. A diagonal route to the lower
+       east side can evade the end face but still cut across the rail. */
+    if(p[0]<-197.8f && q[0]>=-197.8f){
+        float t=(-197.8f-p[0])/(q[0]-p[0]);
+        float z=p[2]+(q[2]-p[2])*t,y=p[1]+(q[1]-p[1])*t-lift;
+        if(z>=-526.18f && z<=-520.55f && y>=64.33f && y<=65.96f)return 1;
+    }
     /* Keep the walking planner and its line-of-sight simplifier on the
        same side of low barriers. West and centre crossings outside these
        intervals are confirmed by continuous upper-floor tracks. Vaults
@@ -90,7 +97,7 @@ static inline int bpn_metro_face(const float *p,const float *q,float lift){
 /* Apply only to the worker copy, including refreshes after live edits.
    Never change the host cache or publish a replacement edge. */
 static inline void bpn_filter_face(BPNMap *a,const NavGrid *g,int i){
-    if(a->w!=156 || (unsigned)(i/6/156-78)>10 || !bpn_metro_grid(g))return;
+    if(a->w!=156 || (unsigned)(i/6/156-75)>13 || !bpn_metro_grid(g))return;
     float p[3];bpn_pos(a,i,p);
     for(int d=0;d<8;d++){
         int j=bpn_step(a,i,d);

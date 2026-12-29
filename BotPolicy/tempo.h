@@ -7,9 +7,15 @@
    Keep a recent rescue connected to its position, even if the medic
    was in another squad or has moved off. Never override a spawn timer. */
 static inline float bp_return_cost(float objective,float distance,float height,int helper,unsigned since){
-    if(since>900 || !isfinite(distance+height) || distance>26.f || fabsf(height)>3.f)
+    if(since>900 || !isfinite(distance+height+objective) || distance>26.f || fabsf(height)>3.f)
         return objective;
-    return -1.f-(26.f-distance)-(helper?9.f:0.f);
+    /* Preserve the immediate return after a paddle release. An ordinary
+       redeploy much later should be able to join a legal advance as well.
+       Fade the local advantage without inventing an objective. */
+    float bonus=26.f-distance+(helper?9.f:0.f);
+    if(since<300)return -1.f-bonus;
+    if(!(objective>=0 && objective<1e6f))return objective;
+    return fmaxf(0,objective-bonus*((900-since)/600.f));
 }
 
 /* Weighted reservoir over the already legal squadmates. Only a living

@@ -1,3 +1,4 @@
+#include "metro_gates.h"
 typedef struct {
     char *life;
     unsigned serial,sample,seen,after,until,advanced,failedAt,published;
@@ -51,8 +52,53 @@ static int bpl_metro_landing(BPLState *a,unsigned f,const float *p,float tx,floa
    reverse traffic or an order inside the passage. */
 static int bpl_metro_bends(BPLState *a,const NavGrid *grid,unsigned f,const float *p,
                             float tx,float tz,float *x,float *z){
+    /* Approach to B. Follow a cluster of completed same-floor walks,
+       lining up on the near side rather than cutting across the fixtures.
+       The two outside routes and travel in the reverse direction stay free. */
+    if(p[2]>-439.5f && p[2]<-432.15f && p[0]>-202.86f && p[0]<-178.9f &&
+       p[1]>64.32f && p[1]<64.94f && tz>-426 && fabsf(tx-p[0])<1.2f*(tz-p[2]) &&
+       f>=a->bendRetry && bpn_metro_grid(grid)){
+        int k=0;
+        for(int j=1;j<(int)(sizeof bpl_gates/sizeof bpl_gates[0]);j++)
+            if(fabsf(p[0]-bpl_gates[j])<fabsf(p[0]-bpl_gates[k]))k=j;
+        float delta=fabsf(p[0]-bpl_gates[k]);
+        float tolerance=a->bend==40+k && f-a->bendAt<50?.38f:.21f;
+        if(p[2]<-434.18f && delta>tolerance)
+            return bpl_bend(a,f,p,20+k,bpl_gates[k],-435.96f,x,z);
+        if(delta<.48f)
+            return bpl_bend(a,f,p,40+k,bpl_gates[k],-430.62f,x,z);
+    }
     if(p[2]<-530 && f>=a->bendRetry && bpn_metro_grid(grid))
         return bpl_metro_landing(a,f,p,tx,tz,x,z);
+    /* A, raised island. The east waypoint is behind a second, lengthwise
+       railing. Take the open end on this floor before turning north.
+       Do not steer the adjacent, lower east passage onto the island. */
+    if(p[2]>-527.8f && p[2]<-518.8f && p[0]>-204.8f && p[0]<-198.04f &&
+       p[1]>64.88f && p[1]<65.96f && tz>-512 && fabsf(tx-p[0])<1.4f*(tz-p[2]) &&
+       f>=a->bendRetry && bpn_metro_grid(grid)){
+        if(p[0]>-203.32f && p[2]<-520.53f)
+            return bpl_bend(a,f,p,11,-204.45f,-521.87f,x,z);
+        if(p[0]<=-202.93f)
+            return bpl_bend(a,f,p,12,-203.87f,-517.03f,x,z);
+    }
+    /* C, finish the upper turn before the split. The floor directly
+       below this bend has a different exit, checked by the lip probe. */
+    if(p[2]<=-230 && p[2]>-236.5f && p[1]>59.05f && p[1]<59.55f &&
+       p[0]>-175.6f && p[0]<-172.3f && tz<-244 && fabsf(tx-p[0])<1.4f*(p[2]-tz) &&
+       f>=a->bendRetry && bpn_metro_grid(grid)){
+        if(p[2]>-234.15f && p[0]>-174.15f)
+            return bpl_bend(a,f,p,13,-174.68f,-234.25f,x,z);
+        return bpl_bend(a,f,p,14,-175.45f,-237.32f,x,z);
+    }
+    /* Already on the west fork. Keep the upper pavement underfoot instead
+       of cutting the corner into the lower trench. Leave the east fork free. */
+    if(p[2]<-238.6f && p[2]>-244.65f && p[1]>59.08f && p[1]<59.52f &&
+       p[0]<-176.73f && p[0]>-179.4f && tz<-250 && fabsf(tx-p[0])<1.4f*(p[2]-tz) &&
+       f>=a->bendRetry && bpn_metro_grid(grid)){
+        if(p[2]>-240.6f)
+            return bpl_bend(a,f,p,15,-177.48f,-241.04f,x,z);
+        return bpl_bend(a,f,p,16,-178.95f,-245.85f,x,z);
+    }
     /* West concourse, forward only. The short chest ray usually misses
        the low edge at Z=-520.2. Approach the observed gap before turning. */
     if(p[2]>-528.9f && p[2]<-518.55f && p[0]>-249.1f && p[0]<-239.9f &&

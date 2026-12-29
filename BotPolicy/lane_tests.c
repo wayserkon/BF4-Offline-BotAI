@@ -58,6 +58,40 @@ int main(void){
  CHECK(bp_breakout[1].origin[0]< -45);
  CHECK(bp_siege_level(1)>.5f);
  CHECK(bp_breakout[1].wing[1]+bp_breakout[1].wing[2]+bp_breakout[1].wing[3]==0);
+ /* Three friendly infantry are on the left, one on the centre, two
+    approaching from behind the lost flag. Only the free member of
+    the right squad may start its next leg early. */
+ bp_siege_reset();
+ BPBreakout *wave=&bp_breakout[1];
+ wave->front=0;wave->deep=1;wave->isolated=1;
+ wave->pressure=(BPSiege){.last=host.frame,.level=.91f};
+ wave->wing[1]=1;wave->role[1]=BP_SPLIT;wave->role[2]=BP_FRONT;
+ bp_orders[1][1]=(BPIntent){g_flag[1],1,host.frame,host.frame};
+ bp_raiders[1].home=g_flag[0];bp_raiders[1].index=0;
+ for(int i=0;i<6;i++){
+    bp_team[i].position[0]=i<2?-40:43;
+    bp_team[i].position[2]=i<2?26:i==2?20:35;
+    bp_rush[i]=(BPRush){.body=host.bots[i],.side=1,.squad=bp_team[i].squad,.push=.8f};
+ }
+ drive[1].enemy=host.bots[4];
+ float context[33][BF_DIM]={{0}};
+ int diverted=0;
+ for(int j=0;j<100;j++){
+    wave->wave=host.frame-j;
+    bp_outer_plan(1,context);
+    int selected=bp_outer_order(0,1)!=NULL;
+    bp_outer_plan(1,context);
+    CHECK((bp_outer_order(0,1)!=NULL)==selected);
+    CHECK(!bp_outer_order(1,1) && !bp_outer_order(0,0));
+    diverted+=selected;
+ }
+ CHECK(diverted>0 && diverted<100);
+ wave->isolated=0;bp_outer_plan(1,context);
+ CHECK(!bp_outer_order(0,1));
+ wave->isolated=1;wave->wave=host.frame-105;
+ bp_team[3].position[2]=20;bp_outer_plan(1,context);
+ CHECK(!bp_outer_order(0,1));
+ drive[1].enemy=NULL;
  /* No home lock. Keep a normal raid through a casualty, stop combat
     detours only for that squad, confirm location before spawn preference. */
  bp_siege_reset();owner[0]=1;owner[1]=2;active[0]=1;active[1]=2;

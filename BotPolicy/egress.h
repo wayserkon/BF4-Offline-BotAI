@@ -35,9 +35,22 @@ static inline int bpl_pinned(const BPLTrail *t,const float *p,const float *step,
                              float gx,float gz){
     if(t->n!=BPL_SAMPLES || !step || !(hypotf(gx-p[0],gz-p[2])>45))return 0;
     float rise=step[1]-p[1];
-    if(!(rise>.55f && rise<1.2f && bpl_range(p,step)<1.45f))return 0;
+    if(!(rise>.55f && rise<2.45f && bpl_range(p,step)<1.45f))return 0;
     for(int j=0;j<t->n;j++)
         if(bpl_range(t->p[j],p)>.85f || fabsf(t->p[j][1]-p[1])>.28f)return 0;
+    return 1;
+}
+/* Some stair approaches end at a flat node in front of the actual rise.
+   Permit the same bounded exit search after four seconds without motion.
+   Never skip to the next node or infer that the upper floor is clear. */
+static inline int bpl_stair_pin(const BPLTrail *t,const float *p,const float *step,
+                                float gx,float gz){
+    if(!step || t->n!=BPL_SAMPLES || !(bpl_range(p,step)<2.1f &&
+       fabsf(step[1]-p[1])<.5f && bpl_range(step,step+3)<4.6f &&
+       step[4]-p[1]>1.25f && step[4]-p[1]<2.45f &&
+       hypotf(gx-p[0],gz-p[2])>45))return 0;
+    for(int j=0;j<t->n;j++)
+        if(bpl_range(t->p[j],p)>.65f || fabsf(t->p[j][1]-p[1])>.23f)return 0;
     return 1;
 }
 typedef struct {
