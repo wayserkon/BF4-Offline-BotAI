@@ -964,6 +964,7 @@ def main():
     for file in ("arena.h","arena_routes.h","arena_host.inc","arena_roles.inc","spatial.inc","bearing.h","mobility.inc","field.h","timing_weights.h","intel.inc","ordnance.inc","teamplay.inc","relief.inc","recovery.inc","stock.inc",
                  "pace.h","pace_weights.h","sequence.inc","route_model.h","formation.inc","formation.h","wall.inc","navigation_weights.h",
                  "gaze.h","gaze_policy.h","gaze_weights.h","burst.h","cadence.h","cadence_weights.h","cadence_host.inc",
+                 "zoom.h","zoom_host.inc",
                  "exposure.h","exposure_weights.h","exposure_host.inc","crossing.inc",
                  "hit_zone.h","hit_zone_weights.h","hit_zone_host.inc",
                  "tracking.h","tracking_weights.h",

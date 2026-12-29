@@ -43,7 +43,11 @@ static void bpa_capture(int i,const float *p,BPAFront *s){
            bp_flags[b->front].valid && hypotf(d->tx-goal[0],d->tz-goal[2])<24)
             s->wing=bpn_wing(b->origin,bp_flags[b->front].pos,b->wing[sq]);
         BPCorridor leg=bp_march[self->team][sq];int relay=0;
-        if(s->role>=BP_SPLIT && b->wing[sq] && b->front!=flag && away<24){
+        const BPCorridor *local=s->role>=BP_SPLIT && away<24?bp_outer_order(i,flag):NULL;
+        if(local){
+            s->wing=bpn_wing(bp_flags[local->from].pos,bp_flags[local->to].pos,local->sign);
+            relay=local->start==leg.start && local->end==leg.end;
+        }else if(s->role>=BP_SPLIT && b->wing[sq] && b->front!=flag && away<24){
             BPCorridor next=leg;
             if(!next.start || next.goal!=flag || next.to==b->front)
                 next=bp_march_leg(p[0],p[2],flag);
@@ -135,7 +139,8 @@ static int bpa_pushing(int i){
        after a new wave has changed this squad's assignment. */
     BPCorridor *march=bp_march_order(s->team,s->squad,r->goal);
     if(!r->role)return r->choice==BPA_DIVERT && march && march->sign==r->wing;
+    const BPCorridor *local=bp_outer_order(i,r->goal);
     return r->choice==BPA_DIVERT && r->wing && (unsigned)(s->team-1)<2 &&
            (unsigned)(s->squad-1)<32 && bp_siege_role(s->team,s->squad)>=BP_SPLIT &&
-           bp_breakout[s->team].wing[s->squad]==r->wing;
+           (local?local->sign:bp_breakout[s->team].wing[s->squad])==r->wing;
 }

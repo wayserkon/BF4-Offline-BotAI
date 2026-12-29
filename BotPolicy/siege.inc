@@ -8,7 +8,14 @@ typedef struct {
     signed char wing[33];
 } BPBreakout;
 static BPBreakout bp_breakout[3];
-static struct { char *body; int side,squad; float push; } bp_rush[MAX_BOTS];
+typedef struct {
+    char *body;
+    int side,squad;
+    float push;
+    unsigned spawn;
+    BPCorridor outer;
+} BPRush;
+static BPRush bp_rush[MAX_BOTS];
 static void bp_incursion_reset(void);
 static void bp_siege_reset(void){
     bf_screen_reset();

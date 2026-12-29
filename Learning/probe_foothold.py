@@ -9,6 +9,16 @@ Depth is measured from the team's home flag towards B in the X/Z plane.
 Advanced = past the 58% cut. Deep = at least 10 m beyond B. For sustained
 depth require three continuous seconds on foot in that region. This measures
 geometry, not the actual enemy frontline. Flag owner 0 is inconclusive.
+
+pressure_tracks records continuous visits past 58% during pressure, including
+troops already there. Enemy proximity uses the upstream 25 m X/Z exclusion.
+Absence of a nearby traced enemy does not establish spawn eligibility.
+Squad overlaps use frame-stamped requests and recent lane observations only.
+Each raid_request records one sampled candidate, possibly one of several.
+infantry_gaps_s compares a failed attempt or first observed new body to the
+preceding infantry track's last sample. These gaps are not death timers.
+For a selected raid candidate, gap_to_failure_s measures the rejected request,
+gap_to_body_s the new infantry sample. Only emit gaps with a prior team match.
 """
 import argparse
 from bisect import bisect_left
@@ -17,6 +27,7 @@ import csv
 import json
 import math
 from pathlib import Path
+from statistics import median
 
 if __package__:
     from .metro_flanks import B, HOME, META, alignment, events, segment, trace
@@ -84,6 +95,7 @@ def ownership(history):
 class Footprints:
     def __init__(self, times, tracks):
         self.times, self.frames = times, list(times)
+        self.tracks = tracks
         self.starts, self.at = defaultdict(list), {}
         for slot, rows in tracks.items():
             last = None
@@ -121,14 +133,30 @@ class Footprints:
         self.used.add((bot, rows[0][0]))
         return rows[0]
 
+    def gap_at_failure(self, slot, team, sec, precise):
+        # Skip ambiguous failures when a living soldier is visible inside
+        # the time uncertainty interval. Truncated log seconds cover +/- .5 s.
+        uncertainty = .02 if precise else .5
+        previous = next((row for row in reversed(self.tracks.get(slot, ()))
+                         if row[0] <= sec+uncertainty), None)
+        if previous and previous[1] == team and previous[0] < sec-uncertainty:
+            return sec-previous[0]
 
-def sustained(rows, index):
+
+def summary(seconds):
+    if not seconds:
+        return dict(samples=0)
+    return dict(samples=len(seconds), min=round(min(seconds), 3),
+                median=round(median(seconds), 3), max=round(max(seconds), 3))
+
+
+def sustained(rows, index, require_deep=True):
     start, team, life, p = rows[index]
     prev = start
     for i in range(index+1, len(rows)):
         sec, side, current, q = rows[i]
         if ((team, life) != (side, current) or sec-prev > .45 or
-                math.dist(p, q) > 4 or not depth(team, q)[1]):
+                math.dist(p, q) > 4 or (require_deep and not depth(team, q)[1])):
             break
         if sec-start >= 3:
             return True
@@ -136,10 +164,74 @@ def sustained(rows, index):
     return False
 
 
+def pressure_tracks(feet, windows, lines, offset, dispatches):
+    """Keep pressure periods, lives and gaps separate. Count dispatch attempts,
+    including retries, not the number of dead soldiers or successful spawns.
+    """
+    positions, lanes = defaultdict(list), defaultdict(list)
+    for (_, team, sec), point in feet.at.items():
+        positions[team, sec].append(point)
+    for wall, line in lines:
+        if line.startswith('lanes: choice='):
+            a = dict(META.findall(line))
+            if 'squad' in a:
+                lanes[int(a['team']), int(a['b'])].append((wall+.5-offset, int(a['squad'])))
+    visits = {team: [] for team in HOME}
+    for slot, rows in feet.tracks.items():
+        prev, last_life = None, None
+        for sec, team, life, p in rows:
+            if (team, life) != last_life:
+                born, last_life = sec, (team, life)
+            period = next((i for i, (a, b) in enumerate(windows[team]) if a <= sec <= b), None)
+            if period is None or not depth(team, p)[0]:
+                prev = None
+                continue
+            key = team, life, period
+            if (prev is None or prev[0] != key or sec-prev[1] > .45 or math.dist(prev[2], p) > 4):
+                # Lane messages have +/- .5 s uncertainty. Do not infer membership
+                # from the slot number, an earlier life or an ambiguous reassignment.
+                squads = {sq for stamp, sq in lanes[team, slot]
+                          if max(born+.5, sec-6) <= stamp <= sec+.5}
+                squad = next(iter(squads)) if len(squads) == 1 else None
+                visit = dict(slot=slot, life=life, start=sec, lane_squad=squad or None,
+                             samples=0, enemy_within_25m=0, enemy_unknown=0,
+                             min_nearest_m=None, max_nearest_m=None, longest_clear_s=0.)
+                visits[team].append(visit)
+                clear = None
+            prev = key, sec, p
+            visit['last'] = sec
+            visit['samples'] += 1
+            enemies = positions.get((3-team, sec))
+            if not enemies:
+                visit['enemy_unknown'] += 1
+                clear = None
+                continue
+            dist = min(math.hypot(p[0]-q[0], p[2]-q[2]) for q in enemies)
+            if dist < 25:
+                visit['enemy_within_25m'] += 1
+                clear = None
+            else:
+                if clear is None:
+                    clear = sec
+                visit['longest_clear_s'] = max(visit['longest_clear_s'], round(sec-clear, 3))
+            for name, fn in [('min_nearest_m', min), ('max_nearest_m', max)]:
+                old = visit[name]
+                visit[name] = round(dist, 2) if old is None else fn(old, round(dist, 2))
+    for team, tracks in visits.items():
+        tracks.sort(key=lambda v: v['start'])
+        for v in tracks:
+            v['squad_dispatches'] = None
+            if v['lane_squad'] and dispatches[team]:
+                v['squad_dispatches'] = sum(v['start'] <= t <= v['last'] and slot != v['slot']
+                                             and sq == v['lane_squad'] for t, slot, sq in dispatches[team])
+    return visits
+
+
 def audit(lines, offset, duration, feet, flags, names):
     windows = events(lines, offset, duration)[0]
-    keys = ('deploy_requests deploy_ok mate_ok deploy_new_life mate_near_new_life '
+    keys = ('deploy_requests deploy_stamped deploy_ok mate_ok deploy_new_life mate_near_new_life '
             'raid_draws raid_goals raid_requests raid_candidate_ok raid_candidate_near_new_life '
+            'raid_not_selected raid_selected raid_failed raid_fallback raid_near_continuous_3s '
             'guerrilla_candidate radio_near_candidate guerrilla_arrival joined_raid '
             'advanced_new_life deep_new_life deep_near_mate deep_continuous_3s '
             'beacon_attempts raid_beacon_attempts beacon_inventory_decreased beacon_debits '
@@ -148,6 +240,7 @@ def audit(lines, offset, duration, feet, flags, names):
     rounds = {t: Counter(dict.fromkeys(keys, 0)) for t in HOME}
     pressed = {t: counts.copy() for t, counts in rounds.items()}
     holds = {k: list(ownership(history)) for k, (_, history) in flags.items()}
+    dispatches, choices, gaps = defaultdict(list), defaultdict(list), defaultdict(list)
 
     def count(side, sec, key):
         rounds[side][key] += 1
@@ -156,37 +249,85 @@ def audit(lines, offset, duration, feet, flags, names):
 
     def observe(a, sec):
         team, slot, mate = (int(a[k]) for k in ('team', 'bot', 'mate'))
+        frame = int(a['frame']) if 'frame' in a else None
+        exact = feet.stamp(frame) if frame is not None else None
+        squad = int(a['squad']) if 'squad' in a else None
         request = pending if (pending and 0 <= sec-pending[0] <= 1 and
-                              (slot, team) == pending[1:3]) else None
+                              (slot, team) == pending[1:3] and
+                              (frame is None or frame == pending[3]['frame']) and
+                              (squad is None or squad == pending[3]['squad'])) else None
         rear = landing if (landing and 0 <= sec-landing[0] <= 1 and
-                           (slot, team, mate) == landing[1:4]) else None
-        if request or rear:
-            sec = request[3] if request else rear[4]
+                           (slot, team, mate) == landing[1:4] and
+                           (frame is None or exact == landing[4])) else None
+        if frame is not None:
+            if exact is None or abs(sec-exact) > 1:
+                count(team, sec, 'deploy_unaligned')
+                return
+            sec = exact
+            if squad and squad > 0:
+                dispatches[team].append((sec, slot, squad))
+                count(team, sec, 'deploy_stamped')
+        elif request or rear:
+            sec = request[3]['sec'] if request else rear[4]
         count(team, sec, 'deploy_requests')
+        raid = None
+        if request:
+            r = request[3]
+            if r['mate'] != r['candidate']:
+                r['result'] = 'not_selected'
+                count(team, sec, 'raid_not_selected')
+            elif a['ok'] != '1':
+                r['result'] = 'failed'
+                count(team, sec, 'raid_failed')
+            elif mate < 0:
+                r['result'] = 'fallback'
+                count(team, sec, 'raid_fallback')
+            elif mate == r['candidate'] and slot != mate:
+                raid = r
+                raid['result'] = 'ok'
+                count(team, sec, 'raid_candidate_ok')
+            else:
+                r['result'] = 'mismatch'
+        precise = bool(request or rear or exact is not None)
         if a['ok'] != '1':
+            gap = feet.gap_at_failure(slot, team, sec, precise)
+            if gap is not None:
+                gaps[team, 'failed_attempt'].append(gap)
+                if request and request[3]['result'] == 'failed':
+                    request[3]['gap_to_failure_s'] = round(gap, 3)
             return
         count(team, sec, 'deploy_ok')
         if mate >= 0:
             count(team, sec, 'mate_ok')
-        raid = request and mate >= 0 and mate == request[4] == request[5]
-        if raid:
-            count(team, sec, 'raid_candidate_ok')
         if rear:
             count(team, sec, 'rear_report_ok')
-        start = feet.arrival(slot, team, sec, bool(request or rear))
+        start = feet.arrival(slot, team, sec, precise)
         if not start:
             return
         when, rows, i = start
+        if i and rows[i-1][1] == team:
+            gap = when-rows[i-1][0]
+            gaps[team, 'new_life'].append(gap)
+            if raid:
+                raid['gap_to_body_s'] = round(gap, 3)
         point = rows[i][3]
         peer = feet.at.get((mate, team, when))
         close = mate >= 0 and mate != slot and peer and nearby(point, peer, 6)
         advanced, deep = depth(team, point)
         count(team, sec, 'deploy_new_life')
+        if raid:
+            raid['result'] = 'new_life'
+            raid['advanced'] = advanced
         if rear:
             count(team, sec, 'rear_report_new_life')
         if close:
             count(team, sec, 'mate_near_new_life')
             if raid:
+                raid['result'] = 'near'
+                raid['distance_m'] = round(math.dist(point, peer), 2)
+                raid['continuous_3s'] = sustained(rows, i, require_deep=False)
+                if raid['continuous_3s']:
+                    count(team, sec, 'raid_near_continuous_3s')
                 count(team, sec, 'raid_candidate_near_new_life')
         if advanced:
             count(team, sec, 'advanced_new_life')
@@ -231,6 +372,9 @@ def audit(lines, offset, duration, feet, flags, names):
             continue
         if line.startswith('guerrilla: ') and line.split()[1] not in ('plan', 'anchor', 'capture', 'end'):
             continue
+        # Early beacon logs cannot attribute attempts to either team.
+        if line.startswith('beacon: ') and 'team' not in a:
+            continue
         team = int(a['team'])
         if line.startswith('guerrilla: '):
             stage = line.split()[1]
@@ -264,8 +408,13 @@ def audit(lines, offset, duration, feet, flags, names):
             exact = feet.stamp(int(a['frame']))
             pending = None
             if exact is not None and abs(sec-exact) <= 1:
-                pending = (sec, int(a['bot']), team, exact, int(a['mate']), int(a['candidate']))
-            count(team, sec, 'raid_requests')
+                r = {key: int(a[key]) for key in ('bot', 'frame', 'mate', 'squad', 'candidate')}
+                r.update(sec=exact, result='unmatched')
+                if r['mate'] == r['candidate']:
+                    count(team, exact, 'raid_selected')
+                choices[team].append(r)
+                pending = sec, r['bot'], team, r
+            count(team, exact if pending else sec, 'raid_requests')
         elif line.startswith('policy: rear_arrival '):
             exact = feet.stamp(int(a['frame']))
             landing = None
@@ -310,6 +459,7 @@ def audit(lines, offset, duration, feet, flags, names):
                     if depth(team, pos)[1]:
                         count(team, when, 'linked_placer_deep')
 
+    tracks = pressure_tracks(feet, windows, lines, offset, dispatches)
     result = {}
     for t, (name, _, _) in HOME.items():
         changes = []
@@ -324,6 +474,8 @@ def audit(lines, offset, duration, feet, flags, names):
                     if kind == 'takeover':
                         count(t, begin, 'held_enemy_flag_3s')
         result[name] = dict(team=t, pressure=[[round(s, 2), round(e, 2)] for s, e in windows[t]],
+                            pressure_tracks=tracks[t], raid_choices=choices[t],
+                            infantry_gaps_s={k: summary(gaps[t, k]) for k in ('failed_attempt', 'new_life')},
                             holds=sorted(changes, key=lambda a: a['start']),
                             whole=rounds[t], under_pressure=pressed[t])
     return result

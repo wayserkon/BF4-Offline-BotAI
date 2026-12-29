@@ -26,6 +26,9 @@ static void cmd_spawnfull(const char *args){
     if(last<0 || last>=world.botCount)abort();
     if(!players[last].deny)players[last].alive=1;
 }
+#define BF_FIELD 1
+static uint64_t level_id=1;
+static uint64_t current_level(void){return level_id;}
 #include "deploy_host.inc"
 #define EXPECT(v) do{checks++;if(!(v)){fprintf(stderr,"Deployment line %d: %s\n",__LINE__,#v);return 1;}}while(0)
 int main(void){
@@ -83,6 +86,76 @@ int main(void){
     world.frame+=20;bp_deploy_one();EXPECT(players[3].alive && g_mateSpawnAt[5]==world.frame);
     world.botCount=2;players[0].alive=0;
     world.frame+=20;bp_deploy_one();EXPECT(players[0].alive);
+    /* A five-person squad. Cursor points at two fresh casualties. The
+       older casualty can use the survivor now, the fourth still awaits
+       revive. A round-robin pass would spend both opportunities on denials. */
+    world.botCount=5;
+    for(int i=0;i<5;i++)players[i]=(Player){.team=1,.squad=1,.alive=1,.anchor=-1};
+    world.frame+=20;bp_deploy_one();
+    players[3].alive=players[4].alive=0;
+    players[3].timer=1;players[4].down=1;
+    old=calls;
+    for(int t=0;t<20;t++){world.frame+=20;bp_deploy_one();}
+    EXPECT(calls==old);
+    players[1].alive=players[2].alive=0;
+    players[1].deny=players[2].deny=1;
+    players[3].timer=0;players[3].anchor=0;
+    world.frame+=20;bp_deploy_one();
+    EXPECT(calls==old+1 && last==3 && via==0 && players[3].alive && !players[4].alive);
+    players[4].down=0;
+    world.frame+=20;bp_deploy_one();EXPECT(last==4 && players[4].alive);
+    world.frame+=20;bp_deploy_one();EXPECT(calls==old+3 && last==1);
+    /* Persistent denials must not starve a newly eligible soldier. */
+    world.botCount=12;
+    for(int i=0;i<12;i++){
+        world.bots[i]=(char*)&players[i];
+        players[i]=(Player){.team=1,.squad=1+i/5,.alive=1,.anchor=-1};
+    }
+    world.frame+=20;bp_deploy_one();
+    for(int i=0;i<11;i++){players[i].alive=0;players[i].deny=1;}
+    for(int t=0;t<64;t++){world.frame+=20;bp_deploy_one();}
+    players[11].alive=0;
+    for(int t=0;t<24 && !players[11].alive;t++){world.frame+=20;bp_deploy_one();}
+    EXPECT(players[11].alive);
+    BPRetry swapped={0};
+    bp_presence(&swapped,1,50,1);bp_result(&swapped,70,0);
+    bp_presence(&swapped,2,90,0);
+    EXPECT(!swapped.deployed && !swapped.failures && !bp_queue_age(&swapped,90,12));
+    bp_result(&swapped,110,0);
+    bp_presence(&swapped,2,7,0);
+    EXPECT(!swapped.failures && !bp_queue_age(&swapped,7,12));
+    BPDeployWindow w={0};
+    bp_window_tick(&w,1500);
+    bp_window_success(&w,&swapped,1500);
+    EXPECT(!w.n);
+    BPRetry oldlife={.deployed=1,.last_body=780,.failures=2,.failed_at=1340};
+    BPRetry fresh={.deployed=1,.last_body=900,.failures=1,.failed_at=1110};
+    for(int k=0;k<4;k++)bp_window_success(&w,&oldlife,1500+20*k);
+    EXPECT(bp_queue_priority(&oldlife,&w,1500,64)<bp_queue_priority(&fresh,&w,1500,64));
+    bp_window_success(&w,&oldlife,1580);
+    EXPECT(w.earliest==720 && bp_queue_priority(&oldlife,&w,1500,64)>bp_queue_priority(&fresh,&w,1500,64));
+    EXPECT(!bp_eligible(&oldlife,1,1500,1));
+    oldlife=(BPRetry){.deployed=1,.last_body=780,.failures=3,.failed_at=1500};
+    EXPECT(bp_queue_priority(&oldlife,&w,1620,64)==bp_queue_age(&oldlife,1620,64));
+    for(int k=0;k<16;k++)bp_window_success(&w,&oldlife,1680);
+    EXPECT(w.earliest==900);
+    bp_window_success(&w,&fresh,1200);
+    EXPECT(w.earliest==300);
+    bp_window_tick(&w,20);EXPECT(!w.n && !w.earliest);
+    /* Same roster objects, increasing frames and a new level. First wave
+       must stagger again. Mid-round respawns are not a first wave. */
+    world.botCount=2;
+    for(int i=0;i<2;i++)players[i]=(Player){.team=1,.squad=1,.alive=1,.anchor=-1};
+    world.frame+=20;bp_deploy_one();
+    players[0].alive=players[1].alive=0;
+    level_id++;old=calls;
+    world.frame+=20;bp_deploy_one();EXPECT(calls==old+1 && last==0);
+    world.frame+=20;bp_deploy_one();EXPECT(calls==old+1 && !players[1].alive);
+    world.frame+=140;bp_deploy_one();EXPECT(calls==old+2 && last==1);
+    players[0].alive=0;world.frame+=20;bp_deploy_one();EXPECT(calls==old+3 && last==0);
+    players[0].alive=players[1].alive=0;
+    world.frame=30;bp_deploy_one();EXPECT(calls==old+4 && last==0);
+    world.frame+=20;bp_deploy_one();EXPECT(calls==old+4 && !players[1].alive);
     world.botCount=0;old=calls;bp_deploy_one();EXPECT(calls==old);
     printf("Deployment dispatcher: %d passed\n",checks);
     return 0;

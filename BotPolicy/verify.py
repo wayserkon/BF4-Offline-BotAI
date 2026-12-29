@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix="BotPolicy-") as tmp:
     sp.run(cc + ["-Wall", "-Wextra", "-Werror", here/"check.c", "-o", check], check=True)
     report = sp.check_output([check])
     for case in ("siege", "smoke", "countergear", "advice", "deployable", "deployable_relay",
-                 "close_arms", "close_host"):
+                 "close_arms", "close_host", "zoom"):
         test = root / (case+".exe")
         sp.run(cc + ["-Wall", "-Wextra", "-Werror", here/(case+"_tests.c"), "-o", test], check=True)
         sp.run([test], check=True)

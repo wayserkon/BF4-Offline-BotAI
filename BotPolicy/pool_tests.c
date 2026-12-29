@@ -82,6 +82,44 @@ static int metro_bend_tests(void){
     REQUIRE(!bpl_metro_bends(&stalled,&grid,50,p,-184,-283,&x,&z));
     REQUIRE(!bpl_metro_bends(&stalled,&grid,185,p,-184,-283,&x,&z));
     REQUIRE(bpl_metro_bends(&stalled,&grid,215,p,-184,-283,&x,&z));
+    float stairs[][3]={{-191.3f,63.2f,-542.66f},{-194.8f,64.4f,-543.1f},
+                       {-205.1f,63.1f,-543.4f},{-199.9f,64.4f,-544.1f}};
+    for(unsigned j=0;j<sizeof stairs/sizeof *stairs;j++){
+        BPLState a={0};
+        float *r=stairs[j];
+        for(unsigned f=1;f<=260 && r[2]<-539.55f;f++){
+            REQUIRE(bpl_metro_bends(&a,&grid,f,r,-196,-401,&x,&z));
+            float scale=.06f/hypotf(x-r[0],z-r[2]);
+            r[0]+=(x-r[0])*scale;r[2]+=(z-r[2])*scale;
+            if(r[0]<-193 && r[0]>-203)r[1]=64.4f;
+            if(r[2]>-542.42f)REQUIRE(r[0]>=-201.12f && r[0]<=-197.18f);
+        }
+        REQUIRE(r[2]>=-539.55f && !bpl_metro_bends(&a,&grid,270,r,-196,-401,&x,&z));
+    }
+    BPLState a={0};
+    float tread[]={-192,63.85f,-543.3f};
+    REQUIRE(!bpl_metro_bends(&a,&grid,1,tread,-192,-579,&x,&z));
+    REQUIRE(!bpl_metro_bends(&a,&grid,1,tread,-188,-540,&x,&z));
+    REQUIRE(!bpl_metro_bends(&a,&grid,1,(float[]){-192,60,-543},-196,-401,&x,&z));
+    REQUIRE(!bpl_metro_bends(&a,&grid,1,(float[]){-192,64,-541},-196,-401,&x,&z));
+    grid.w++;
+    REQUIRE(!bpl_metro_bends(&a,&grid,1,tread,-196,-401,&x,&z));
+    grid.w--;
+    REQUIRE(bpl_metro_bends(&a,&grid,1,tread,-196,-401,&x,&z));
+    REQUIRE(!bpl_metro_bends(&a,&grid,50,tread,-196,-401,&x,&z));
+    REQUIRE(!bpl_metro_bends(&a,&grid,100,tread,-196,-401,&x,&z));
+    float west[][3]={{-243,64.43f,-520.23f},{-245,64.43f,-528},{-247,64.43f,-522}};
+    for(int j=0;j<3;j++){
+        BPLState w={0};float *r=west[j];
+        REQUIRE(!bpl_metro_bends(&w,&grid,1,r,-241,-558,&x,&z));
+        for(unsigned f=1;f<250 && r[2]<-518.55f;f++){
+            REQUIRE(bpl_metro_bends(&w,&grid,f,r,-197,-401,&x,&z));
+            float scale=.07f/hypotf(x-r[0],z-r[2]);
+            r[0]+=(x-r[0])*scale;r[2]+=(z-r[2])*scale;
+            if(r[2]>-520.05f)REQUIRE(r[0]<-246.35f);
+        }
+        REQUIRE(r[2]>=-518.55f);
+    }
     return 0;
 }
 static int corner_tests(void){
@@ -262,6 +300,25 @@ static int metro_paths(void){
     float p[]={-165,64.45f,-516},q[]={-165,64.45f,-505};
     REQUIRE(bpn_metro_face(p,q,0) && !bpn_metro_face(q,p,0));
     REQUIRE(!nav_segment_clear(bpn_path_ray(),p,q) && nav_segment_clear(bpn_path_ray(),q,p));
+    const float blocked[][4]={{-232,64.29f,-504.07f,-242},{-199,65.03f,-520.9f,-195}};
+    for(int k=0;k<2;k++){
+        const float *b=blocked[k];
+        float u[]={b[0],b[1],b[2]-2},v[]={b[0],b[1],b[2]+3};
+        REQUIRE(bpn_metro_face(u,v,0) && !bpn_metro_face(v,u,0));
+        REQUIRE(!nav_segment_clear(bpn_path_ray(),u,v));
+        u[1]=v[1]=60;
+        REQUIRE(!bpn_metro_face(u,v,0) && nav_segment_clear(bpn_path_ray(),u,v));
+        u[1]=v[1]=b[1];u[0]=v[0]=b[3];
+        REQUIRE(!bpn_metro_face(u,v,0) && nav_segment_clear(bpn_path_ray(),u,v));
+        BPNPath walk={.start=nav_nearest_node(g_nav,b[0],b[1],b[2]-6),
+                      .end=nav_nearest_node(g_nav,b[0],b[1],b[2]+8)};
+        int n=bpn_route(&bpn_map,&walk,&work);
+        REQUIRE(n>2 && !walk.swam && !walk.leg);
+        for(int j=1;j<n;j++){
+            bpn_pos(&bpn_map,walk.nodes[j-1],u);bpn_pos(&bpn_map,walk.nodes[j],v);
+            REQUIRE(!bpn_metro_face(u,v,0));
+        }
+    }
     for(int sign=-1;sign<=1;sign+=2){
         float side[]={p[0]+14*sign,p[1],p[2]};
         REQUIRE(!nav_segment_clear(bpn_path_ray(),p,side) && nav_segment_clear(bpn_path_ray(),side,p));

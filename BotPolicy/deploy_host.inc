@@ -89,17 +89,47 @@ static void bp_deploy_one(void){
     static unsigned cursor;
     static unsigned wave[3][33];
     static BPRetry retry[MAX_BOTS];
+    static BPDeployWindow window;
+    static uint64_t level;
     int count=H->botCount;
     if(count<=0 || count>MAX_BOTS)return;
+    uint64_t map=0;
+#ifdef BF_FIELD
+    map=current_level();
+#endif
+    /* Roster pointers can survive a map transition. Keep this reset
+       independent from the tactical observer restarting mid-round. */
+    if(level!=map || H->frame<window.frame){
+        level=map;cursor=0;
+        memset(wave,0,sizeof wave);
+        memset(retry,0,sizeof retry);
+        window=(BPDeployWindow){0};
+    }
+    bp_window_tick(&window,H->frame);
+    int queue[MAX_BOTS],n=0;
+    unsigned priority[MAX_BOTS];
+    /* Stable order for ties. Gather cheap eligibility first so that only
+       the actual dispatch (or a staggered HQ) evaluates squad choices. */
     for(int off=0;off<count;off++){
         int i=bp_queue_slot(cursor,off,count);
         char *pl=H->bots[i];
-        if(!pl)continue;
-        if(player_soldier(pl)){retry[i].failures=0;continue;}
+        int alive=pl && player_soldier(pl);
+        bp_presence(&retry[i],(uintptr_t)pl,H->frame,alive);
+        if(!pl || alive)continue;
         if(bot_wait_revive(pl) || (pl==g_removingPl && H->frame-g_removingAt<15*60))continue;
         float timer=0;
         if(!safe_read(pl+OFF_PLAYER_SPAWN_TIMER,&timer,4) ||
            !bp_eligible(&retry[i],(uintptr_t)pl,H->frame,timer))continue;
+        unsigned age=bp_queue_priority(&retry[i],&window,H->frame,count);
+        int j=n++;
+        while(j>0 && priority[j-1]<age){
+            priority[j]=priority[j-1];queue[j]=queue[j-1];j--;
+        }
+        priority[j]=age;queue[j]=i;
+    }
+    for(int k=0;k<n;k++){
+        int i=queue[k];
+        char *pl=H->bots[i];
         int team=player_team(pl),sq=player_squad(pl);
         if(team<1 || team>2)continue;
         int m=squad_spawn_mate(i);
@@ -136,9 +166,10 @@ static void bp_deploy_one(void){
         }
 #endif
         if(ok && m<0 && hq)*hq=H->frame;
+        if(ok)bp_window_success(&window,&retry[i],H->frame);
         bp_result(&retry[i],H->frame,ok);
-        bot_log("policy: deploy bot=%d team=%d mate=%d ok=%d retry=%d",i,
-                player_team(pl),m,ok,retry[i].failures);
+        bot_log("policy: deploy bot=%d team=%d mate=%d ok=%d retry=%d squad=%d frame=%u",i,
+                player_team(pl),m,ok,retry[i].failures,sq,H->frame);
         return;
     }
 }

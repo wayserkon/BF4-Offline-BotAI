@@ -7,7 +7,8 @@
     [ValidateRange(2,64)][int]$Bots=60,
     [ValidateRange(15,3600)][int]$Seconds=120,
     [Parameter(Mandatory)][string]$Folder,
-    [ValidateSet('gpu','policy')][string]$Mode='gpu'
+    [ValidateSet('gpu','policy','balanced')][string]$Mode='gpu',
+    [switch]$NoZoom
 )
 $ErrorActionPreference='Stop'
 if(!$Policy){$Policy=Join-Path $PSScriptRoot '..\spatial-152.npz'}
@@ -23,7 +24,7 @@ function Assert-FreeOfflineServer {
 Assert-FreeOfflineServer
 $initial=(Get-FileHash -LiteralPath $module).Hash
 $Folder=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Folder)
-& "$PSScriptRoot\BuildLive.ps1" -Folder $Folder -Lab $Lab -Policy $Policy -Arm
+& "$PSScriptRoot\BuildLive.ps1" -Folder $Folder -Lab $Lab -Policy $Policy -Arm -NoZoom:$NoZoom
 $prev=Join-Path $Folder 'previous.dll'
 $candidate=Join-Path $Folder 'BotModCore.dll'
 $trialHash=(Get-FileHash -LiteralPath $candidate).Hash

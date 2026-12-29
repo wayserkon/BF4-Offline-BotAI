@@ -79,6 +79,61 @@ static BPCorridor bp_march_leg(float x,float z,int goal){
     m.start=bp_flags[m.from].identity;m.end=bp_flags[m.to].identity;
     return m;
 }
+/* Use the common flag axis even if the squad centroid is behind an
+   entrance. The worker still has to find a connected, affordable path.
+   A soldier split from the group cannot earn its formation bonus. */
+static void bp_outer_plan(int t,float context[][BF_DIM]){
+    BPRaidTeam *r=bp_raiders+t;
+    float pressure=bp_siege_level(t);
+    for(int i=0;i<H->botCount;i++){
+        BPTeam *s=bp_team+i;
+        if(s->team!=t)continue;
+        BPRush *u=bp_rush+i;
+        u->outer=(BPCorridor){0};
+        int q=s->squad,role=bp_siege_role(t,q);
+        if(pressure<.45f || role<BP_SPLIT || !s->mobile || !bp_siege_push(i) ||
+           !r->home || (unsigned)r->index>=32 || bp_flags[r->index].identity!=r->home ||
+           !bp_flags[r->index].valid || DRIVE(i)->manual || player_vehicle(H->bots[i]))continue;
+        int goal=bp_raid_goal(i);
+        if(goal<0)goal=bp_strategy_goal(t,q);
+        if(goal<0 || goal==r->index)continue;
+        const float *origin=bp_flags[r->index].pos;
+        BPCorridor a=bp_march_leg(origin[0],origin[2],goal);
+        if(!a.start || a.from!=r->index)continue;
+        float pos[3],len=bpl_project(a,s->position,pos);
+        if(fabsf(pos[1])>9 || fabsf(pos[2])<23)continue;
+        int sign=pos[2]>0?1:-1,assigned=bp_breakout[t].wing[q];
+        float x[BF_DIM];memcpy(x,context[q],sizeof x);
+        x[3]=sign;
+        float value=bpl_value(&bpl_route[1+sign],x)-bpl_value(&bpl_route[1+assigned],x);
+        int used=bpl_covered(&bpl_coverage[t][a.from][a.to],sign+1,H->frame);
+        float odds=bp_outer_odds(pos[2],pos[0],len,pressure,role,value,used);
+        unsigned seed=bf_mix(bp_breakout[t].wave+bp_spawned[i]*953u+i*1733u);
+        if((seed>>8)>=16777216.f*odds)continue;
+        a.sign=sign;a.epoch=H->frame;u->outer=a;u->spawn=bp_spawned[i];
+        if(bpg_trial)bot_log("siege: outer team=%d squad=%d b=%d frame=%u goal=%d assigned=%d wing=%d p=%.3f",
+            t,q,i,H->frame,goal,assigned,sign,odds);
+    }
+}
+static const BPCorridor *bp_outer_order(int i,int goal){
+    BPRush *u=bp_rush+i;
+    BPCorridor *a=&u->outer;
+    if(!a->sign || goal!=a->goal || H->frame-a->epoch>210 || u->spawn!=bp_spawned[i] ||
+       bp_siege_role(u->side,u->squad)<BP_SPLIT || !bp_siege_push(i) ||
+       !bp_flags[a->from].valid || !bp_flags[a->to].valid ||
+       a->start!=bp_flags[a->from].identity || a->end!=bp_flags[a->to].identity)return NULL;
+    return a;
+}
+static int bp_crosses_flank(int i,const float *p,const float *dest){
+    if(!bp_rush[i].outer.sign)return 0;
+    int goal=bp_raid_goal(i);
+    if(goal<0)goal=bp_strategy_goal(bp_team[i].team,bp_team[i].squad);
+    const BPCorridor *a=bp_outer_order(i,goal);
+    if(!a)return 0;
+    float one[3],two[3];
+    bpl_project(*a,p,one);bpl_project(*a,dest,two);
+    return bp_outer_recall(one[0],two[0],one[2],two[2]);
+}
 static void bp_march_plan(int t){
     BPCorridor legs[33]={0};BPWave squad[33]={0};float sx[33]={0},sz[33]={0};
     float lateral[33]={0},context[33][BF_DIM]={{0}};
@@ -126,6 +181,7 @@ static void bp_march_plan(int t){
     }
     for(int q=1;q<=32;q++)if(legs[q].start)bpl_begin(t,q,legs+q,context[q]);
     memcpy(bp_march[t],legs,sizeof legs);
+    bp_outer_plan(t,context);
 }
 static BPCorridor *bp_march_order(int t,int q,int goal){
     if(t<1 || t>2 || q<1 || q>32 || goal<0 || bp_siege_role(t,q))return NULL;
@@ -146,7 +202,10 @@ static int bp_break_march(int i,const float *p){
     int march=raid<0 && bp_active && bp_march_order(t,q,k)!=NULL;
     if(!march && (push<.24f || (!role && raid<0)))return 0;
     BPBreakout *b=bp_breakout+t;
-    if((s->medic && (s->human || (s->partner && raid<0))) || g_aimPtOn[i]>1 ||
+    int escort=s->medic && s->partner && raid<0;
+    if(escort && (unsigned)(s->partner-1)<H->botCount &&
+       bp_crosses_flank(i,p,bp_team[s->partner-1].position))escort=0;
+    if(escort || (s->medic && s->human) || g_aimPtOn[i]>1 ||
        g_prone[i] || g_passive[i] || g_inject[i].n || g_repVeh[i] || g_hideVeh[i] ||
        g_rocketVeh[i] || g_gliding[i] || g_boardUntil[i] || g_inCover[i] ||
        g_giveOn[i] || g_placeAt[i] || g_reviving[i] || g_nadeAt[i] || bp_recall[i] ||

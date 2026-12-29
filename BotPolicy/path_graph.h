@@ -62,14 +62,21 @@ static inline int bpn_metro_grid(const NavGrid *g){
         fabsf(g->x0+346.79254f)<.01f && fabsf(g->z0+677.64093f)<.01f &&
         !strncmp(g->level,"XP0_Metro_ConquestLarge0",sizeof g->level);
 }
+static inline int bpn_metro_cross(const float *p,const float *q,float lift,float z,
+                                  float lo,float hi,float floor,float top){
+    if(!(p[2]<z && q[2]>=z))return 0;
+    float t=(z-p[2])/(q[2]-p[2]);
+    float x=p[0]+(q[0]-p[0])*t,y=p[1]+(q[1]-p[1])*t-lift;
+    return x>=lo && x<=hi && y>=floor && y<=top;
+}
 static inline int bpn_metro_face(const float *p,const float *q,float lift){
-    const float z=-514.64f;
-    if(p[2]<z && q[2]>=z){
-        float t=(z-p[2])/(q[2]-p[2]);
-        float x=p[0]+(q[0]-p[0])*t,y=p[1]+(q[1]-p[1])*t-lift;
-        /* Leave clearance for the follower's 1.5 m early waypoint switch. */
-        if(x>=-173.5f && x<=-149.5f && y>=63.95f && y<=65.1f)return 1;
-    }
+    /* Keep the walking planner and its line-of-sight simplifier on the
+       same side of low barriers. West and centre crossings outside these
+       intervals are confirmed by continuous upper-floor tracks. Vaults
+       still use the host's clearance probes, never these walking edges. */
+    if(bpn_metro_cross(p,q,lift,-514.64f,-173.5f,-149.5f,63.95f,65.1f) ||
+       bpn_metro_cross(p,q,lift,-503.81f,-240.35f,-222.75f,63.9f,64.95f) ||
+       bpn_metro_cross(p,q,lift,-520.61f,-203.45f,-196.95f,64.15f,65.25f))return 1;
     /* Rays from the dead end also hit two short side faces. Leave the
        approach behind the soldier open for an ordinary path back out. */
     float side;
@@ -83,7 +90,7 @@ static inline int bpn_metro_face(const float *p,const float *q,float lift){
 /* Apply only to the worker copy, including refreshes after live edits.
    Never change the host cache or publish a replacement edge. */
 static inline void bpn_filter_face(BPNMap *a,const NavGrid *g,int i){
-    if(a->w!=156 || (unsigned)(i/6/156-79)>3 || !bpn_metro_grid(g))return;
+    if(a->w!=156 || (unsigned)(i/6/156-78)>10 || !bpn_metro_grid(g))return;
     float p[3];bpn_pos(a,i,p);
     for(int d=0;d<8;d++){
         int j=bpn_step(a,i,d);

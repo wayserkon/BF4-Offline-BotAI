@@ -1,6 +1,14 @@
 """Integration points for the pinned upstream source, after v1.4 edits."""
 
 def integrate(lines,before):
+    # Keep zoom outside the inventory pulse and the fire/stance action list.
+    before(300,"#ifndef BP_NO_ZOOM\nstatic void bp_zoom_input(int,void *);\n#endif")
+    before(319,"#ifndef BP_NO_ZOOM\n    bp_zoom_input(i,st);\n#endif")
+    before(1079,"#ifndef BP_NO_ZOOM\nstatic void bp_zoom_commit(int,const int *,int);\n#endif")
+    before(1102,"#ifndef BP_NO_ZOOM\n        bp_zoom_commit(i,acts,nact);\n#endif")
+    before(5769,"""#if defined(BF_FIELD) && !defined(BP_NO_ZOOM)
+        bp_zoom_plan(i,so,&current,held,mag,burst_style);
+#endif""")
     # Player-issued Get Out remains authoritative. Never turn an automated
     # passenger drop into a free tank for the other side.
     before(2446,"""static int bp_crew_driver(int);

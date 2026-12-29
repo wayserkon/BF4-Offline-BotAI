@@ -2,6 +2,16 @@
 #include <stdio.h>
 #define CHECK(test) do{if(!(test)){fprintf(stderr,"siege line %d: %s\n",__LINE__,#test);return 1;}}while(0)
 int main(void){
+    float split=bp_outer_odds(40,-22,118,.9f,BP_SPLIT,.25f,0);
+    CHECK(split>.75f && split<1);
+    CHECK(bp_outer_odds(-40,-22,118,.9f,BP_SPLIT,.25f,0)==split);
+    CHECK(bp_outer_odds(40,-22,118,.9f,BP_SPLIT,-.25f,1)<split);
+    CHECK(!bp_outer_odds(40,-22,118,.9f,BP_FRONT,.25f,0));
+    CHECK(!bp_outer_odds(40,-22,118,.1f,BP_SPLIT,.25f,0));
+    CHECK(!bp_outer_odds(7,-22,118,.9f,BP_RAID,.25f,0));
+    CHECK(!bp_outer_odds(40,101,118,.9f,BP_RAID,.25f,0));
+    CHECK(bp_outer_recall(10,14,-48,3) && bp_outer_recall(10,-5,-48,-46));
+    CHECK(!bp_outer_recall(10,16,-48,-41) && !bp_outer_recall(10,120,-48,0));
     {
         BPLCoverage c={0};
         float p[]={30,0,15},q[]={45,0,16};

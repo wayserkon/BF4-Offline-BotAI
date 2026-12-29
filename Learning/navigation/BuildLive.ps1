@@ -6,7 +6,8 @@
     [string]$Python="$Lab\training-cu128\Scripts\python.exe",
     [string]$Zig="$Lab\compiler\ziglang\zig.exe",
     [string]$SourceDir="$Lab\src",
-    [switch]$Arm
+    [switch]$Arm,
+    [switch]$NoZoom
 )
 $ErrorActionPreference='Stop'
 if(!$Policy){$Policy=Join-Path $PSScriptRoot '..\spatial-152.npz'}
@@ -115,7 +116,9 @@ Copy-Item -LiteralPath "$PSScriptRoot\live_sample.inc" -Destination "$Folder\liv
 # UTF-16 numeric constants keep non-ASCII paths intact without C-escaping.
 $units=($Folder.ToCharArray()|ForEach-Object {[int]$_}) -join ','
 [IO.File]::WriteAllText("$Folder\live_path.h","static const wchar_t bp_live_directory[]={$units,0};",$utf8)
-& $Zig cc -DBP_NAV_RECORD=1 -DBF_ARENA=1 -DBF_SPATIAL=1 -DBF_SPATIAL_LIVE=1 -std=gnu11 -O2 -shared "$Folder\core.c" "$Folder\chat.c" "$Folder\nav.c" -lws2_32 -o "$Folder\BotModCore.dll"
+$extra = @()
+if($NoZoom){$extra += '-DBP_NO_ZOOM=1'}
+& $Zig cc @extra -DBP_NAV_RECORD=1 -DBF_ARENA=1 -DBF_SPATIAL=1 -DBF_SPATIAL_LIVE=1 -std=gnu11 -O2 -shared "$Folder\core.c" "$Folder\chat.c" "$Folder\nav.c" -lws2_32 -o "$Folder\BotModCore.dll"
 if($LASTEXITCODE){throw 'Could not link trial module'}
 if($Arm){New-Item -ItemType File -Path "$Folder\live.arm" | Out-Null}
 Get-FileHash -LiteralPath "$Folder\frozen.npz","$Folder\BotModCore.dll" | Format-List Path,Hash

@@ -12,12 +12,57 @@ typedef struct {
     float failed[3],dest[3],origin[3],point[3],best;
     BPLTrail trail;
 } BPLState;
+/* Follow just one measured bend. Bail out on a blocked entrance even if
+   the agent keeps moving across the mouth of the passage. */
+static int bpl_bend(BPLState *a,unsigned f,const float *p,int id,float gx,float gz,
+                    float *x,float *z){
+    float dist=hypotf(p[0]-gx,p[2]-gz);
+    if(a->bend!=id || dist+.3f<a->bendBest){
+        a->bend=id;a->bendBest=dist;a->bendAt=f;
+    }else if(f-a->bendAt>48){
+        a->bend=0;a->bendRetry=f+165;
+        return 0;
+    }
+    *x=gx;*z=gz;return 1;
+}
+/* A concourse. Both stairs run across the approach axis. The first
+   coarse node on the far side of the railing can look closer than the
+   landing. Stay on the tread and turn through the opening on our side.
+   Leave the parallel lower passage and the two outer approaches alone. */
+static int bpl_metro_landing(BPLState *a,unsigned f,const float *p,float tx,float tz,
+                             float *x,float *z){
+    if(!(tz>-536 && fabsf(tx-p[0])<1.55f*(tz-p[2]) &&
+         p[1]>62.55f && p[1]<65.15f && p[0]>-206.2f && p[0]<-189.95f &&
+         p[2]>-544.55f && p[2]<-539.55f))return 0;
+    if(p[0]>-197.18f){
+        if(p[2]>-542.42f)return 0;
+        return bpl_bend(a,f,p,6,-197.9f,-543.55f,x,z);
+    }
+    if(p[0]<-201.12f){
+        if(p[2]>-542.42f)return 0;
+        return bpl_bend(a,f,p,7,-200.25f,-543.46f,x,z);
+    }
+    if(p[1]<63.95f)return 0;
+    return bpl_bend(a,f,p,8,fmaxf(-200.35f,fminf(-197.75f,p[0])),-537.4f,x,z);
+}
 /* C-side spawn, lower passage. The fine grid points through two corners:
    actual exits crossed Z=-220 west of X=-167.1, then Z=-226.5 west
    of X=-171.0. Follow only the two bends, never the parallel tunnel,
    reverse traffic or an order inside the passage. */
 static int bpl_metro_bends(BPLState *a,const NavGrid *grid,unsigned f,const float *p,
                             float tx,float tz,float *x,float *z){
+    if(p[2]<-530 && f>=a->bendRetry && bpn_metro_grid(grid))
+        return bpl_metro_landing(a,f,p,tx,tz,x,z);
+    /* West concourse, forward only. The short chest ray usually misses
+       the low edge at Z=-520.2. Approach the observed gap before turning. */
+    if(p[2]>-528.9f && p[2]<-518.55f && p[0]>-249.1f && p[0]<-239.9f &&
+       p[1]>64.05f && p[1]<65.1f && tz>-510 && fabsf(tx-p[0])<1.4f*(tz-p[2]) &&
+       f>=a->bendRetry && bpn_metro_grid(grid)){
+        if(p[0]>-246.65f && p[2]<-520.05f)
+            return bpl_bend(a,f,p,9,-247.55f,-521.45f,x,z);
+        if(p[0]<=-246.15f)
+            return bpl_bend(a,f,p,10,-247.05f,-516.75f,x,z);
+    }
     if(!(p[2]<-213 && p[2]>-230 && p[1]>58.05f && p[1]<59.65f &&
          p[0]>-174 && p[0]<-162.3f && tz<-244 && fabsf(tx-p[0])<1.4f*(p[2]-tz)) ||
        f<a->bendRetry || !bpn_metro_grid(grid))return 0;
@@ -32,14 +77,7 @@ static int bpl_metro_bends(BPLState *a,const NavGrid *grid,unsigned f,const floa
     /* Stay in the measured lane. Do not pull a soldier walking through
        the other opening back towards the obstacle. */
     if(p[0]<via[k][0]-1.1f || p[0]>via[k][0]+4.35f)return 0;
-    float dist=hypotf(p[0]-via[k][0],p[2]-via[k][1]);
-    if(a->bend!=k+1 || dist+.3f<a->bendBest){
-        a->bend=k+1;a->bendBest=dist;a->bendAt=f;
-    }else if(f-a->bendAt>48){
-        a->bend=0;a->bendRetry=f+165;
-        return 0;
-    }
-    *x=via[k][0];*z=via[k][1];return 1;
+    return bpl_bend(a,f,p,k+1,via[k][0],via[k][1],x,z);
 }
 /* A descending grid sample can be directly below the soldier. Walk to
    the next tread only when the full-width lip and dry landing are clear. */

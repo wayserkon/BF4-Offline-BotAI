@@ -24,6 +24,18 @@ def body(point=FAR, life=1, team=2):
 
 
 class FootholdTests(unittest.TestCase):
+    def test_raid_gap_separates_rejection_from_observed_new_body(self):
+        previous = [(1, 2, 1, B)]
+        failed = [(5, REQUEST), (5, OK.replace('ok=1', 'ok=0'))]
+        passed = [(5, REQUEST), (5, OK)]
+        result = team_a(failed, {2: previous})['raid_choices'][0]
+        self.assertEqual(result['gap_to_failure_s'], 4)
+        self.assertNotIn('gap_to_body_s', result)
+        landed = team_a(passed, {2: previous+body(life=2)[1:]})['raid_choices'][0]
+        self.assertEqual(landed['gap_to_body_s'], 4.25)
+        self.assertNotIn('gap_to_failure_s', landed)
+        self.assertNotIn('gap_to_failure_s', team_a(failed, {})['raid_choices'][0])
+
     def test_candidates_and_volunteers_are_not_deployments(self):
         events = [(5, "guerrilla: candidate team=2 squad=1 frame=300 b=2 mate=3 radio=1"),
                   (5, "guerrilla: arrival team=2 squad=1 goal=4 frame=300 b=2 join=1")]
@@ -67,6 +79,80 @@ class FootholdTests(unittest.TestCase):
             self.assertEqual(team_a(lines, {2: rows})['whole']['deploy_new_life'], 0)
         ambiguous = rows[:1]+body(life=2)[1:]
         self.assertEqual(team_a([(5, OK)], {2: ambiguous})['whole']['deploy_new_life'], 0)
+
+    def test_dispatch_frame_is_authoritative_and_legacy_logs_still_work(self):
+        stamped = OK+' squad=4 frame=300'
+        result = team_a([(5, REQUEST), (5, stamped)], {2: body(B), 3: body(B)})
+        self.assertEqual(result['whole']['deploy_stamped'], 1)
+        self.assertEqual(result['whole']['raid_near_continuous_3s'], 1)
+        self.assertEqual(result['whole']['deep_continuous_3s'], 0)
+        self.assertEqual(result['raid_choices'][0]['result'], 'near')
+        self.assertEqual(result['raid_choices'][0]['distance_m'], 0)
+        for changed in [stamped.replace('frame=300', 'frame=301'), stamped.replace('squad=4', 'squad=1')]:
+            result = team_a([(5, REQUEST), (5, changed)], {2: body(), 3: body()})
+            self.assertEqual(result['raid_choices'][0]['result'], 'unmatched')
+            self.assertEqual(result['whole']['raid_candidate_ok'], 0)
+        for frame in (270, 900):
+            result = team_a([(5, OK+' frame='+str(frame))], {2: body()})
+            self.assertEqual(result['whole']['deploy_new_life'], 0)
+        self.assertEqual(team_a([(5, OK)], {2: body()})['whole']['deploy_new_life'], 1)
+
+    def test_retries_defaults_and_other_choices_are_not_successful_relays(self):
+        fallback = OK.replace('mate=3', 'mate=-1')
+        lines = [(5, REQUEST), (5, fallback.replace('ok=1', 'ok=0')),
+                 (6, REQUEST.replace('300', '360')), (6, fallback),
+                 (7, REQUEST.replace('300', '420').replace('candidate=3', 'candidate=6')), (7, OK)]
+        result = team_a(lines)
+        self.assertEqual([r['result'] for r in result['raid_choices']], ['failed', 'fallback', 'not_selected'])
+        counts = result['whole']
+        self.assertEqual(counts['raid_selected'], 2)
+        self.assertEqual(counts['raid_candidate_ok'], 0)
+        self.assertEqual(counts['raid_failed'], 1)
+        self.assertEqual(counts['raid_fallback'], 1)
+        self.assertEqual(counts['raid_not_selected'], 1)
+
+    def test_track_gaps_exclude_initial_spawns_team_changes_and_ambiguous_failures(self):
+        failed = OK.replace('ok=1', 'ok=0')
+        events = [(2, failed), (3, failed), (5, OK)]
+        previous = [(2, 2, 1, B)]
+        result = team_a(events, {2: previous+body(life=2)})['infantry_gaps_s']
+        self.assertEqual(result['failed_attempt']['samples'], 1)
+        self.assertEqual(result['failed_attempt']['median'], 1)
+        self.assertEqual(result['new_life']['median'], 3)
+        for initial in ([], [(2, 1, 1, B)]):
+            result = team_a(events, {2: initial+body(life=2)})['infantry_gaps_s']
+            self.assertEqual(result['failed_attempt']['samples'], 0)
+            self.assertEqual(result['new_life']['samples'], 0)
+
+    def test_legacy_beacon_without_team_cannot_be_attributed(self):
+        lines = [(4, 'beacon: attempt b=2 flag=4'), (5, 'beacon: review b=2 before=1 left=0 used=1')]
+        result = team_a(lines, {2: body()})['whole']
+        self.assertEqual(result['beacon_attempts'], 0)
+        self.assertEqual(result['beacon_inventory_decreased'], 0)
+
+    def test_enemy_exclusion_is_planar_and_unobserved_enemies_do_not_count_as_clear(self):
+        near = body((FAR[0]+24, FAR[1]+6, FAR[2]), team=1)
+        edge = body((FAR[0]+25, FAR[1], FAR[2]), team=1)
+        result = team_a([(5, 'siege: wave team=2')], {2: body(), 3: near[:3]+edge[4:]})
+        record, = result['pressure_tracks']
+        self.assertEqual(record['enemy_unknown'], 1)
+        self.assertEqual(record['enemy_within_25m'], 3)
+        self.assertEqual(record['longest_clear_s'], 2.25)
+        self.assertIsNone(record['squad_dispatches'])
+        self.assertEqual(result['whole']['guerrilla_candidate'], 0)
+
+    def test_pressure_visits_split_and_count_only_other_members_of_the_same_squad(self):
+        lines = [(5.5, 'lanes: choice=1 b=3 team=2 squad=4'), (6, 'siege: wave team=2'),
+                 (6.25, OK+' squad=4 frame=375'), (6.5, OK+' squad=5 frame=390'),
+                 (6.75, OK.replace('bot=2', 'bot=3')+' squad=4 frame=405')]
+        result = team_a(lines, {3: body()[:8]+body(life=2)[8:]})
+        first, last = result['pressure_tracks']
+        self.assertEqual(first['start'], 6)
+        self.assertEqual(first['squad_dispatches'], 1)
+        self.assertIsNone(last['lane_squad'])
+        self.assertIsNone(last['squad_dispatches'])
+        old, = team_a(lines[:2]+[(6.25, OK)], {3: body()})['pressure_tracks']
+        self.assertIsNone(old['squad_dispatches'])
 
     def test_flag_samples_use_map_coordinates_not_slot_or_fixed_index(self):
         with tempfile.TemporaryDirectory() as root:

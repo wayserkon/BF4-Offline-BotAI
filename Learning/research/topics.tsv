@@ -32,6 +32,7 @@
 枪械	重枪管解锁资源及其指向	BotPolicy/handling.h	gameplay/weapons/AK12/U_AK12_HeavyBarrel
 枪械	7.62 毫米弹道与伤害衰减示例	BotPolicy/hit_zone.h	gameplay/weapons/Common/Bullets/762x51mmNATO
 枪械	手枪射击散布	BotPolicy/tracking.h	gameplay/weapons/M9/M9_Gunsway
+枪械	步兵举枪开镜输入与开火输入的区别	BotPolicy/zoom_host.inc	gameplay/Input/VeniceSoldierInputMapping
 兵种	电击器蓄力、初始血量和不同配置	BotPolicy/medic.h	gameplay/Gadgets/Defibrillator/Defibrillator
 兵种	电击器专精解锁引用	BotPolicy/composition.h	Persistence/Unlocks/Soldiers/Specializations/DefibUpgrade
 兵种	弹药箱补给单元与作用半径	BotPolicy/relief.inc	gameplay/Gadgets/Ammobag/Ammobag_Projectile

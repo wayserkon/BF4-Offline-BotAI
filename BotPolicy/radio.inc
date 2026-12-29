@@ -181,6 +181,7 @@ static int br_move(int i,const float *p){
     if(!br_free(i,m->side) || DRIVE(i)->nact || g_aimPtOn[i]>1)return 0;
 #ifdef BP_ADVISOR
     if(bot_index(m->sender)>=0 && bp_raid_drive(i)>0 && m->flag!=bp_raid_goal(i))return 0;
+    if(m->rank<8 && bot_index(m->sender)>=0 && bp_crosses_flank(i,p,m->goal))return 0;
 #endif
 #ifdef BP_ROUTE_FIELD
     if(m->flag>=0 && bpr_order(i,p,m->flag))return 1;

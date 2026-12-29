@@ -14,6 +14,9 @@ typedef struct {
     float period,damage,input[BF_DIM],health;
 } BPCCycle;
 static BPCCycle bpc_cycles[MAX_BOTS];
+#ifndef BP_NO_ZOOM
+#include "zoom_host.inc"
+#endif
 /* Compare positions only after the delay and only if the same target has
    remained visible. No future label enters the aim controller. */
 static void bpt_review(int i,char *so,char *foe,const float *p,float distance,unsigned now){
@@ -59,6 +62,9 @@ static void bpe_review(int i){
     a->body=NULL;
 }
 static void bpc_reset(void){
+#ifndef BP_NO_ZOOM
+    bp_zoom_reset();
+#endif
     memset(bpe_outcome,0,sizeof bpe_outcome);
     for(int j=0;j<4;j++)bf_router_reset(bpe_local+j);
     memset(bpc_cycles,0,sizeof bpc_cycles);
@@ -86,6 +92,9 @@ static void bpc_finish(int i,BPCCycle *c){
         float reward=.72f*benefit+.28f*bp_unit(change/(25*c->rounds));
         BFRouter *model=&bpc_local[c->role][c->action];
         if(valid){
+#ifndef BP_NO_ZOOM
+            bp_zoom_credit(i,c,reward,direct);
+#endif
             if(!direct){
                 for(int j=0;j<BF_DIM;j++)c->input[j]*=.5f;
                 reward*=.5f;

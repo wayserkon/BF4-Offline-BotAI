@@ -41,17 +41,62 @@ typedef struct {
     uintptr_t player;
     unsigned failed_at;
     int failures,deployed;
-    unsigned deferred;
+    unsigned deferred,last_body;
 } BPRetry;
+/* Track time off the field, including time waiting for a revive. Never use
+   this estimate in place of the engine's timer or the normal retry checks. */
+static inline void bp_presence(BPRetry *r,uintptr_t player,unsigned frame,int alive){
+    if(!player || player!=r->player || alive || frame<r->last_body ||
+       frame<r->failed_at || frame<r->deferred)
+        *r=(BPRetry){.player=player,.last_body=frame,.deployed=alive};
+}
+static inline unsigned bp_queue_age(const BPRetry *r,unsigned frame,unsigned count){
+    unsigned age=frame-r->last_body;
+    unsigned wait=r->failures?frame-r->failed_at:age;
+    /* A retry keeps some priority from the previous life, bounded by one
+       roster rotation. A repeatedly rejected player cannot monopolize it. */
+    unsigned bonus=age<count*20u?age:count*20u;
+    return wait+(r->deployed?bonus:0);
+}
+/* Learn a rough opening time from real respawns. A successful request tells
+   us an upper bound, not an exact cooldown. Ignore the initial wave. Keep
+   the window short so a new map or a different server setting can take over. */
+typedef struct {unsigned elapsed[16],next,n,frame,earliest;} BPDeployWindow;
+static inline void bp_window_tick(BPDeployWindow *w,unsigned frame){
+    if(frame<w->frame || frame-w->frame>1800)*w=(BPDeployWindow){0};
+    w->frame=frame;
+}
+static inline void bp_window_success(BPDeployWindow *w,const BPRetry *r,unsigned frame){
+    if(!r->deployed || !r->last_body || frame<=r->last_body)return;
+    w->elapsed[w->next]=frame-r->last_body;
+    w->next=(w->next+1)%16;
+    if(w->n<16)w->n++;
+    w->earliest=w->elapsed[0];
+    for(unsigned k=1;k<w->n;k++)
+        if(w->elapsed[k]<w->earliest)w->earliest=w->elapsed[k];
+}
+static inline unsigned bp_queue_priority(const BPRetry *r,const BPDeployWindow *w,
+                                         unsigned frame,unsigned count){
+    unsigned score=bp_queue_age(r,frame,count);
+    if(!r->deployed || w->n<5 || w->earliest>1800)return score;
+    unsigned age=frame-r->last_body;
+    /* A bounded bonus if no request reached the current estimate yet.
+       The estimate can move as old samples expire. Never suppress an attempt. */
+    if(age>=w->earliest && (!r->failures || r->failed_at-r->last_body<w->earliest)){
+        unsigned boost=count*10u;
+        return score+(boost<360?boost:360);
+    }
+    return score;
+}
 static inline int bp_eligible(BPRetry *r,uintptr_t player,unsigned frame,float timer){
-    if(player!=r->player)*r=(BPRetry){.player=player};
+    if(player!=r->player)bp_presence(r,player,frame,0);
     if(!player || !isfinite(timer) || timer>0)return 0;
     unsigned wait=r->failures<=1?30u:r->failures==2?60u:120u;
     return !r->failures || frame-r->failed_at>=wait;
 }
 static inline void bp_result(BPRetry *r,unsigned frame,int ok){
     r->failed_at=frame;
-    if(ok)r->deployed=1;
+    if(ok){r->deployed=1;r->last_body=frame;}
     r->failures=ok?0:r->failures<3?r->failures+1:3;
 }
 /* Space out the first wave at HQ. Never delay a respawn or an available

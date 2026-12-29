@@ -145,6 +145,21 @@ static inline int bp_pass_contact(float drive,float distance,float alignment,int
 }
 
 typedef struct {int n,smoke;float odds,value[3];} BPWave;
+/* A teammate can deploy on the opposite side of the squad. For a long
+   approach, estimate the value of continuing on the local side, retaining
+   the original capture objective. The caller samples once per wave/life. */
+static inline float bp_outer_odds(float lateral,float along,float length,float pressure,
+                                  int role,float advantage,int covered){
+    float span=fabsf(lateral);
+    if(role<BP_SPLIT || !(pressure>=.45f && length>=65 && span>=23 && span<=70 &&
+       along>=-42 && along<.64f*length && isfinite(advantage)))return 0;
+    float logit=-.85f+1.45f*pressure+1.2f*bf_unit((span-23)/22.f)+
+        1.8f*advantage+.35f*(role==BP_RAID)-.52f*covered;
+    return 1.f/(1.f+expf(-logit));
+}
+static inline int bp_outer_recall(float along,float toward,float lateral,float across){
+    return toward<along-8 || (toward<along+18 && fabsf(lateral-across)>21);
+}
 /* Select a mobile squad for each side before balancing the remaining headcount.
    Existing orders and physical position discourage mid-wave crossings. */
 static inline void bp_wave_wings(const BPWave *wave,const unsigned char *roles,

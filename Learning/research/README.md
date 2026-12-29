@@ -2,7 +2,11 @@
 
 2026-12-27 · 本机客户端 179857 · 公开 EBX 176744 · 仅针对本机离线测试环境
 
-[按功能查 79 个入口](topics.tsv) · [索引生成器](catalog.py) · [三维轨迹核验](layers.py) · [离线浏览器生成器](browser.py)
+[按功能查 80 个入口](topics.tsv) · [索引生成器](catalog.py) · [三维轨迹核验](layers.py) · [离线浏览器生成器](browser.py)
+
+## 步兵开镜输入
+
+2026-12-29 · F04。核对本地保存的公开 EBX 176744 快照。[VeniceSoldierInputMapping 第 377–381 行](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Input/VeniceSoldierInputMapping_offset_.txt#L377-L381)将 `ConceptZoom` 映射到 1018302687，与 [开火](https://github.com/GreyDynamics/BF4_EBX/blob/4e19b479df7294c70744fedf762575bdef9c6db8/gameplay/Input/VeniceSoldierInputMapping_offset_.txt#L176-L180) 分开。固定版本的离线 Mod 上游只在动作扫描排除表里列出该开镜编号。适配器通过已有步兵输入接口发送，回读值仅描述按键状态。姿态、瞄具倍率、弹道和观战画面仍需分别验证。见[同局记录](../观战录制.md#独立开镜决策)。
 
 ## 范围与使用
 
